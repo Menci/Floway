@@ -14,6 +14,7 @@ import { generateContentServiceTierToIR } from '../service-tier.ts';
 import type { GeminiGenerateContentInputAssistantTurnState } from './assistant-turn.ts';
 import { geminiGenerateContentErrorFromEvent } from './error.ts';
 import { usageToIR } from './usage.ts';
+import { isJsonNumber, readSafeJsonInteger, requireNonNegativeSafeJsonInteger } from '@floway-dev/json-shared';
 import type { ProtocolFrame } from '@floway-dev/protocols/common';
 import {
   GEMINI_GENERATE_CONTENT_MISSING_TERMINAL_MESSAGE,
@@ -106,7 +107,8 @@ const resolveGroundingTarget = (
   choice: GenerateContentChoiceState,
   segmentSpec: NonNullable<NonNullable<GeminiGenerateContentGroundingMetadata['groundingSupports']>[number]['segment']> | undefined,
 ): { readonly run: TextRun; readonly baseByte: number } | undefined => {
-  const partIndex = segmentSpec?.partIndex ?? 0;
+  const partIndex = segmentSpec?.partIndex === undefined ? 0 : readSafeJsonInteger(segmentSpec.partIndex);
+  if (partIndex === undefined || partIndex < 0) return undefined;
   if (partIndex !== 0) {
     const byLogical = choice.textRuns.find(run => run.logicalIndex === partIndex);
     return byLogical === undefined ? undefined : { run: byLogical, baseByte: 0 };
@@ -114,9 +116,9 @@ const resolveGroundingTarget = (
   if (choice.textRuns.length === 0) return undefined;
   if (choice.textRuns.length === 1) return { run: choice.textRuns[0], baseByte: 0 };
 
-  const endByte = segmentSpec?.endIndex;
-  const startByte = segmentSpec?.startIndex ?? 0;
-  if (endByte === undefined || endByte <= startByte) {
+  const endByte = readSafeJsonInteger(segmentSpec?.endIndex);
+  const startByte = segmentSpec?.startIndex === undefined ? 0 : readSafeJsonInteger(segmentSpec.startIndex);
+  if (endByte === undefined || startByte === undefined || endByte <= startByte) {
     return { run: choice.textRuns.at(-1)!, baseByte: 0 };
   }
   let offset = 0;
@@ -129,20 +131,17 @@ const resolveGroundingTarget = (
   return { run: last, baseByte: offset - ensureRunIndex(last).utf8Length };
 };
 
-// Proto3 JSON omits default zero values like `startIndex: 0`.
-// https://protobuf.dev/programming-guides/json/#presence
 const utf8ByteRangeToUTF16 = (
   choiceIndex: number,
   run: TextRun,
   baseByte: number,
-  startByte: number | undefined,
-  endByte: number | undefined,
+  startByte: number,
+  endByte: number,
 ): TextRange | undefined => {
-  const rawStart = startByte ?? 0;
-  if (endByte === undefined || endByte <= rawStart) return undefined;
+  if (endByte <= startByte) return undefined;
   const index = ensureRunIndex(run);
   const availableBytes = index.utf8Length;
-  const localStart = rawStart - baseByte;
+  const localStart = startByte - baseByte;
   const localEnd = endByte - baseByte;
   const clampedStart = Math.min(localStart, availableBytes);
   const clampedEnd = Math.min(localEnd, availableBytes);
@@ -151,7 +150,7 @@ const utf8ByteRangeToUTF16 = (
       clampedStart >= clampedEnd
         ? 'Dropping Gemini GenerateContent grounding range outside streamed text'
         : 'Clamping Gemini GenerateContent grounding range to streamed text',
-      { choice: choiceIndex, startByte: rawStart, endByte, availableBytes: baseByte + availableBytes },
+      { choice: choiceIndex, startByte, endByte, availableBytes: baseByte + availableBytes },
     );
   }
   if (clampedStart >= clampedEnd) return undefined;
@@ -173,20 +172,32 @@ const groundingChunkToCitation = (
   if (retrieved === undefined) return undefined;
   const source = typeof retrieved.uri === 'string' && retrieved.uri !== '' ? retrieved.uri : undefined;
   const sourceText = typeof retrieved.text === 'string' && retrieved.text !== '' ? retrieved.text : undefined;
-  if (source === undefined && sourceText === undefined) return undefined;
-  const pageNumber = retrieved.pageNumber !== undefined && retrieved.pageNumber > 0
-    ? retrieved.pageNumber
+  const rawPageNumber = readSafeJsonInteger(retrieved.pageNumber);
+  const pageNumber = rawPageNumber !== undefined && rawPageNumber > 0
+    ? rawPageNumber
     : undefined;
-  return {
-    type: 'source_citation',
-    source_kind: 'document',
-    ...(source === undefined ? {} : { source }),
+  const shared = {
+    type: 'source_citation' as const,
+    source_kind: 'document' as const,
     ...(retrieved.title === undefined ? {} : { source_label: retrieved.title }),
-    ...(sourceText === undefined ? {} : { source_text: sourceText }),
     ...(pageNumber === undefined
       ? {}
       : { source_page_range: { start_one_based: pageNumber, end_one_based_exclusive: pageNumber + 1 } }),
-  } as IROutputSourceCitation;
+  };
+  if (source !== undefined) {
+    return {
+      ...shared,
+      source,
+      ...(sourceText === undefined ? {} : { source_text: sourceText }),
+    };
+  }
+  if (sourceText !== undefined) {
+    return {
+      ...shared,
+      source_text: sourceText,
+    };
+  }
+  return undefined;
 };
 
 const applyGroundingMetadata = (choice: GenerateContentChoiceState, metadata: GeminiGenerateContentGroundingMetadata): void => {
@@ -199,14 +210,23 @@ const applyGroundingMetadata = (choice: GenerateContentChoiceState, metadata: Ge
     const { run, baseByte } = target;
     let range: TextRange | undefined;
     let rangeComputed = false;
-    for (const chunkIndex of support.groundingChunkIndices ?? []) {
-      const chunk = chunks[chunkIndex];
+    for (const rawChunkIndex of support.groundingChunkIndices ?? []) {
+      const chunkIndex = readSafeJsonInteger(rawChunkIndex);
+      const chunk = chunkIndex === undefined ? undefined : chunks[chunkIndex];
       if (chunk === undefined) continue;
       const baseCitation = groundingChunkToCitation(chunk);
       if (baseCitation === undefined) continue;
       if (run.part.isOpen || run.citationKeys.size > 0) {
         if (!rangeComputed) {
-          range = utf8ByteRangeToUTF16(choice.irIndex, run, baseByte, support.segment?.startIndex, support.segment?.endIndex);
+          // Proto3 JSON omits default zero values like `startIndex: 0`.
+          // https://protobuf.dev/programming-guides/json/#presence
+          const startByte = support.segment?.startIndex === undefined
+            ? 0
+            : readSafeJsonInteger(support.segment.startIndex);
+          const endByte = readSafeJsonInteger(support.segment?.endIndex);
+          range = startByte === undefined || endByte === undefined
+            ? undefined
+            : utf8ByteRangeToUTF16(choice.irIndex, run, baseByte, startByte, endByte);
           rangeComputed = true;
         }
         const citation = range === undefined ? baseCitation : { ...baseCitation, output_text_range: range };
@@ -321,9 +341,9 @@ export const readGeminiGenerateContentEvents = async function* (
     const handle = ir.choice(choice.irIndex);
     for (let i = 0; i < chosen.length; i++) {
       const entry = chosen[i];
-      if (typeof entry.token !== 'string' || typeof entry.logProbability !== 'number') continue;
+      if (typeof entry.token !== 'string' || !isJsonNumber(entry.logProbability)) continue;
       const alternatives = top[i]?.candidates?.flatMap(alt =>
-        typeof alt.token === 'string' && typeof alt.logProbability === 'number'
+        typeof alt.token === 'string' && isJsonNumber(alt.logProbability)
           ? [{ token: alt.token, logprob: alt.logProbability }]
           : []);
       if (choice.logprobTokenCount === 0) {
@@ -545,7 +565,7 @@ export const readGeminiGenerateContentEvents = async function* (
     }
 
     for (const candidate of event.candidates ?? []) {
-      const wireIndex = candidate.index ?? 0;
+      const wireIndex = candidate.index === undefined ? 0 : requireNonNegativeSafeJsonInteger(candidate.index, 'Gemini candidate index');
       const existing = choices.get(wireIndex);
 
       const finishReason = candidate.finishReason;

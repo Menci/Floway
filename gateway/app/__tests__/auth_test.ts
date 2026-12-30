@@ -8,7 +8,6 @@ test('public control-plane routes bypass auth while protected methods and unknow
   await setupAppTest();
 
   assertEquals((await requestApp('/api/health', {})).status, 200);
-  assertEquals((await requestApp('/api/site-settings', {})).status, 200);
   assertEquals((await requestApp('/favicon.ico', {})).status, 204);
 
   const putSettings = await requestApp('/api/site-settings', {
@@ -49,7 +48,7 @@ test('ADMIN_KEY presented as x-api-key is rejected with login hint in route prot
 
 test('session token grants control-plane access but is rejected on data-plane in protocol envelope', async () => {
   const { repo } = await setupAppTest();
-  const session = await repo.sessions.create(1);
+  const session = await repo.sessions.create(1, null);
 
   const okResponse = await requestApp('/api/keys', { headers: { 'x-floway-session': session.id } });
   assertEquals(okResponse.status, 200);
@@ -73,12 +72,13 @@ test('session token for a deleted user is invalidated', async () => {
   await repo.users.save({
     id: 2,
     username: 'alice',
+    email: null,
     passwordHash: 'pbkdf2-sha256$600000$YQ==$YQ==',
     isAdmin: false,
     createdAt: '2026-01-01T00:00:00.000Z',
     deletedAt: null,
   });
-  const session = await repo.sessions.create(2);
+  const session = await repo.sessions.create(2, null);
   await repo.users.softDelete(2);
 
   const response = await requestApp('/api/keys', { headers: { 'x-floway-session': session.id } });
@@ -97,6 +97,7 @@ test('API key whose owner was deleted is rejected as invalid_api_key even when d
   await repo.users.save({
     id: 2,
     username: 'alice',
+    email: null,
     passwordHash: null,
     isAdmin: false,
     createdAt: '2026-01-01T00:00:00.000Z',

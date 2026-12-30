@@ -7,6 +7,7 @@ export const COPILOT_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   vendorDialect: 'standard',
   usageCachedTokensAccounting: 'auto',
   stripPromptCacheKey: false,
+  onClientDisconnect: 'cancel',
   instructionRole: 'preserve',
   // Upstream default is `keep`; Claude models flip this via the per-model
   // default. See `defaultOptionsForCopilotModel` for the empirical basis.

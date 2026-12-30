@@ -1350,4 +1350,84 @@ describe('transformStream', () => {
 
     expect(sourceFactoryCalls).toBe(0);
   });
+
+  it('passes producer scope to onDisposeUnopened before cleaning remaining moved resources without invoking outer factory', async () => {
+    // 1. onDisposeUnopened(producer) can open and drain a moved stream while outer factory never runs.
+    let outerFactoryCalls = 0;
+    const drainedItems: string[] = [];
+    const host1 = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
+    const inner1 = createStream<Result<string, never>>(host1, () => (async function* () {
+      yield ok('a');
+      yield ok('b');
+    })());
+    const outer1 = createStream<Result<string, never>>(host1, () => {
+      outerFactoryCalls += 1;
+      return (async function* () {
+        yield ok('never');
+      })();
+    }, {
+      moveResources: [inner1],
+      onDisposeUnopened: async producer => {
+        const reader = producer.open(inner1);
+        try {
+          for await (const item of reader) {
+            if (item.ok) drainedItems.push(item.value);
+          }
+        } finally {
+          reader.discard();
+        }
+      },
+    });
+    host1.discard(outer1);
+    host1.close();
+    await host1.drainBackground();
+    expect(outerFactoryCalls).toBe(0);
+    expect(drainedItems).toEqual(['a', 'b']);
+
+    // 2. Returning without touching moved resources lets stream disposal discard them automatically.
+    let inner2FactoryCalls = 0;
+    let inner2DisposedUnopened = false;
+    const host2 = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
+    const inner2 = createStream<Result<string, never>>(host2, () => {
+      inner2FactoryCalls += 1;
+      return (async function* () { yield ok('never'); })();
+    }, {
+      onDisposeUnopened: () => { inner2DisposedUnopened = true; },
+    });
+    const outer2 = createStream<Result<string, never>>(host2, () => (async function* () {
+      yield ok('never');
+    })(), {
+      moveResources: [inner2],
+      onDisposeUnopened: () => {},
+    });
+    host2.discard(outer2);
+    host2.close();
+    await host2.drainBackground();
+    expect(inner2FactoryCalls).toBe(0);
+    expect(inner2DisposedUnopened).toBe(true);
+
+    // 3. Opening a moved resource inside onDisposeUnopened without discarding it reports a custody leak.
+    const bgErrors3: unknown[] = [];
+    const host3 = createHostScope({
+      signal: new AbortController().signal,
+      waitUntil: () => {},
+      onBackgroundError: err => { bgErrors3.push(err); },
+    });
+    const inner3 = createStream<Result<string, never>>(host3, () => (async function* () {
+      yield ok('x');
+    })());
+    const outer3 = createStream<Result<string, never>>(host3, () => (async function* () {
+      yield ok('never');
+    })(), {
+      moveResources: [inner3],
+      onDisposeUnopened: async producer => {
+        producer.open(inner3);
+      },
+    });
+    host3.discard(outer3);
+    host3.close();
+    await host3.drainBackground();
+    expect(bgErrors3).toHaveLength(1);
+    expect(bgErrors3[0]).toBeInstanceOf(Error);
+  });
 });

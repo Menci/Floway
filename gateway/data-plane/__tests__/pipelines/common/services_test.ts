@@ -163,8 +163,7 @@ describe('createOnDemandDialFactory & GatewayServices', () => {
     const env = createTestPipelineEnv({ repo });
     const dump = new DumpAccumulator(
       makeTestApiKey({ dumpRetentionSeconds: 3600 }),
-      { method: 'POST', path: '/v1/messages', headers: [], bodyByteLength: 2, streamError: null },
-      new Uint8Array([123, 125]),
+      { method: 'POST', path: '/v1/messages', headers: [] },
       1_700_000_000_000,
       { repo, dumpStore: env.bindings.dumpStore, dumpBroker: env.bindings.dumpBroker },
     );
@@ -175,6 +174,7 @@ describe('createOnDemandDialFactory & GatewayServices', () => {
       runtimeLocation: 'LOCAL',
       bindings: env.bindings,
       dump,
+      clientSignal: env.services.clientSignal,
       externalResourceFetcher: async () => new Response(null, { status: 404 }),
     });
 
@@ -261,6 +261,7 @@ describe('createOnDemandDialFactory & GatewayServices', () => {
       runtimeLocation: 'LOCAL',
       bindings: env.bindings,
       dump: null,
+      clientSignal: env.services.clientSignal,
     });
     expect(noDumpServices.subRequestServices().dump).toBeNull();
     expect(noDumpServices.subRequestServices().http.capture).toBeUndefined();

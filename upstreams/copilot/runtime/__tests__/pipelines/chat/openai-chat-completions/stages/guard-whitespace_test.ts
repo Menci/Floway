@@ -92,4 +92,56 @@ describe('copilotOpenAIChatCompletionsGuardWhitespaceStage', () => {
       expect(observed[0].error.kind).toBe('incomplete');
     }
   });
+
+  test('fails with RangeError when tool-call index is not a non-negative safe integer', async () => {
+    const pipeline = compose({
+      name: 'test:chat-guard-ws-bad-index',
+      spaces: [upstreamSpace, protocolOpSpaces.openaiChatCompletions],
+      request: UPSTREAM_REQUEST,
+      response: OPERATION_RESPONSE,
+      stages: [
+        copilotOpenAIChatCompletionsGuardWhitespaceStage,
+        defineTerminal({
+          name: 'test:emit-bad-index',
+          response: {
+            response: required<ProtocolOperationResult<'openaiChatCompletions'>>(),
+          },
+          execute: async (_req, scope) => {
+            const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
+              yield ok({
+                id: 'chatcmpl_1',
+                object: 'chat.completion.chunk',
+                created: 0,
+                model: 'gpt-test',
+                choices: [{
+                  index: 0,
+                  delta: { tool_calls: [{ index: -1, function: { arguments: '{}' } }] },
+                  finish_reason: null,
+                }],
+              });
+            })());
+            return { response: operationOk({ status: 200, headers: [] }, stream) };
+          },
+        }),
+      ],
+    });
+
+    await expect(runPipeline(
+      pipeline,
+      {
+        upstream: stubUpstreamSnapshot({ kind: 'copilot' }),
+        model: stubUpstreamModel(),
+        payload: { messages: [] },
+      },
+      stubCopilotServices(),
+      {
+        onResponse: async (res, host) => {
+          if (!res.response.ok) throw new Error('expected ok stream');
+          for await (const _item of host.open(res.response.value.body)) {
+            // drain stream to surface validation error
+          }
+        },
+      },
+    )).rejects.toThrow(RangeError);
+  });
 });

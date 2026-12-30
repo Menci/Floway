@@ -15,6 +15,7 @@ import {
   makeTestUpstreamSnapshot,
 } from '../test-fixtures.ts';
 import { DumpAccumulator } from '@floway-dev/gateway-dump';
+import { readFiniteJsonNumber } from '@floway-dev/json-shared';
 import {
   compile,
   compose,
@@ -46,8 +47,7 @@ describe('target metering stage', () => {
     const baseEnv = createTestPipelineEnv();
     const dump = new DumpAccumulator(
       makeTestApiKey({ dumpRetentionSeconds: 3600 }),
-      { method: 'POST', path: '/v1/chat/completions', headers: [], bodyByteLength: 2, streamError: null },
-      new Uint8Array([123, 125]),
+      { method: 'POST', path: '/v1/chat/completions', headers: [] },
       Date.now(),
       { repo: baseEnv.repo, dumpStore: baseEnv.bindings.dumpStore, dumpBroker: baseEnv.bindings.dumpBroker },
     );
@@ -78,8 +78,8 @@ describe('target metering stage', () => {
                 observe: event => {
                   if ('usage' in event && event.usage !== undefined && event.usage !== null) {
                     sawUsage = true;
-                    input = event.usage.prompt_tokens;
-                    output = event.usage.completion_tokens;
+                    input = readFiniteJsonNumber(event.usage.prompt_tokens) ?? 0;
+                    output = readFiniteJsonNumber(event.usage.completion_tokens) ?? 0;
                   }
                 },
                 finish: ({ completedNormally }) => {
@@ -385,8 +385,7 @@ describe('target metering stage', () => {
     const dumpTasks: Promise<unknown>[] = [];
     const dump = new DumpAccumulator(
       makeTestApiKey({ dumpRetentionSeconds: 3600 }),
-      { method: 'POST', path: '/v1/chat/completions', headers: [], bodyByteLength: 2, streamError: null },
-      new Uint8Array([123, 125]),
+      { method: 'POST', path: '/v1/chat/completions', headers: [] },
       Date.now(),
       { repo: env.repo, dumpStore: env.bindings.dumpStore, dumpBroker: env.bindings.dumpBroker },
     );

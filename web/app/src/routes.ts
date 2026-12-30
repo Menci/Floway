@@ -23,6 +23,7 @@ const developmentRoutes =
 export default [
   index('routes/home.tsx'),
   route('login', 'routes/legacy-redirects.tsx', { id: 'routes/legacy-redirects-login' }),
+  route('login/callback', 'routes/login-callback.tsx'),
   route('dashboard', 'routes/dashboard.tsx', [
     index('routes/dashboard-index.tsx'),
     route('playground', 'routes/dashboard-playground.tsx'),

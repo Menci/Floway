@@ -10,10 +10,10 @@ import tavilyIconUrl from '../assets/tavily-color.svg';
 import { SEARCH_BACKEND_LABEL_KEYS } from '../components/search/backend';
 import { eligibleSearchUpstreams, servesChatFor } from '../components/search/eligibility';
 import { useTranslation } from '../i18n/translation';
-import { useUpstreamWebRegistrations } from '../upstreams';
+import { ensureUpstreamKindsResolved, useUpstreamWebRegistrations } from '../upstreams';
 import type { Route } from './+types/dashboard-providers-search';
 import { requireDashboardAdmin } from './guards';
-import { useDangerTextClass, PageHeader, EmptyStateLine, Dropdown, LISTBOX_POSITIONING, PANEL_STACK_CLASS, TWO_COLUMN_FORM_CLASS, OpenLinkLabel, OutcomeMessageBar, useOutcomeToasts, Panel, SecretInput, SectionHeader, SettingsExpander, SettingsSwitch, StatusBadge, TooltipIconButton } from '@floway-dev/web-ui';
+import { useDangerTextClass, PageHeader, EmptyStateLine, Dropdown, LISTBOX_POSITIONING, PANEL_STACK_CLASS, SETTINGS_COLUMN_MAX_WIDTH_CLASS, SETTINGS_PAGE_CLASS, TWO_COLUMN_FORM_CLASS, OpenLinkLabel, OutcomeMessageBar, useOutcomeToasts, Panel, SecretInput, SectionHeader, SettingsExpander, SettingsSwitch, StatusBadge, TooltipIconButton } from '@floway-dev/web-ui';
 import { Button, Field, Link, Option, Text } from '@floway-dev/web-winui';
 
 type SearchConfigTestResult = InferResponseType<typeof api.api['search-config']['test']['$post'], 200>;
@@ -35,6 +35,9 @@ export async function clientLoader(): Promise<LoaderData> {
     callApi(() => api.api.models.$get({ query: { aliases: 'false', include_unlisted: 'true' } })),
   ]);
   if (configResult.error) throw new Error(configResult.error.message);
+  if (upstreamsResult.data) {
+    await ensureUpstreamKindsResolved(upstreamsResult.data.map(upstream => upstream.kind));
+  }
   return {
     config: configResult.data,
     upstreams: upstreamsResult.data ?? null,
@@ -88,8 +91,8 @@ export default function DashboardProvidersSearch({ loaderData }: Route.Component
   const { models, upstreams } = loaderData;
 
   return (
-    <section className="dashboard-page max-w-[960px]">
-      <PageHeader title={t('search.title')} />
+    <section className={`dashboard-page ${SETTINGS_COLUMN_MAX_WIDTH_CLASS}`}>
+      <PageHeader className={SETTINGS_COLUMN_MAX_WIDTH_CLASS} title={t('search.title')} />
 
       {loadError && (
         <OutcomeMessageBar onDismiss={() => setLoadError(null)}>{loadError}</OutcomeMessageBar>
@@ -232,134 +235,136 @@ function SearchSettings({ config, models, upstreams }: {
 
   return (
     <>
-      <SettingsExpander
-        action={<Dropdown
-          className="!w-auto flex-none"
-          button={{
-            children: (
-              <BackendOptionLabel
-                iconUrl={activeOption?.iconUrl}
-                label={activeBackendLabel}
-              />
-            ),
-          }}
-          listWidth="content"
-          onOptionSelect={handleBackendChange}
-          positioning={{ ...LISTBOX_POSITIONING, align: 'end' }}
-          selectedOptions={[draft.backend]}
-          value={activeBackendLabel}
+      <div className={SETTINGS_PAGE_CLASS}>
+        <SettingsExpander
+          action={<Dropdown
+            className="!w-auto flex-none"
+            button={{
+              children: (
+                <BackendOptionLabel
+                  iconUrl={activeOption?.iconUrl}
+                  label={activeBackendLabel}
+                />
+              ),
+            }}
+            listWidth="content"
+            onOptionSelect={handleBackendChange}
+            positioning={{ ...LISTBOX_POSITIONING, align: 'end' }}
+            selectedOptions={[draft.backend]}
+            value={activeBackendLabel}
+          >
+            {activeOption === undefined && <Option disabled text={draft.backend} value={draft.backend}>
+              {activeBackendLabel}
+            </Option>}
+            {BACKEND_OPTIONS.map(opt => (
+              <Option key={opt.value} value={opt.value} text={t(SEARCH_BACKEND_LABEL_KEYS[opt.value])}>
+                <BackendOptionLabel iconUrl={opt.iconUrl} label={t(SEARCH_BACKEND_LABEL_KEYS[opt.value])} />
+              </Option>
+            ))}
+          </Dropdown>}
+          defaultOpen={draft.backend !== 'disabled'}
+          description={t('search.backendHint')}
+          header={t('search.backendLabel')}
+          icon={<GlobeSearch24Regular />}
+          toggledOn={draft.backend !== 'disabled'}
         >
-          {activeOption === undefined && <Option disabled text={draft.backend} value={draft.backend}>
-            {activeBackendLabel}
-          </Option>}
-          {BACKEND_OPTIONS.map(opt => (
-            <Option key={opt.value} value={opt.value} text={t(SEARCH_BACKEND_LABEL_KEYS[opt.value])}>
-              <BackendOptionLabel iconUrl={opt.iconUrl} label={t(SEARCH_BACKEND_LABEL_KEYS[opt.value])} />
-            </Option>
-          ))}
-        </Dropdown>}
-        defaultOpen={draft.backend !== 'disabled'}
-        description={t('search.backendHint')}
-        header={t('search.backendLabel')}
-        icon={<GlobeSearch24Regular />}
-        toggledOn={draft.backend !== 'disabled'}
-      >
-        <div className="grid gap-3">
-          <Field label={t('search.apiKeyLabel')}>
-            <SecretInput
-              contentAfter={<TooltipIconButton
-                icon={secretVisible ? <EyeOffRegular /> : <EyeRegular />}
-                label={secretVisible ? t('upstreamWeb.editor.actions.hideSecret') : t('upstreamWeb.editor.actions.showSecret')}
-                onClick={() => setSecretVisible(value => !value)}
-              />}
-              disabled={activeOption === undefined || draft.backend === 'disabled'}
-              onChange={handleApiKeyChange}
-              revealed={secretVisible}
-              value={activeOption?.getApiKey(draft) ?? ''}
-            />
-          </Field>
-          {activeOption?.url && (
-            <Link href={activeOption.url} target="_blank" rel="noopener noreferrer">
-              <OpenLinkLabel>{t('search.getKeyLink')}</OpenLinkLabel>
-            </Link>
-          )}
-        </div>
-      </SettingsExpander>
-
-      <SettingsExpander
-        action={<SettingsSwitch
-          checked={draft.passthroughOpenAiSearch.enabled}
-          disabled={eligibleUpstreams.length === 0}
-          label={t('search.passthrough.title')}
-          onChange={togglePassthrough}
-        />}
-        defaultOpen={draft.passthroughOpenAiSearch.enabled}
-        description={t('search.passthrough.description')}
-        header={t('search.passthrough.title')}
-        icon={<ArrowRouting24Regular />}
-        toggledOn={draft.passthroughOpenAiSearch.enabled}
-      >
-        <div className="grid gap-3">
-          <div className={`${TWO_COLUMN_FORM_CLASS} gap-3`}>
-            <Field label={t('search.passthrough.upstream')}>
-              <Dropdown
-                disabled={!draft.passthroughOpenAiSearch.enabled}
-                onOptionSelect={(_, data) => data.optionValue && setPassthroughUpstream(data.optionValue)}
-                selectedOptions={[draft.passthroughOpenAiSearch.upstreamId]}
-                value={selectedUpstream?.name ?? (unavailableUpstreamId === null ? '' : t('search.unavailable', { id: unavailableUpstreamId }))}
-              >
-                {unavailableUpstreamId !== null && <Option disabled text={unavailableUpstreamId} value={unavailableUpstreamId}>
-                  {t('search.unavailable', { id: unavailableUpstreamId })}
-                </Option>}
-                {eligibleUpstreams.map(upstream => (
-                  <Option key={upstream.id} text={upstream.name} value={upstream.id}>
-                    <DescribedOptionLabel
-                      description={t(`upstreamVendors.${upstream.kind}.kind.description`, '') || undefined}
-                      label={upstream.name}
-                    />
-                  </Option>
-                ))}
-              </Dropdown>
+          <div className="grid gap-3">
+            <Field label={t('search.apiKeyLabel')}>
+              <SecretInput
+                contentAfter={<TooltipIconButton
+                  icon={secretVisible ? <EyeOffRegular /> : <EyeRegular />}
+                  label={secretVisible ? t('upstreamWeb.editor.actions.hideSecret') : t('upstreamWeb.editor.actions.showSecret')}
+                  onClick={() => setSecretVisible(value => !value)}
+                />}
+                disabled={activeOption === undefined || draft.backend === 'disabled'}
+                onChange={handleApiKeyChange}
+                revealed={secretVisible}
+                value={activeOption?.getApiKey(draft) ?? ''}
+              />
             </Field>
-            <Field label={t('search.passthrough.model')}>
-              <Dropdown
+            {activeOption?.url && (
+              <Link href={activeOption.url} target="_blank" rel="noopener noreferrer">
+                <OpenLinkLabel>{t('search.getKeyLink')}</OpenLinkLabel>
+              </Link>
+            )}
+          </div>
+        </SettingsExpander>
+
+        <SettingsExpander
+          action={<SettingsSwitch
+            checked={draft.passthroughOpenAiSearch.enabled}
+            disabled={eligibleUpstreams.length === 0}
+            label={t('search.passthrough.title')}
+            onChange={togglePassthrough}
+          />}
+          defaultOpen={draft.passthroughOpenAiSearch.enabled}
+          description={t('search.passthrough.description')}
+          header={t('search.passthrough.title')}
+          icon={<ArrowRouting24Regular />}
+          toggledOn={draft.passthroughOpenAiSearch.enabled}
+        >
+          <div className="grid gap-3">
+            <div className={`${TWO_COLUMN_FORM_CLASS} gap-3`}>
+              <Field label={t('search.passthrough.upstream')}>
+                <Dropdown
+                  disabled={!draft.passthroughOpenAiSearch.enabled}
+                  onOptionSelect={(_, data) => data.optionValue && setPassthroughUpstream(data.optionValue)}
+                  selectedOptions={[draft.passthroughOpenAiSearch.upstreamId]}
+                  value={selectedUpstream?.name ?? (unavailableUpstreamId === null ? '' : t('search.unavailable', { id: unavailableUpstreamId }))}
+                >
+                  {unavailableUpstreamId !== null && <Option disabled text={unavailableUpstreamId} value={unavailableUpstreamId}>
+                    {t('search.unavailable', { id: unavailableUpstreamId })}
+                  </Option>}
+                  {eligibleUpstreams.map(upstream => (
+                    <Option key={upstream.id} text={upstream.name} value={upstream.id}>
+                      <DescribedOptionLabel
+                        description={t(`upstreamVendors.${upstream.kind}.kind.description`, '') || undefined}
+                        label={upstream.name}
+                      />
+                    </Option>
+                  ))}
+                </Dropdown>
+              </Field>
+              <Field label={t('search.passthrough.model')}>
+                <Dropdown
                 // The gate belongs here and not on the upstream picker beside
                 // it: a picker closed by its own selection cannot be used to
                 // leave that selection.
-                disabled={!draft.passthroughOpenAiSearch.enabled || modelsForSelectedUpstream.length === 0}
-                onOptionSelect={(_, data) => {
-                  const model = data.optionValue;
-                  if (!model) return;
-                  setDraft(current => ({ ...current, passthroughOpenAiSearch: { ...current.passthroughOpenAiSearch, model } }));
-                }}
-                selectedOptions={[draft.passthroughOpenAiSearch.model]}
-                value={selectedModel ? modelLabel(selectedModel) : (unavailableModelId === null ? '' : t('search.unavailable', { id: unavailableModelId }))}
-              >
-                {unavailableModelId !== null && <Option disabled text={unavailableModelId} value={unavailableModelId}>
-                  {t('search.unavailable', { id: unavailableModelId })}
-                </Option>}
-                {modelsForSelectedUpstream.map(model => (
-                  <Option key={model.id} text={modelLabel(model)} value={model.id}>
-                    <DescribedOptionLabel
-                      description={modelLabel(model) === model.id ? undefined : model.id}
-                      label={modelLabel(model)}
-                    />
-                  </Option>
-                ))}
-              </Dropdown>
-            </Field>
+                  disabled={!draft.passthroughOpenAiSearch.enabled || modelsForSelectedUpstream.length === 0}
+                  onOptionSelect={(_, data) => {
+                    const model = data.optionValue;
+                    if (!model) return;
+                    setDraft(current => ({ ...current, passthroughOpenAiSearch: { ...current.passthroughOpenAiSearch, model } }));
+                  }}
+                  selectedOptions={[draft.passthroughOpenAiSearch.model]}
+                  value={selectedModel ? modelLabel(selectedModel) : (unavailableModelId === null ? '' : t('search.unavailable', { id: unavailableModelId }))}
+                >
+                  {unavailableModelId !== null && <Option disabled text={unavailableModelId} value={unavailableModelId}>
+                    {t('search.unavailable', { id: unavailableModelId })}
+                  </Option>}
+                  {modelsForSelectedUpstream.map(model => (
+                    <Option key={model.id} text={modelLabel(model)} value={model.id}>
+                      <DescribedOptionLabel
+                        description={modelLabel(model) === model.id ? undefined : model.id}
+                        label={modelLabel(model)}
+                      />
+                    </Option>
+                  ))}
+                </Dropdown>
+              </Field>
+            </div>
+            {eligibleUpstreams.length === 0 && <Text size={200} className="text-fui-fg3">{t('search.passthrough.empty')}</Text>}
           </div>
-          {eligibleUpstreams.length === 0 && <Text size={200} className="text-fui-fg3">{t('search.passthrough.empty')}</Text>}
-        </div>
-      </SettingsExpander>
+        </SettingsExpander>
+      </div>
 
-      <div className="flex flex-col gap-[10px] sm:flex-row sm:items-center">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
         <Button
           appearance="primary"
           disabledFocusable={saving}
           onClick={() => void handleSave()}
         >
-          {t('search.save')}
+          {t('ui.save')}
         </Button>
         <Button
           disabled={draft.backend === 'disabled'}

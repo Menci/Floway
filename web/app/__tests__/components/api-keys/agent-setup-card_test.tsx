@@ -89,7 +89,7 @@ const shownSettings = () => ({
 // back to while a lease is being acquired for another key.
 describe('Agent Setup card fields', () => {
   it('offers the selected model thinking levels and retains explicit retry zero and disabled values', () => {
-    const model = catalogModel('reasoning-model', { generation: { reasoning: { mandatory: true, effort: { supported: ['low', 'high'], default: 'high' } } } });
+    const model = catalogModel('reasoning-model', { generation: { reasoning: { effort: { supported: ['low', 'high'], default: 'high' } } } });
     renderInApp(<Host models={[model]} piModel={model.id} />);
     act(() => { screen.getByRole('tab', { name: 'Pi' }).click(); });
     fireEvent.click(screen.getByRole('combobox', { name: 'Default thinking level' }));

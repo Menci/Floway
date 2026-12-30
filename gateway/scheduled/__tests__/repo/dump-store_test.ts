@@ -1,10 +1,10 @@
 import { expect, test, vi } from 'vitest';
 
 import { collectSpilledFiles } from '../../src/spilled-files.ts';
-import type { DumpRecord, DumpWriteBody, DumpWriteRecord } from '@floway-dev/gateway-contracts';
-import { FileDumpStore } from '@floway-dev/gateway-dump';
+import type { DumpBlobBody, DumpRecord, DumpWriteRecord } from '@floway-dev/gateway-contracts';
+import { DumpAccumulator, FileDumpStore } from '@floway-dev/gateway-dump';
 import { initRepo, SqlRepo } from '@floway-dev/gateway-repo';
-import { createSqliteTestDb, mapRunChangeCount } from '@floway-dev/gateway-repo/testing';
+import { createSqlJsDatabase, createSqliteTestDb, mapRunChangeCount, migrationSqlByFilename, wrapSqlJsDatabase } from '@floway-dev/gateway-repo/testing';
 import { initFileStore } from '@floway-dev/platform';
 import type { SqlDatabase } from '@floway-dev/platform';
 import { assertEquals, assertExists, MemoryFileStore } from '@floway-dev/test-utils';
@@ -28,13 +28,10 @@ const openDb = async (): Promise<SqlDatabase> => {
 
 const utf8 = (s: string): Uint8Array => new TextEncoder().encode(s);
 
-const writeBody = (text: string): DumpWriteBody => {
-  const bytes = utf8(text);
-  return {
-    byteLength: bytes.byteLength,
-    open: () => new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(bytes); controller.close(); } }),
-  };
-};
+const writeBody = (text: string): DumpBlobBody => ({
+  kind: 'bytes',
+  bytes: utf8(text),
+});
 
 const readWire = async (store: FileDumpStore, id: string): Promise<DumpRecord | null> => {
   const stream = await store.openWireStream('key_x', id);
@@ -52,7 +49,7 @@ const baseRecord = (id: string, completedAt: number): DumpWriteRecord => ({
   request: {
     method: 'POST', path: '/v1/x',
     headers: [['content-type', 'application/json']],
-    body: { encoding: 'identity', bytes: requestBody, decodedByteLength: requestBody.byteLength },
+    body: { kind: 'bytes', bytes: requestBody },
   },
   response: {
     status: 200,
@@ -61,31 +58,171 @@ const baseRecord = (id: string, completedAt: number): DumpWriteRecord => ({
   },
 });
 
-test('FileDumpStore prepares request gzip before terminal persistence', async () => {
+test('FileDumpStore spills large request and capture bodies into gzipped blobs, adopts them atomically, and retires on delete', async () => {
   const db = await openDb();
+  const repo = new SqlRepo(db);
+  initRepo(repo);
   const files = new MemoryFileStore();
-  const store = new FileDumpStore(db, files);
-  const raw = utf8(`{"content":"${'repeatable '.repeat(4096)}"}`);
-  const prepared = await store.prepareRequestBody(raw);
-  const base = baseRecord('01HZZ0000000000000000000P1', Date.UTC(2026, 5, 1, 12, 0, 0));
+  initFileStore(files);
+  const putStreamSpy = vi.spyOn(files, 'putStream');
+  const getStreamSpy = vi.spyOn(files, 'getStream');
+  const store = new FileDumpStore(db, files, { spillThresholdBytes: 64 });
+
+  const startedAt = Date.UTC(2026, 5, 1, 12, 0, 0);
+  const recordId = '01HZZ0000000000000000000S1';
+  const session = store.createSession('key_x', recordId, startedAt);
+
+  const reqText = `{"payload":"${'request-chunk-'.repeat(12)}"}`;
+  const reqBytes = utf8(reqText);
+  const reqWriter = session.createRequestWriter('application/json');
+  await reqWriter.write(reqBytes.subarray(0, 30));
+  await reqWriter.write(reqBytes.subarray(30, 90));
+  await reqWriter.write(reqBytes.subarray(90));
+  const capturedReq = await reqWriter.finish();
+  expect(capturedReq.kind).toBe('spilled');
+
+  const upReqText = `{"upstream":"${'upstream-body-'.repeat(12)}"}`;
+  const capturedUpReq = await session.captureBlobBytes(utf8(upReqText), 'application/json');
+  expect(capturedUpReq.kind).toBe('spilled');
+
+  // Simulate an aborted mid-upload exchange whose staged blob is never referenced in the final record.
+  const abortedWriter = session.createBlobWriter('application/json');
+  await abortedWriter.write(utf8('x'.repeat(100)));
+  await abortedWriter.abort(new Error('reset'));
+
+  // 3 putStream calls so far: request, upstream blob, and aborted blob.
+  expect(putStreamSpy).toHaveBeenCalledTimes(3);
+
+  const base = baseRecord(recordId, startedAt + 100);
   const record: DumpWriteRecord = {
     ...base,
-    meta: { ...base.meta, requestBytes: raw.byteLength },
-    request: {
-      method: 'POST',
-      path: '/v1/x',
-      headers: [['content-type', 'application/json']],
-      body: prepared,
+    meta: { ...base.meta, requestBytes: reqBytes.byteLength },
+    request: { ...base.request, body: capturedReq },
+    capture: {
+      exchanges: [{
+        upstreamId: 'up_1',
+        request: { url: 'https://up.test/v1/responses', method: 'POST', headers: [['content-type', 'application/json']], body: capturedUpReq },
+        response: { status: 200, headers: [['content-type', 'text/plain']], body: writeBody('ok'), complete: true, error: null },
+        error: null,
+      }],
     },
   };
-
-  assertEquals(prepared.encoding, 'gzip');
-  assertEquals(prepared.decodedByteLength, raw.byteLength);
-  assertEquals(prepared.bytes.byteLength < raw.byteLength, true);
   await store.put('key_x', record);
-  const fetched = await readWire(store, record.meta.id);
+  // Only response body + small capture JSON uploaded on put() (neither pre-spilled body re-uploaded).
+  expect(putStreamSpy).toHaveBeenCalledTimes(5);
+
+  // Discarding the session after put() cleans up ONLY the unreferenced aborted blob and keeps owned files intact.
+  await session.discard();
+  expect((await db.prepare("SELECT COUNT(*) AS count FROM spilled_files WHERE state = 'staged'").first<{ count: number }>())?.count).toBe(0);
+  expect((await db.prepare("SELECT COUNT(*) AS count FROM spilled_files WHERE state = 'owned'").first<{ count: number }>())?.count).toBe(4);
+  expect((await db.prepare('SELECT COUNT(*) AS count FROM dump_record_blobs WHERE record_id = ?').bind(recordId).first<{ count: number }>())?.count).toBe(1);
+
+  getStreamSpy.mockClear();
+  const fetched = await readWire(store, recordId);
   assertExists(fetched);
-  assertEquals(fetched.request.body, { encoding: 'utf8', data: new TextDecoder().decode(raw) });
+  // Single read each: capture JSON, spilled capture blob, request body, response body (no double UTF-8 scan).
+  expect(getStreamSpy).toHaveBeenCalledTimes(4);
+  assertEquals(fetched.request.body, { encoding: 'utf8', data: reqText });
+  assertEquals(fetched.capture?.exchanges[0]?.request.body, { encoding: 'utf8', data: upReqText });
+
+  // Deleting the dump record cascades through dump_record_blobs and retires all 4 owned files.
+  await db.prepare('DELETE FROM dump_records WHERE id = ?').bind(recordId).run();
+  expect((await db.prepare('SELECT COUNT(*) AS count FROM dump_record_blobs').first<{ count: number }>())?.count).toBe(0);
+  expect((await db.prepare("SELECT COUNT(*) AS count FROM spilled_files WHERE state = 'retired'").first<{ count: number }>())?.count).toBe(4);
+  await collectSpilledFiles(Date.now() + 1);
+  expect((await db.prepare('SELECT COUNT(*) AS count FROM spilled_files').first<{ count: number }>())?.count).toBe(0);
+});
+
+test('migration 0123 retires legacy binary-framed capture records while preserving non-capture records', async () => {
+  const raw = await createSqlJsDatabase();
+  try {
+    for (const [filename, sql] of migrationSqlByFilename) {
+      if (filename === '0123_dump_record_blobs.sql') break;
+      raw.run(sql);
+    }
+    const db = wrapSqlJsDatabase(raw);
+    await new SqlRepo(db).apiKeys.save({
+      id: 'key_x',
+      userId: 1,
+      name: 'Dump key',
+      key: 'raw-dump-key',
+      serverSecret: '44'.repeat(32),
+      createdAt: '2026-01-01T00:00:00.000Z',
+      upstreamIds: null,
+      enabled: true,
+      deletedAt: null,
+      dumpRetentionSeconds: 3600,
+    });
+    const capKey = 'dumps/v1/key_x/2026060112/old-cap-1.resp.up.gz';
+    await db.prepare(
+      "INSERT INTO spilled_files (file_key, owner_kind, owner_key, state, collect_after) VALUES (?, 'dump-response-upstream', json_array('key_x', 'old-cap'), 'staged', 9999999999999)",
+    ).bind(capKey).run();
+    await db.prepare(
+      `INSERT INTO dump_records (key_id, id, created_at, upstream_id, meta_json, request_headers_json, response_headers_json, request_body_descriptor, response_body_descriptor, response_upstream_body_descriptor)
+       VALUES ('key_x', 'old-cap', 1000, NULL, '{}', '[]', NULL, NULL, NULL, ?)`,
+    ).bind(JSON.stringify({ key: capKey, type: 'capture' })).run();
+    await db.prepare(
+      `INSERT INTO dump_records (key_id, id, created_at, upstream_id, meta_json, request_headers_json, response_headers_json, request_body_descriptor, response_body_descriptor, response_upstream_body_descriptor)
+       VALUES ('key_x', 'keep-plain', 1001, NULL, '{}', '[]', NULL, NULL, NULL, NULL)`,
+    ).run();
+
+    const migration0123 = migrationSqlByFilename.find(([name]) => name === '0123_dump_record_blobs.sql');
+    assertExists(migration0123);
+    raw.run(migration0123[1]);
+
+    expect(await db.prepare('SELECT id FROM dump_records ORDER BY id').all<{ id: string }>()).toMatchObject({
+      results: [{ id: 'keep-plain' }],
+    });
+    expect(await db.prepare('SELECT state FROM spilled_files WHERE file_key = ?').bind(capKey).first<{ state: string }>()).toEqual({
+      state: 'retired',
+    });
+  } finally {
+    raw.close();
+  }
+});
+
+test('DumpAccumulator shares spilled upstream response blob with translated upstream view without duplicating files', async () => {
+  const db = await openDb();
+  const repo = new SqlRepo(db);
+  initRepo(repo);
+  const files = new MemoryFileStore();
+  initFileStore(files);
+  const store = new FileDumpStore(db, files, { spillThresholdBytes: 64 });
+
+  const dump = new DumpAccumulator(
+    { id: 'key_x' },
+    { method: 'POST', path: '/v1/messages', headers: [['content-type', 'application/json']] },
+    Date.UTC(2026, 5, 1, 12, 0, 0),
+    { repo, dumpStore: store, dumpBroker: { async publish() {}, async closeChannel() {}, subscribe: () => (async function*() {})() } },
+  );
+  dump.setUpstreamTargetApi('openaiResponses');
+  const payload = `{"output":"${'translated-'.repeat(20)}"}`;
+  const recorder = dump.httpCapture({
+    upstreamId: 'up_1',
+    url: 'https://up.test/v1/responses',
+    method: 'POST',
+    headers: [['content-type', 'application/json']],
+    body: utf8('{}'),
+  });
+  recorder.recordResponse({ status: 200, headers: [['content-type', 'application/json']] });
+  recorder.recordChunk(utf8(payload));
+  recorder.finish();
+  dump.setUpstream('up_1');
+
+  await dump.writeCaptured({
+    status: 200,
+    headers: [['content-type', 'application/json']],
+    rawCaptured: true,
+    streamed: false,
+    bytes: utf8('{"ok":true}'),
+    payloadBytes: 11,
+    streamError: null,
+  });
+
+  expect((await db.prepare('SELECT COUNT(*) AS count FROM dump_record_blobs WHERE record_id = ?').bind(dump.recordId).first<{ count: number }>())?.count).toBe(1);
+  const wire = await readWire(store, dump.recordId);
+  expect(wire?.capture?.exchanges[0]?.response?.body).toEqual({ encoding: 'utf8', data: payload });
+  expect(wire?.response.upstream?.body).toEqual({ type: 'bytes', body: { encoding: 'utf8', data: payload } });
 });
 
 test('FileDumpStore applies retention immediately and retires exact expired files', async () => {
@@ -229,12 +366,12 @@ test('FileDumpStore streams gzip writes through putStream and gunzip reads throu
   };
 
   await store.put('key_x', record);
-  // Request (identity), response (stream events), and capture frame all stream via putStream.
+  // Request, response (stream events), and capture JSON all stream via putStream.
   expect(putStreamSpy).toHaveBeenCalledTimes(3);
 
   const loaded = await readWire(store, record.meta.id);
-  // A textual request body is read twice (encoding check, then copy); the events file and the capture frame once.
-  expect(getStreamSpy).toHaveBeenCalledTimes(4);
+  // Request body carries stored encoding so every stored file is read once.
+  expect(getStreamSpy).toHaveBeenCalledTimes(3);
   expect(loaded?.request.body).toEqual({ encoding: 'utf8', data: '{"hello":"world"}' });
   expect(loaded?.response.body).toEqual({ type: 'stream', events: [{ ts: 5, frame: { type: 'event', event: { text: 'hi' } } }, { ts: 10, frame: { type: 'done' } }] });
   expect(loaded?.capture?.exchanges[0]?.request.body).toEqual({ encoding: 'base64', data: 'eyJwcm9tcHQiOiJoZWxsbyJ9' });
@@ -260,7 +397,7 @@ test('FileDumpStore streams the wire record for every response shape', async () 
     status: 200,
     headers: [['content-type', 'application/octet-stream']],
     body: { type: 'bytes', body: new Uint8Array([0xff, 0x00]) },
-    upstream: { status: 400, headers: [], body: { type: 'bytes', body: utf8('{"e":1}') } },
+    upstream: { status: 400, headers: [], body: { type: 'bytes', body: { kind: 'bytes', bytes: utf8('{"e":1}') } } },
   };
   for (const record of [none, empty, binary]) await store.put('key_x', record);
 
@@ -289,7 +426,7 @@ test('FileDumpStore streams a multi-megabyte captured body in bounded chunks', a
         url: 'https://u.test',
         method: 'POST',
         headers: [['content-type', 'application/octet-stream']],
-        body: { byteLength: bytes.byteLength, open: () => new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(bytes); controller.close(); } }) },
+        body: { kind: 'bytes', bytes },
       },
       response: null,
       error: null,

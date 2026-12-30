@@ -299,6 +299,9 @@ export const wrapMeteredStream = <TEvent>(
         }
         if (isInBandError?.(item.value)) {
           sawInBandError = true;
+          if (producer.services.attemptRetention?.foregroundAborted) {
+            producer.services.dump?.failed('Upstream SSE reported an error');
+          }
         }
         accumulator?.observe(item.value);
         yield item;

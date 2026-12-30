@@ -1,6 +1,7 @@
 import {
   createDispatchUpstreamStage,
   createRecordMeteringStage,
+  createRetainOnClientDisconnectStage,
   GATEWAY_CORE_RESPONSE,
   gatewaySpace,
 } from '../../common/index.ts';
@@ -30,6 +31,7 @@ export const geminiGenerateContentTarget = compose({
   request: CHAT_TARGET_REQUEST,
   response: GATEWAY_CORE_RESPONSE,
   stages: [
+    createRetainOnClientDisconnectStage('geminiGenerateContent'),
     createRecordMeteringStage('geminiGenerateContent', {
       operation: req => {
         if (!geminiGenerateContentWantsImageOutput(req.payload)) return 'chat';
@@ -64,6 +66,7 @@ export const geminiGenerateContentCountTokensTarget = compose({
   request: CHAT_TARGET_REQUEST,
   response: GATEWAY_CORE_RESPONSE,
   stages: [
+    createRetainOnClientDisconnectStage('geminiGenerateContentCountTokens'),
     createRecordMeteringStage('geminiGenerateContentCountTokens', {
       operation: 'chat',
     }),

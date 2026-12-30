@@ -4,6 +4,7 @@ import { getCurrentSession } from '../../api/auth';
 import { api, callApi } from '../../api/client';
 import { getSessionToken } from '../../auth/session';
 import { useTranslation } from '../../i18n/translation';
+import { ensureUpstreamKindsResolved, upstreamWebRegistry } from '../../upstreams';
 import type { DumpMetadata } from '@floway-dev/gateway-contracts';
 import { errorMessage } from '@floway-dev/web-lib';
 
@@ -71,29 +72,57 @@ export const useDumpSubscription = (keyId: string | null, initialRecords: DumpMe
     if (!token) throw new Error('Authenticated dump subscription has no session token');
     const source = new EventSource(`/api/dump/keys/${encodeURIComponent(keyId)}/stream?session=${encodeURIComponent(token)}&q=${encodeURIComponent(q)}&failures=${failures}`);
 
+    const missingUpstreamKinds = (items: readonly DumpMetadata[]): string[] => {
+      const missing: string[] = [];
+      for (const item of items) {
+        const kind = item.upstream?.kind;
+        if (kind && !upstreamWebRegistry.has(kind)) missing.push(kind);
+      }
+      return missing;
+    };
+    const streamGeneration = generationRef.current;
+
     source.addEventListener('snapshot', raw => {
       const snapshot = (JSON.parse((raw as MessageEvent).data) as { records: DumpMetadata[] }).records;
-      setRecords(current => {
-        const ids = new Set(snapshot.map(record => record.id));
-        const oldest = snapshot.at(-1)?.id;
-        const tail = oldest ? current.filter(record => !ids.has(record.id) && record.id < oldest) : [];
-        const combined = [...snapshot, ...tail];
-        const next = combined.length > MAX_RECORDS ? combined.slice(0, MAX_RECORDS) : combined;
-        seenRef.current = new Set(next.map(record => record.id));
-        return next;
-      });
-      setError(null);
+      const applySnapshot = () => {
+        if (generationRef.current !== streamGeneration) return;
+        setRecords(current => {
+          const ids = new Set(snapshot.map(record => record.id));
+          const oldest = snapshot.at(-1)?.id;
+          const tail = oldest ? current.filter(record => !ids.has(record.id) && record.id < oldest) : [];
+          const combined = [...snapshot, ...tail];
+          const next = combined.length > MAX_RECORDS ? combined.slice(0, MAX_RECORDS) : combined;
+          seenRef.current = new Set(next.map(record => record.id));
+          return next;
+        });
+        setError(null);
+      };
+      const missing = missingUpstreamKinds(snapshot);
+      if (missing.length > 0) {
+        void ensureUpstreamKindsResolved(missing).then(applySnapshot);
+      } else {
+        applySnapshot();
+      }
     });
     source.addEventListener('appended', raw => {
       const record = JSON.parse((raw as MessageEvent).data) as DumpMetadata;
-      if (seenRef.current.has(record.id)) return;
-      seenRef.current.add(record.id);
-      setRecords(current => {
-        if (current.length < MAX_RECORDS) return [record, ...current];
-        const next = [record, ...current.slice(0, MAX_RECORDS - 1)];
-        for (const dropped of current.slice(MAX_RECORDS - 1)) seenRef.current.delete(dropped.id);
-        return next;
-      });
+      const applyAppended = () => {
+        if (generationRef.current !== streamGeneration) return;
+        if (seenRef.current.has(record.id)) return;
+        seenRef.current.add(record.id);
+        setRecords(current => {
+          if (current.length < MAX_RECORDS) return [record, ...current];
+          const next = [record, ...current.slice(0, MAX_RECORDS - 1)];
+          for (const dropped of current.slice(MAX_RECORDS - 1)) seenRef.current.delete(dropped.id);
+          return next;
+        });
+      };
+      const missing = missingUpstreamKinds([record]);
+      if (missing.length > 0) {
+        void ensureUpstreamKindsResolved(missing).then(applyAppended);
+      } else {
+        applyAppended();
+      }
     });
     source.addEventListener('error', raw => {
       const data = (raw as MessageEvent).data as unknown;
@@ -136,6 +165,15 @@ export const useDumpSubscription = (keyId: string | null, initialRecords: DumpMe
         return;
       }
       const page = result.data.records;
+      const missingKinds = page.flatMap(record => (
+        record.upstream && !upstreamWebRegistry.has(record.upstream.kind)
+          ? [record.upstream.kind]
+          : []
+      ));
+      if (missingKinds.length > 0) {
+        await ensureUpstreamKindsResolved(missingKinds);
+        if (generation !== generationRef.current) return;
+      }
       const fresh = page.filter(record => !seenRef.current.has(record.id));
       fresh.forEach(record => seenRef.current.add(record.id));
       if (page.length < PAGE_LIMIT) setHasOlder(false);

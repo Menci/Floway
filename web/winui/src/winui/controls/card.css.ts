@@ -16,20 +16,21 @@
 // rule at the foot of this file is where the two languages disagree.
 
 export const cardCss = `
-/* Both surfaces this file draws from round at ControlCornerRadius, the radius
-   WinUI gives anything inline, where Fluent scales the radius with the card's
-   size. The focus ring is a border on the same pseudo-element and Fluent
-   restates its radius from a selector no weaker than this one, so the ring is
-   named here too and the card keeps one radius focused or not.
-   https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/CornerRadius_themeresources.xaml#L5
-   https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/Expander/Expander.xaml#L26
-   https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/ListViewItem_themeresources.xaml#L58
+/* Top-level container cards round at OverlayCornerRadius (8px), separating
+   grouping surfaces from in-page controls and SettingsCard rows which stay at
+   ControlCornerRadius (4px). Matches Windows 11 geometry hierarchy and
+   Windows 11 Settings CardView outer containers. The focus ring is a border on
+   the same pseudo-element and Fluent restates its radius from a selector no
+   weaker than this one, so the ring is named here too and the card keeps one
+   radius focused or not.
+   https://github.com/MicrosoftDocs/windows-dev-docs/blob/9faccce8e799865138ad3d9833c2e553cefeebbc/hub/apps/design/signature-experiences/geometry.md
+   https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/CornerRadius_themeresources.xaml#L6
    https://github.com/microsoft/fluentui/blob/4aa1084999a8c1ac7245724ad6c76210fe80acf6/packages/react-components/react-card/library/src/components/Card/useCardStyles.styles.ts#L34-L38 */
 .fui-Card.fui-Card,
 .fui-Card.fui-Card::after,
 .fui-Card.fui-Card[data-fui-focus-visible]::after,
 .fui-Card.fui-Card[data-fui-focus-within]:focus-within::after {
-  border-radius: var(--winui-control-corner-radius);
+  border-radius: var(--winui-overlay-corner-radius);
 }
 
 /* Fluent draws a card's stroke on an inset ::after overlay while leaving the

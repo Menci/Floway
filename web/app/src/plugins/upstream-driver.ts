@@ -238,6 +238,14 @@ export const createUpstreamContributionDriver = (
       tracked.appliedLocales.set(language, { bundle, overwrite });
     },
 
+    hasContributions(entry) {
+      return (entry.contributions.upstreams?.length ?? 0) > 0;
+    },
+
+    declaresAnyId(entry, ids) {
+      return (entry.contributions.upstreams ?? []).some(upstream => ids.has(upstream.kind));
+    },
+
     findMissingIds(ids) {
       return ids.filter(kind => !upstreamWebRegistry.has(kind));
     },

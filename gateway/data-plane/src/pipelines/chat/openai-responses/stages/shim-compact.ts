@@ -103,7 +103,14 @@ export const shimOpenAIResponsesCompactStage = defineStep({
         };
       }
       nativeHead = nativeRes.response.value.head;
-      nativeResponse = await collectOpenAIResponsesStreamToResult(scope, nativeRes.response.value.body);
+      const collected = await collectOpenAIResponsesStreamToResult(scope, nativeRes.response.value.body);
+      if (!collected.ok) {
+        return {
+          response: collected,
+          ...(nativeRes.upstreamTranslation === undefined ? {} : { upstreamTranslation: nativeRes.upstreamTranslation }),
+        };
+      }
+      nativeResponse = collected.value;
     } finally {
       scope.cancel(nativeCall);
     }

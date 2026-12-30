@@ -36,6 +36,19 @@ const COPILOT_MODEL_PRICING: readonly PricingRule[] = [
   // https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing
   // https://platform.claude.com/docs/en/models/opus-5-5/overview
   ['claude-opus-5-5', tokenBasePricing({ input_tokens: '4', input_cache_read_tokens: '0.2', input_cache_write_tokens: '5', output_tokens: '20' })],
+  // Opus 5.6 launched on 2026-12-21 at Opus 5.5's $4/$20 standard rates with
+  // 0.05× cache reads and no Fast mode on the first-party Claude API; Copilot
+  // publishes no `-fast` sibling either, so keep this entry Base-only.
+  // https://platform.claude.com/docs/en/models/opus-5-6/overview
+  // https://platform.claude.com/docs/en/about-claude/pricing
+  // https://github.com/anomalyco/models.dev/blob/d4b479899b1bfde691cea9a4e0fd2fc66556a85f/providers/anthropic/models/claude-opus-5-6.toml
+  ['claude-opus-5-6', tokenBasePricing({ input_tokens: '4', input_cache_read_tokens: '0.2', input_cache_write_tokens: '5', output_tokens: '20' })],
+  // Sonnet 5.6 launched on 2026-12-21 at Sonnet 5.5's $2/$10 standard rates
+  // with 0.05× cache reads and no Fast mode.
+  // https://platform.claude.com/docs/en/models/sonnet-5-6/overview
+  // https://platform.claude.com/docs/en/about-claude/pricing
+  // https://github.com/anomalyco/models.dev/blob/823c1309e6884685f36acbb410d640e1a666b5c7/providers/anthropic/models/claude-sonnet-5-6.toml
+  ['claude-sonnet-5-6', tokenBasePricing({ input_tokens: '2', input_cache_read_tokens: '0.1', input_cache_write_tokens: '2.5', output_tokens: '10' })],
   // GitHub lists Sonnet 5.5 at Anthropic's standard rates, with no separate
   // Fast lane. The live Copilot catalog already exposes this exact public id.
   // https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing
@@ -270,30 +283,30 @@ const COPILOT_MODEL_PRICING: readonly PricingRule[] = [
   // https://github.com/github/docs/blob/f067ad0f9840f1b4afb5a801a77f74ef70951189/data/tables/copilot/model-release-status.yml
   // https://cloud.google.com/vertex-ai/generative-ai/pricing
   [/^gemini-3\.[678]-flash$/, tokenBasePricing({ input_tokens: '0.75', input_cache_read_tokens: '0.075', output_tokens: '3.75' })],
-  // Gemini 4 Argon reached Copilot GA on 2026-10-13, billed at Google's list
-  // price. Google runs the same promotional card in both places — $2.00 input,
-  // $0.10 cached input, $10.00 output — through 2026-11-30, doubling on
-  // 2026-12-01; recheck then. GitHub quotes it as a single Default tier and
-  // models.dev agrees on all three rates. Two properties separate it from the
-  // 3.x Gemini rows above: Google lists one band for its 1M-token window
-  // instead of repricing above 200k, and its only caching is implicit, so
-  // there is no cache-write rate to quote. Google sells Batch/Flex/Priority
-  // lanes too, but with no published `serviceTier` coordinate for Copilot this
-  // entry stays Base-only.
-  // https://github.blog/changelog/2026-10-13-gemini-4-argon-in-github-copilot/
+  // Gemini 4 Argon and Carbon both moved off their half-price launch promo
+  // ($2/$0.10/$10) to Google's standard $4/$0.20/$20 rates on 2026-12-01.
+  // Argon was deprecated on 2026-12-01, retired on Copilot on 2026-12-14, and
+  // routes to Carbon at Carbon rates effective 2026-12-15. All Gemini 4 models
+  // (including Gemini Helium, published under the bare `gemini-helium` id on
+  // 2026-12-18) share a single flat 1M-token Default band with implicit
+  // caching only; Google's 1.25× cache-write charge for Gemini 4 takes effect
+  // on 2027-01-12 — recheck these entries after that date. Google sells
+  // Batch/Flex/Priority lanes too, but with no published `serviceTier`
+  // coordinate for Copilot these entries stay Base-only.
+  // https://github.blog/changelog/2026-12-18-gemini-helium-in-github-copilot/
   // https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing
-  // https://ai.google.dev/gemini-api/docs/pricing#gemini-4-argon
-  // https://github.com/anomalyco/models.dev/blob/03312cc3c02d44bac48abd405d181fcc9c85881d/models/google/gemini-4-argon.toml
-  ['gemini-4-argon', tokenBasePricing({ input_tokens: '2', input_cache_read_tokens: '0.1', output_tokens: '10' })],
-  // Gemini 4 Carbon, Hydrogen, and Neon are GA on GitHub Copilot and quoted on
-  // GitHub's billing reference as single Default tiers (no >200k threshold)
-  // with implicit caching only. models.dev agrees on all three rates for each
-  // model.
-  // https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing
-  // https://models.dev/api.json
-  ['gemini-4-carbon', tokenBasePricing({ input_tokens: '2', input_cache_read_tokens: '0.1', output_tokens: '10' })],
+  // https://ai.google.dev/gemini-api/docs/pricing#gemini-4-carbon
+  // https://ai.google.dev/gemini-api/docs/pricing#gemini-helium
+  // https://ai.google.dev/gemini-api/docs/deprecations#gemini-4-models
+  // https://ai.google.dev/gemini-api/docs/caching#gemini-4-caching-pricing-changes
+  // https://github.com/anomalyco/models.dev/blob/a804b351d0f001138b9031faea6aee7581ef5a59/providers/google/models/gemini-4-argon.toml
+  // https://github.com/anomalyco/models.dev/blob/0be56b53872bb867f48ed6d7347695adac68c254/providers/github-copilot/models/gemini-4-carbon.toml
+  // https://github.com/anomalyco/models.dev/blob/a6e15179a9bfdc5fd6d77e0d8698f580de437c57/providers/github-copilot/models/gemini-helium.toml
+  ['gemini-4-argon', tokenBasePricing({ input_tokens: '4', input_cache_read_tokens: '0.2', output_tokens: '20' })],
+  ['gemini-4-carbon', tokenBasePricing({ input_tokens: '4', input_cache_read_tokens: '0.2', output_tokens: '20' })],
   ['gemini-4-hydrogen', tokenBasePricing({ input_tokens: '1.5', input_cache_read_tokens: '0.075', output_tokens: '7.5' })],
   ['gemini-4-neon', tokenBasePricing({ input_tokens: '3', input_cache_read_tokens: '0.15', output_tokens: '15' })],
+  ['gemini-helium', tokenBasePricing({ input_tokens: '1.5', input_cache_read_tokens: '0.075', output_tokens: '7.5' })],
   // xAI reprices the whole request at 2× once the prompt reaches 200k tokens.
   // Cached-read is xAI's own published $0.30/$0.60; Copilot's catalog and
   // LiteLLM both carry $0.50/$1.00 for that metric, which the vendor contradicts.

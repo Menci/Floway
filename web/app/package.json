@@ -37,6 +37,7 @@
     "@fluentui/react-components": "^9.75.3",
     "@fluentui/react-icons": "^2.0.348",
     "@hookform/resolvers": "^7.0.16",
+    "@simplewebauthn/browser": "^14.2.0",
     "hono": "^5.0.3",
     "i18next": "^27.2.12",
     "isbot": "^5.2.5",

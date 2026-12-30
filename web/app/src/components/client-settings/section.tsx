@@ -65,7 +65,7 @@ export function ClientSettingsSection({
   };
 
   return (
-    <>
+    <div aria-label={t(`settings.client.titles.${scope}`)} className="grid gap-1 min-w-0" role="region">
       <ClientSettingsCards
         codexPreview={codexPreview}
         disabled={saving}
@@ -80,9 +80,9 @@ export function ClientSettingsSection({
 
       <div className="flex justify-start mt-3">
         <Button appearance="primary" disabledFocusable={saving || invalid} onClick={() => void save()}>
-          {t('settings.client.save')}
+          {t('ui.save')}
         </Button>
       </div>
-    </>
+    </div>
   );
 }

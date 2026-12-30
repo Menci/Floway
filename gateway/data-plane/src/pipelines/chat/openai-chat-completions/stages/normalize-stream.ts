@@ -1,5 +1,8 @@
 import { rewriteDeepSeekInboundDeltas } from '../lib/shape.ts';
-import { normalizeOpenAIChatUsageObject } from '../lib/usage.ts';
+import {
+  isZeroTotalOpenAIChatUsage,
+  normalizeOpenAIChatUsageObject,
+} from '../lib/usage.ts';
 import {
   createStream,
   defineStep,
@@ -63,6 +66,14 @@ export const normalizeOpenAIChatCompletionsStreamStage = defineStep({
           const rawUsage = chunk.usage;
           if (rawUsage === undefined || rawUsage === null || typeof rawUsage !== 'object') {
             yield chunk === item.value ? item : ok(chunk);
+            continue;
+          }
+
+          if (isZeroTotalOpenAIChatUsage(rawUsage)) {
+            if (chunk.choices.length > 0) {
+              const { usage: _stripped, ...withoutUsage } = chunk;
+              yield ok(withoutUsage);
+            }
             continue;
           }
 

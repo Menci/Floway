@@ -178,10 +178,8 @@ test('OpenAI Responses WebSocket forwards stream events, echoes event_id, and en
       client.send(JSON.stringify({
         type: 'response.create',
         event_id: 'evt_1',
-        response: {
-          model: 'gpt-direct-responses',
-          input: 'hello',
-        },
+        model: 'gpt-direct-responses',
+        input: 'hello',
       }));
 
       const messages = await received;
@@ -219,10 +217,8 @@ test('OpenAI Responses WebSocket rejects the next turn after its API key is rota
       client.send(JSON.stringify({
         type: 'response.create',
         event_id: 'after-key-rotation',
-        response: {
-          model: 'gpt-direct-responses',
-          input: 'must not reach the upstream',
-        },
+        model: 'gpt-direct-responses',
+        input: 'must not reach the upstream',
       }));
 
       assertEquals(await received, [{
@@ -276,10 +272,8 @@ test('OpenAI Responses WebSocket reports a failed turn when an output item canno
         client.send(JSON.stringify({
           type: 'response.create',
           event_id: 'evt_persist_failure',
-          response: {
-            model: 'gpt-direct-responses',
-            input: 'hello',
-          },
+          model: 'gpt-direct-responses',
+          input: 'hello',
         }));
 
         const messages = await received;
@@ -382,10 +376,8 @@ test('OpenAI Responses WebSocket keep-alive waits for the first event and takes 
         client.send(JSON.stringify({
           type: 'response.create',
           event_id: 'evt_keepalive',
-          response: {
-            model: 'gpt-direct-responses',
-            input: 'hello',
-          },
+          model: 'gpt-direct-responses',
+          input: 'hello',
         }));
 
         await upstreamReadStarted;
@@ -526,7 +518,9 @@ test('OpenAI Responses WebSocket interrupts an active turn and continues from it
       client.send(JSON.stringify({
         type: 'response.create',
         event_id: 'evt_create',
-        response: { model: 'gpt-direct-responses', input: 'start', store: false },
+        model: 'gpt-direct-responses',
+        input: 'start',
+        store: false,
       }));
       const initial = await started;
       assertEquals(initial.map(message => message.type), [
@@ -576,12 +570,10 @@ test('OpenAI Responses WebSocket interrupts an active turn and continues from it
       const followUpStarted = waitForMessages(client, messages => messages.some(message => message.type === 'response.created'));
       client.send(JSON.stringify({
         type: 'response.create',
-        response: {
-          model: 'gpt-direct-responses',
-          previous_response_id: responseId,
-          input: 'change direction',
-          store: false,
-        },
+        model: 'gpt-direct-responses',
+        previous_response_id: responseId,
+        input: 'change direction',
+        store: false,
       }));
       await followUpStarted;
       client.send(JSON.stringify({ type: 'response.interrupt', response_id: responseId, mode: 'discard_partial_items' }));
@@ -628,7 +620,7 @@ test('OpenAI Responses WebSocket returns invalid_request_error for malformed cli
     // The whole-frame comparisons around these two already pin the error
     // frame's own keys, so they assert the error body alone.
     const invalidResponse = waitForMessages(client, messages => messages.length === 1);
-    client.send(JSON.stringify({ type: 'response.create', event_id: 'evt_response', response: {} }));
+    client.send(JSON.stringify({ type: 'response.create', event_id: 'evt_response' }));
 
     const [invalidResponseMessage] = await invalidResponse;
     assertExists(invalidResponseMessage);
@@ -642,7 +634,7 @@ test('OpenAI Responses WebSocket returns invalid_request_error for malformed cli
     });
 
     const invalidInput = waitForMessages(client, messages => messages.length === 1);
-    client.send(JSON.stringify({ type: 'response.create', event_id: 'evt_input', response: { model: 'test-model' } }));
+    client.send(JSON.stringify({ type: 'response.create', event_id: 'evt_input', model: 'test-model' }));
 
     const [invalidInputMessage] = await invalidInput;
     assertExists(invalidInputMessage);
@@ -659,7 +651,8 @@ test('OpenAI Responses WebSocket returns invalid_request_error for malformed cli
     client.send(JSON.stringify({
       type: 'response.create',
       event_id: 'evt_item',
-      response: { model: 'test-model', input: [null] },
+      model: 'test-model',
+      input: [null],
     }));
 
     assertEquals(await invalidItem, [{
@@ -710,11 +703,9 @@ test('OpenAI Responses WebSocket store:false keeps session snapshots without dur
       const firstTerminal = waitForMessages(client, messages => messages.some(isTerminalResponseEvent));
       client.send(JSON.stringify({
         type: 'response.create',
-        response: {
-          model: 'gpt-direct-responses',
-          input: 'first question',
-          store: false,
-        },
+        model: 'gpt-direct-responses',
+        input: 'first question',
+        store: false,
       }));
       const firstMessages = await firstTerminal;
       const firstResponseId = terminalResponseId(firstMessages);
@@ -741,12 +732,10 @@ test('OpenAI Responses WebSocket store:false keeps session snapshots without dur
       client.send(JSON.stringify({
         type: 'response.create',
         event_id: 'evt_followup',
-        response: {
-          model: 'gpt-direct-responses',
-          previous_response_id: firstResponseId,
-          input: 'follow-up',
-          store: false,
-        },
+        model: 'gpt-direct-responses',
+        previous_response_id: firstResponseId,
+        input: 'follow-up',
+        store: false,
       }));
       const secondMessages = await followupTerminal;
       const secondResponseId = terminalResponseId(secondMessages);
@@ -770,12 +759,10 @@ test('OpenAI Responses WebSocket store:false keeps session snapshots without dur
       sessionB.send(JSON.stringify({
         type: 'response.create',
         event_id: 'evt_cross_session',
-        response: {
-          model: 'gpt-direct-responses',
-          previous_response_id: firstResponseId,
-          input: 'cross-session attempt',
-          store: false,
-        },
+        model: 'gpt-direct-responses',
+        previous_response_id: firstResponseId,
+        input: 'cross-session attempt',
+        store: false,
       }));
 
       assertEquals(await missingError, [{
@@ -826,12 +813,10 @@ test('OpenAI Responses WebSocket answers a Codex generate:false prewarm locally 
       const prewarmTerminal = waitForMessages(client, messages => messages.some(isTerminalResponseEvent));
       client.send(JSON.stringify({
         type: 'response.create',
-        response: {
-          model: 'gpt-direct-responses',
-          input: [{ type: 'message', role: 'developer', content: 'Base instructions' }],
-          store: false,
-          generate: false,
-        },
+        model: 'gpt-direct-responses',
+        input: [{ type: 'message', role: 'developer', content: 'Base instructions' }],
+        store: false,
+        generate: false,
       }));
       const prewarmMessages = await prewarmTerminal;
       const prewarmResponseId = terminalResponseId(prewarmMessages);
@@ -847,12 +832,10 @@ test('OpenAI Responses WebSocket answers a Codex generate:false prewarm locally 
       const turnTerminal = waitForMessages(client, messages => messages.some(isTerminalResponseEvent));
       client.send(JSON.stringify({
         type: 'response.create',
-        response: {
-          model: 'gpt-direct-responses',
-          previous_response_id: prewarmResponseId,
-          input: 'first question',
-          store: false,
-        },
+        model: 'gpt-direct-responses',
+        previous_response_id: prewarmResponseId,
+        input: 'first question',
+        store: false,
       }));
       await turnTerminal;
 
@@ -902,7 +885,9 @@ test.each([
       client.send(JSON.stringify({
         type: 'response.create',
         event_id: 'evt_rejected',
-        response: { model: 'gpt-direct-responses', input: 'question', store: false },
+        model: 'gpt-direct-responses',
+        input: 'question',
+        store: false,
       }));
       assertEquals(await rejected, [{
         type: 'error',
@@ -968,7 +953,9 @@ test('OpenAI Responses WebSocket evicts a continuation that failed through a str
       const firstTerminal = waitForMessages(client, messages => messages.some(isTerminalResponseEvent));
       client.send(JSON.stringify({
         type: 'response.create',
-        response: { model: 'gpt-direct-responses', input: 'first question', store: false },
+        model: 'gpt-direct-responses',
+        input: 'first question',
+        store: false,
       }));
       const firstResponseId = terminalResponseId(await firstTerminal);
 
@@ -976,12 +963,10 @@ test('OpenAI Responses WebSocket evicts a continuation that failed through a str
       client.send(JSON.stringify({
         type: 'response.create',
         event_id: 'evt_streamed_failure',
-        response: {
-          model: 'gpt-direct-responses',
-          previous_response_id: firstResponseId,
-          input: 'follow-up the upstream abandons',
-          store: false,
-        },
+        model: 'gpt-direct-responses',
+        previous_response_id: firstResponseId,
+        input: 'follow-up the upstream abandons',
+        store: false,
       }));
       const failedMessages = await failedTurn;
       assertEquals(failedMessages.map(message => message.type), ['response.created', 'error', 'response.in_progress', 'response.failed']);
@@ -994,12 +979,10 @@ test('OpenAI Responses WebSocket evicts a continuation that failed through a str
       client.send(JSON.stringify({
         type: 'response.create',
         event_id: 'evt_evicted',
-        response: {
-          model: 'gpt-direct-responses',
-          previous_response_id: firstResponseId,
-          input: 'retry from the same id',
-          store: false,
-        },
+        model: 'gpt-direct-responses',
+        previous_response_id: firstResponseId,
+        input: 'retry from the same id',
+        store: false,
       }));
 
       assertEquals(await evicted, [{
@@ -1049,7 +1032,7 @@ test.each([
       const raw = recordRawMessages(client);
       try {
         const received = waitForMessages(client, messages => messages.some(message => message.type === 'error'));
-        client.send(JSON.stringify({ type: 'response.create', event_id: 'evt_standalone', response: { model: 'gpt-direct-responses', input: 'hello' } }));
+        client.send(JSON.stringify({ type: 'response.create', event_id: 'evt_standalone', model: 'gpt-direct-responses', input: 'hello' }));
         const messages = await received;
         assertEquals(messages.map(message => message.type), announced ? ['response.created', 'error'] : ['error']);
         assertEquals(messages.at(-1), { ...nativeError, event_id: 'evt_standalone' });
@@ -1061,7 +1044,7 @@ test.each([
           const created = messages[0] as { response: { id: string } };
           client.send(JSON.stringify({ type: 'response.interrupt', event_id: 'evt_late_interrupt', response_id: created.response.id, mode: 'discard_partial_items' }));
         }
-        client.send(JSON.stringify({ type: 'response.create', event_id: 'evt_after_error', response: { model: 'gpt-direct-responses', input: 'next turn' } }));
+        client.send(JSON.stringify({ type: 'response.create', event_id: 'evt_after_error', model: 'gpt-direct-responses', input: 'next turn' }));
         assert((await nextTurn).every(message => message.event_id === 'evt_after_error'));
         assertEquals(responseCalls, 2);
       } finally {
@@ -1141,7 +1124,9 @@ test('OpenAI Responses WebSocket makes a done reasoning item reusable from a fre
           messages.some(message => message.type === 'response.output_item.done'));
         firstClient.send(JSON.stringify({
           type: 'response.create',
-          response: { model: 'gpt-direct-responses', store: true, input: 'first' },
+          model: 'gpt-direct-responses',
+          store: true,
+          input: 'first',
         }));
         const messages = await firstItemDone;
         const done = messages.find(message => message.type === 'response.output_item.done') as { item?: typeof originalReasoning } | undefined;
@@ -1152,11 +1137,9 @@ test('OpenAI Responses WebSocket makes a done reasoning item reusable from a fre
         secondClient = await connectOpenAIResponsesWebSocket(apiKey.key);
         secondClient.send(JSON.stringify({
           type: 'response.create',
-          response: {
-            model: 'gpt-direct-responses',
-            store: true,
-            input: [done.item, { type: 'message', role: 'user', content: 'continue' }],
-          },
+          model: 'gpt-direct-responses',
+          store: true,
+          input: [done.item, { type: 'message', role: 'user', content: 'continue' }],
         }));
         const replay = await secondBody;
         assert(Array.isArray(replay.input));
@@ -1229,10 +1212,8 @@ test('OpenAI Responses WebSocket holds the session lifetime open until a turn th
       client.send(JSON.stringify({
         type: 'response.create',
         event_id: 'evt_ws_lifetime',
-        response: {
-          model: 'gpt-direct-responses',
-          input: 'hello',
-        },
+        model: 'gpt-direct-responses',
+        input: 'hello',
       }));
 
       await waitForMessages(client, messages => messages.length >= 1);
@@ -1302,16 +1283,14 @@ test('OpenAI Responses WebSocket dispatches each Codex turn with the metadata bl
       const firstTerminal = waitForMessages(socket, messages => messages.some(isTerminalResponseEvent));
       socket.send(JSON.stringify({
         type: 'response.create',
-        response: {
-          model: 'gpt-5.4',
-          input: 'turn one input',
-          client_metadata: {
-            session_id: 'codex-session',
-            thread_id: 'codex-thread',
-            'x-codex-window-id': 'codex-thread:0',
-            turn_id: 'turn-1',
-            'x-codex-turn-metadata': JSON.stringify(handshakeTurnMetadata),
-          },
+        model: 'gpt-5.4',
+        input: 'turn one input',
+        client_metadata: {
+          session_id: 'codex-session',
+          thread_id: 'codex-thread',
+          'x-codex-window-id': 'codex-thread:0',
+          turn_id: 'turn-1',
+          'x-codex-turn-metadata': JSON.stringify(handshakeTurnMetadata),
         },
       }));
       await firstTerminal;
@@ -1319,29 +1298,27 @@ test('OpenAI Responses WebSocket dispatches each Codex turn with the metadata bl
       const secondTerminal = waitForMessages(socket, messages => messages.some(isTerminalResponseEvent));
       socket.send(JSON.stringify({
         type: 'response.create',
-        response: {
-          model: 'gpt-5.4',
-          input: [
-            { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'turn two input' }] },
-            { type: 'compaction_trigger' },
-          ],
-          client_metadata: {
+        model: 'gpt-5.4',
+        input: [
+          { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'turn two input' }] },
+          { type: 'compaction_trigger' },
+        ],
+        client_metadata: {
+          session_id: 'codex-session',
+          thread_id: 'codex-thread',
+          // Codex advances the window on auto-compaction and the advanced
+          // value never reaches the handshake.
+          'x-codex-window-id': 'codex-thread:1',
+          turn_id: 'turn-2',
+          'x-codex-turn-metadata': JSON.stringify({
             session_id: 'codex-session',
             thread_id: 'codex-thread',
-            // Codex advances the window on auto-compaction and the advanced
-            // value never reaches the handshake.
-            'x-codex-window-id': 'codex-thread:1',
+            window_id: 'codex-thread:1',
             turn_id: 'turn-2',
-            'x-codex-turn-metadata': JSON.stringify({
-              session_id: 'codex-session',
-              thread_id: 'codex-thread',
-              window_id: 'codex-thread:1',
-              turn_id: 'turn-2',
-              request_kind: 'compaction',
-              compaction: { trigger: 'auto', reason: 'context_limit', implementation: 'responses_compaction_v2', phase: 'standalone_turn', strategy: 'memento' },
-              turn_started_at_unix_ms: 1700000000002,
-            }),
-          },
+            request_kind: 'compaction',
+            compaction: { trigger: 'auto', reason: 'context_limit', implementation: 'responses_compaction_v2', phase: 'standalone_turn', strategy: 'memento' },
+            turn_started_at_unix_ms: 1700000000002,
+          }),
         },
       }));
       await secondTerminal;
@@ -1418,7 +1395,9 @@ test('OpenAI Responses WebSocket echoes durable store state, chains upstream pre
       const t1Done = waitForMessages(socket1, messages => messages.some(isTerminalResponseEvent));
       socket1.send(JSON.stringify({
         type: 'response.create',
-        response: { model: 'gpt-ws-stateful', store: true, input: 'WS turn 1' },
+        model: 'gpt-ws-stateful',
+        store: true,
+        input: 'WS turn 1',
       }));
       const t1Messages = await t1Done;
       const t1Id = terminalResponseId(t1Messages);
@@ -1427,7 +1406,10 @@ test('OpenAI Responses WebSocket echoes durable store state, chains upstream pre
       const t2Done = waitForMessages(socket1, messages => messages.some(isTerminalResponseEvent));
       socket1.send(JSON.stringify({
         type: 'response.create',
-        response: { model: 'gpt-ws-stateful', store: true, previous_response_id: t1Id, input: 'WS turn 2' },
+        model: 'gpt-ws-stateful',
+        store: true,
+        previous_response_id: t1Id,
+        input: 'WS turn 2',
       }));
       const t2Id = terminalResponseId(await t2Done);
       expect(upstreamBodies[1]!.previous_response_id).toBe('resp_ws_prefix_1');
@@ -1439,7 +1421,10 @@ test('OpenAI Responses WebSocket echoes durable store state, chains upstream pre
       const ns2Done = waitForMessages(socket2, messages => messages.some(isTerminalResponseEvent));
       socket2.send(JSON.stringify({
         type: 'response.create',
-        response: { model: 'gpt-ws-stateful', store: false, previous_response_id: t1Id, input: 'WS no-store turn 2' },
+        model: 'gpt-ws-stateful',
+        store: false,
+        previous_response_id: t1Id,
+        input: 'WS no-store turn 2',
       }));
       const ns2Messages = await ns2Done;
       const ns2Id = terminalResponseId(ns2Messages);
@@ -1448,7 +1433,10 @@ test('OpenAI Responses WebSocket echoes durable store state, chains upstream pre
       const ns3Done = waitForMessages(socket2, messages => messages.some(isTerminalResponseEvent));
       socket2.send(JSON.stringify({
         type: 'response.create',
-        response: { model: 'gpt-ws-stateful', store: false, previous_response_id: ns2Id, input: 'WS no-store turn 3' },
+        model: 'gpt-ws-stateful',
+        store: false,
+        previous_response_id: ns2Id,
+        input: 'WS no-store turn 3',
       }));
       const ns3Messages = await ns3Done;
       expect(ns3Messages.at(-1)?.type).toBe('response.completed');
@@ -1460,7 +1448,9 @@ test('OpenAI Responses WebSocket echoes durable store state, chains upstream pre
       const zeroRetentionDone = waitForMessages(socket2, messages => messages.some(isTerminalResponseEvent));
       socket2.send(JSON.stringify({
         type: 'response.create',
-        response: { model: 'gpt-ws-stateful', store: true, input: 'WS retention 0' },
+        model: 'gpt-ws-stateful',
+        store: true,
+        input: 'WS retention 0',
       }));
       const zeroRetentionMessages = await zeroRetentionDone;
       expect((zeroRetentionMessages.at(-1) as { response?: { store?: unknown } }).response?.store).toBe(false);
@@ -1472,7 +1462,10 @@ test('OpenAI Responses WebSocket echoes durable store state, chains upstream pre
       const afterExpiryDone = waitForMessages(socket1, messages => messages.some(isTerminalResponseEvent));
       socket1.send(JSON.stringify({
         type: 'response.create',
-        response: { model: 'gpt-ws-stateful', store: true, previous_response_id: t2Id, input: 'WS turn after durable expiry' },
+        model: 'gpt-ws-stateful',
+        store: true,
+        previous_response_id: t2Id,
+        input: 'WS turn after durable expiry',
       }));
       const afterExpiryMessages = await afterExpiryDone;
       expect(afterExpiryMessages.at(-1)?.type).toBe('response.completed');

@@ -11,6 +11,7 @@ import {
   OutcomeMessageBar,
   PageHeader,
   Panel,
+  SETTINGS_COLUMN_MAX_WIDTH_CLASS,
   useCopyToClipboard,
   useOutcomeToasts,
 } from '@floway-dev/web-ui';
@@ -86,8 +87,8 @@ export default function DashboardServicesApiKeys() {
 
   const loaded = keys !== null && upstreams !== null;
 
-  return <section className="grid gap-3 min-w-0 max-w-[960px]">
-    <PageHeader title={t('apiKeys.title')} />
+  return <section className={`dashboard-page ${SETTINGS_COLUMN_MAX_WIDTH_CLASS}`}>
+    <PageHeader className={SETTINGS_COLUMN_MAX_WIDTH_CLASS} title={t('apiKeys.title')} />
 
     {pageError && (
       <OutcomeMessageBar onDismiss={() => setPageError(null)}>{pageError}</OutcomeMessageBar>

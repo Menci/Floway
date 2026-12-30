@@ -113,7 +113,7 @@ export function QuotaDialog({ quota, options, open, onClose, onSaved }: {
     title={<DialogTitle>{t(quota ? 'quotas.dialog.edit' : 'quotas.dialog.add')}</DialogTitle>}
     actions={<DialogActions>
       <Button disabled={saving} onClick={requestClose}>{t('ui.cancel')}</Button>
-      <Button appearance="primary" disabledFocusable={saving} type="submit">{t('quotas.actions.save')}</Button>
+      <Button appearance="primary" disabledFocusable={saving} type="submit">{t('ui.save')}</Button>
     </DialogActions>}
   >
     {failure && <OutcomeMessageBar onDismiss={() => setFailure(null)}>{t(`quotas.errors.${failure}`)}</OutcomeMessageBar>}

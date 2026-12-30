@@ -29,6 +29,8 @@ const markFluentChartPoints = (element: HTMLElement, data: ChartProps, form: 'ar
     if (circles.length !== series.data.length) continue;
     const markers = seriesRunBoundaryPoints(series.data.map(point => point.y));
     circles.forEach((circle, index) => {
+      const { x } = series.data[index]!;
+      circle.dataset.chartPointTime = String(x instanceof Date ? x.getTime() : x);
       circle.dataset.chartPointForm = form;
       circle.dataset.chartPointMarker = markers[index] ? 'boundary' : 'interior';
       if (markers[index]) {

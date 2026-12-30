@@ -1,4 +1,6 @@
 import {
+  abortedOperationStreamReason,
+  isAbortedOperationStreamError,
   operationStreamErrorToError,
   type GatewayCoreOutput,
   type UpstreamTranslationMeta,
@@ -9,6 +11,7 @@ import { sumOpenAIResponsesUsage } from './usage.ts';
 import { isJsonObject, type TextValue } from '@floway-dev/json-shared';
 import {
   createStream,
+  err,
   ok,
   type Err,
   type Result,
@@ -33,6 +36,7 @@ import {
 } from '@floway-dev/protocols/openai-responses';
 import {
   UpstreamContractError,
+  type AbortedFailure,
   type HttpResponseHead,
   type OperationError,
   type OperationStreamError,
@@ -185,7 +189,7 @@ export const completeOpenAIResponsesCompaction = (
 export const collectOpenAIResponsesStreamToResult = async (
   scope: Pick<Scope, 'open'>,
   stream: Stream<OpenAIResponsesStreamEventEx, OperationStreamError>,
-): Promise<OpenAIResponsesResultEx> => {
+): Promise<Result<OpenAIResponsesResultEx, AbortedFailure>> => {
   const reader = scope.open(stream);
   const accumulator = createOpenAIResponsesEventAccumulator();
   let streamErr: OperationStreamError | undefined;
@@ -203,17 +207,22 @@ export const collectOpenAIResponsesStreamToResult = async (
   }
 
   if (streamErr !== undefined) {
+    if (isAbortedOperationStreamError(streamErr)) {
+      const reason = abortedOperationStreamReason(streamErr);
+      return err(reason === undefined ? { kind: 'aborted' } : { kind: 'aborted', reason });
+    }
     throw operationStreamErrorToError(streamErr);
   }
-  return accumulator.result();
+  return ok(accumulator.result());
 };
 
 const collectSummaryTurnFromStream = async (
   scope: Pick<Scope, 'open'>,
   stream: Stream<OpenAIResponsesStreamEventEx, OperationStreamError>,
-): Promise<{ readonly response: OpenAIResponsesResultEx; readonly text: string }> => {
-  const response = await collectOpenAIResponsesStreamToResult(scope, stream);
-  return { response, text: summaryTextFrom(response.output) };
+): Promise<Result<{ readonly response: OpenAIResponsesResultEx; readonly text: string }, AbortedFailure>> => {
+  const collected = await collectOpenAIResponsesStreamToResult(scope, stream);
+  if (!collected.ok) return collected;
+  return ok({ response: collected.value, text: summaryTextFrom(collected.value.output) });
 };
 
 type OpenAIResponsesCompactAttemptOutput = GatewayCoreOutput<'openaiResponses'> & {
@@ -295,11 +304,20 @@ export const runSimulatedCompaction = async (args: {
       }
       const { head, body } = res.response.value;
       const turn = await collectSummaryTurnFromStream(scope, body);
+      if (!turn.ok) {
+        return {
+          kind: 'error',
+          outcome: {
+            response: turn,
+            ...translation,
+          },
+        };
+      }
       return {
         kind: 'turn',
         head,
-        response: turn.response,
-        text: turn.text,
+        response: turn.value.response,
+        text: turn.value.text,
         ...translation,
       };
     } finally {
@@ -412,7 +430,17 @@ export const runDecryptCompactionOutput = async (args: {
           },
         };
       }
-      ({ response: replayResponse, text } = await collectSummaryTurnFromStream(scope, res.response.value.body));
+      const collected = await collectSummaryTurnFromStream(scope, res.response.value.body);
+      if (!collected.ok) {
+        return {
+          kind: 'error',
+          outcome: {
+            response: collected,
+            ...(res.upstreamTranslation === undefined ? {} : { upstreamTranslation: res.upstreamTranslation }),
+          },
+        };
+      }
+      ({ response: replayResponse, text } = collected.value);
     } finally {
       scope.cancel(call);
     }

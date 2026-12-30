@@ -4,6 +4,7 @@ import {
   createEncodeProtocolResponseStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
+  createRetainOnClientDisconnectStage,
   defineHttpRoute,
   encodeHttpStage,
   gatewaySpace,
@@ -20,13 +21,14 @@ import {
 } from '../../common/lib/openai-errors.ts';
 import { parseOpenAIEmbeddingsHttpStage } from './stages/parse-http.ts';
 import type { TokenUsage } from '@floway-dev/gateway-contracts';
+import { readFiniteJsonNumber } from '@floway-dev/json-shared';
 import { compose } from '@floway-dev/pipeline';
 import type { OpenAIEmbeddingsResultEx } from '@floway-dev/protocols/openai-embeddings';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
 const tokenUsageFromOpenAIEmbeddingsBody = (body: OpenAIEmbeddingsResultEx): TokenUsage | null => {
-  const promptTokens = body.usage?.prompt_tokens;
-  return typeof promptTokens === 'number' ? tokenUsage({ input: promptTokens }) : null;
+  const promptTokens = readFiniteJsonNumber(body.usage?.prompt_tokens);
+  return promptTokens !== undefined ? tokenUsage({ input: promptTokens }) : null;
 };
 
 const encodeOpenAIEmbeddingsResponseStage = createEncodeProtocolResponseStage({
@@ -53,6 +55,7 @@ export const openaiEmbeddingsRoute = defineHttpRoute(
           localApiError(400, `Model ${modelId} does not support the /embeddings endpoint.`),
       }),
       runFailoverStage,
+      createRetainOnClientDisconnectStage('openaiEmbeddings'),
       createRecordMeteringStage('openaiEmbeddings', {
         operation: 'embeddings',
         usage: {

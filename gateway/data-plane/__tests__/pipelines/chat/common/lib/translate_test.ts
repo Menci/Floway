@@ -66,8 +66,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
     const baseEnv = createTestPipelineEnv();
     const dump = new DumpAccumulator(
       makeTestApiKey({ dumpRetentionSeconds: 3600 }),
-      { method: 'POST', path: '/v1/chat/completions', headers: [], bodyByteLength: 2, streamError: null },
-      new Uint8Array([123, 125]),
+      { method: 'POST', path: '/v1/chat/completions', headers: [] },
       Date.now(),
       { repo: baseEnv.repo, dumpStore: baseEnv.bindings.dumpStore, dumpBroker: baseEnv.bindings.dumpBroker },
     );
@@ -265,8 +264,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
     const baseEnv = createTestPipelineEnv();
     const dump = new DumpAccumulator(
       makeTestApiKey({ dumpRetentionSeconds: 3600 }),
-      { method: 'POST', path: '/v1/chat/completions', headers: [], bodyByteLength: 2, streamError: null },
-      new Uint8Array([123, 125]),
+      { method: 'POST', path: '/v1/chat/completions', headers: [] },
       Date.now(),
       { repo: baseEnv.repo, dumpStore: baseEnv.bindings.dumpStore, dumpBroker: baseEnv.bindings.dumpBroker },
     );
@@ -624,8 +622,7 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
     const baseEnv = createTestPipelineEnv();
     const dump = new DumpAccumulator(
       makeTestApiKey({ dumpRetentionSeconds: 3600 }),
-      { method: 'POST', path: '/v1/chat/completions', headers: [], bodyByteLength: 2, streamError: null },
-      new Uint8Array([123, 125]),
+      { method: 'POST', path: '/v1/chat/completions', headers: [] },
       Date.now(),
       { repo: baseEnv.repo, dumpStore: baseEnv.bindings.dumpStore, dumpBroker: baseEnv.bindings.dumpBroker },
     );
@@ -710,8 +707,8 @@ describe('chat/common/translate (pairwise cross-space branch)', () => {
     expect(stored.meta.targetApi).toBe('openaiResponses');
     expect(stored.response.upstream?.status).toBe(400);
     expect(stored.response.upstream?.body.type).toBe('bytes');
-    if (stored.response.upstream?.body.type === 'bytes') {
-      expect(new TextDecoder().decode(stored.response.upstream.body.body)).toContain('winning attempt');
+    if (stored.response.upstream?.body.type === 'bytes' && stored.response.upstream.body.body.kind === 'bytes') {
+      expect(new TextDecoder().decode(stored.response.upstream.body.body.bytes)).toContain('winning attempt');
     }
   });
 });

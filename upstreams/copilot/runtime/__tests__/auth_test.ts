@@ -6,6 +6,8 @@ import {
   buildCopilotModelAccessHeaders,
   CLAUDE_AGENT_USER_AGENT,
   exchangeCopilotToken,
+  githubHeaders,
+  githubUserHeaders,
   type CopilotAuth,
 } from '../src/auth.ts';
 import { clearInProcessCopilotTokenCache } from '../src/index.ts';
@@ -333,4 +335,16 @@ test('buildCopilotHeaders wraps Bearer token in Secret and builds exact identity
   expect(modelAccess.get('openai-intent')).toBe('model-access');
   expect(modelAccess.get('x-interaction-type')).toBe('model-access');
   expect(modelAccess.get('content-type')).toBeNull();
+});
+
+test('githubHeaders and githubUserHeaders use distinct API version dates for Copilot management vs GitHub REST', () => {
+  expect(githubHeaders('gho_test')).toMatchObject({
+    authorization: 'token gho_test',
+    'x-github-api-version': '2025-04-01',
+  });
+  expect(githubUserHeaders('gho_test')).toMatchObject({
+    accept: 'application/vnd.github+json',
+    authorization: 'token gho_test',
+    'x-github-api-version': '2022-11-28',
+  });
 });

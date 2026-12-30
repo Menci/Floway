@@ -1,5 +1,6 @@
+import type { InboundHttpRequestBody } from '../../../common/index.ts';
 import { anthropicMessagesErrorBody } from './errors.ts';
-import { isJsonObject } from '@floway-dev/json-shared';
+import { isJsonObject, type TextValue } from '@floway-dev/json-shared';
 import {
   deleteHeader,
   getHeaders,
@@ -9,7 +10,6 @@ import {
   type AnthropicMessagesPayload,
   parseAnthropicBetaHeader,
 } from '@floway-dev/protocols/anthropic-messages';
-import { type HttpRequestBody } from '@floway-dev/protocols/common';
 
 // Reject `anthropic_beta` / `betas` in the body; the Anthropic Messages protocol
 // carries them via the `anthropic-beta` HTTP header.
@@ -30,7 +30,7 @@ const bodyBetaRejection = (record: Record<string, unknown>): Record<string, unkn
 };
 
 export const parseAnthropicMessagesHttpBody = (
-  rawBody: HttpRequestBody,
+  rawBody: InboundHttpRequestBody,
   headers: HttpHeaders,
 ) => {
   if (rawBody.kind !== 'json') {
@@ -68,7 +68,7 @@ export const parseAnthropicMessagesHttpBody = (
   const anthropicBeta = parseAnthropicBetaHeader(
     rawBetas.length === 0 ? null : rawBetas.join(','),
   );
-  const payload = bodyWithoutModel as unknown as AnthropicMessagesPayload;
+  const payload = bodyWithoutModel as unknown as AnthropicMessagesPayload<TextValue>;
 
   return {
     ok: true as const,

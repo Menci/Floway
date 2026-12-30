@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import { kimiCodeWebEn } from '../src/locales/en';
 import { KimiCodeUsageCard } from '../src/usage-card';
-import { currentUsage, kimiCodeRecord, legacyUsage } from './fixture';
+import { fiveHourOnlyUsage, kimiCodeRecord, monthlyUsage, monthlyUsageWithWeeklyCounter, weeklyUsage } from './fixture';
 import { createUpstreamWebTestTranslator } from '@floway-dev/upstream-web/testing';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
@@ -25,16 +25,28 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); });
 
 test.each([
-  ['current', currentUsage, 'monthly'],
-  ['legacy', legacyUsage, 'weekly'],
-] as const)('renders %s subscription windows without treating the Code breakdown as a quota', (_generation, usage, longWindow) => {
+  ['monthly windows', monthlyUsage, 'monthly'],
+  ['weekly windows', weeklyUsage, 'weekly'],
+  ['monthly windows served alongside top-level usage counters', monthlyUsageWithWeeklyCounter, 'monthly'],
+] as const)('renders %s without treating the Code breakdown as a quota', (_name, usage, longWindow) => {
   const record = kimiCodeRecord(usage);
   renderInApp(<KimiCodeUsageCard record={record} probeRecord={{ ...record }} />);
   expect(screen.getAllByRole('progressbar')).toHaveLength(2);
   expect(screen.getByText(kimiCodeWebEn.editor.usage.window.five_hour)).toBeTruthy();
   expect(screen.getByText(kimiCodeWebEn.editor.usage.window[longWindow])).toBeTruthy();
+  const otherLongWindow = longWindow === 'monthly' ? 'weekly' : 'monthly';
+  expect(screen.queryByText(kimiCodeWebEn.editor.usage.window[otherLongWindow])).toBeNull();
   expect(screen.queryAllByText(t('upstreamVendors.kimi-code.editor.usage.monthlyCodeShare', { percent: 40 })))
     .toHaveLength(longWindow === 'monthly' ? 1 : 0);
+});
+
+test('renders only the five-hour window when it is the sole pool served', () => {
+  const record = kimiCodeRecord(fiveHourOnlyUsage);
+  renderInApp(<KimiCodeUsageCard record={record} probeRecord={{ ...record }} />);
+  expect(screen.getAllByRole('progressbar')).toHaveLength(1);
+  expect(screen.getByText(kimiCodeWebEn.editor.usage.window.five_hour)).toBeTruthy();
+  expect(screen.queryByText(kimiCodeWebEn.editor.usage.window.weekly)).toBeNull();
+  expect(screen.queryByText(kimiCodeWebEn.editor.usage.window.monthly)).toBeNull();
 });
 
 test('a successful quota refresh remains successful when account details are unavailable', async () => {
@@ -49,7 +61,7 @@ test('a successful quota refresh remains successful when account details are una
     },
   };
   usageResponse = {
-    observation: { fetchedAt: 2000, data: legacyUsage },
+    observation: { fetchedAt: 2000, data: weeklyUsage },
     account: null,
     accountError: 'account details unavailable',
   };

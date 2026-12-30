@@ -36,8 +36,8 @@ test('permission reads require Permission.View while writes still require admin'
 
 test('viewing a user makes their membership groups visible in the principal picker', async () => {
   const { apiKey, repo } = await setupAppTest();
-  await repo.users.save({ id: 3, username: 'bob', passwordHash: null, isAdmin: false, createdAt: '', deletedAt: null });
-  await repo.users.save({ id: 4, username: 'hidden-member', passwordHash: null, isAdmin: false, createdAt: '', deletedAt: null });
+  await repo.users.save({ id: 3, username: 'bob', email: null, passwordHash: null, isAdmin: false, createdAt: '', deletedAt: null });
+  await repo.users.save({ id: 4, username: 'hidden-member', email: null, passwordHash: null, isAdmin: false, createdAt: '', deletedAt: null });
   const first = await repo.groups.create('First', 120);
   const second = await repo.groups.create('Second', 180);
   await repo.groups.replaceMembers(first.id, [3, 4]);
@@ -72,7 +72,7 @@ test('viewing a user makes their membership groups visible in the principal pick
 
 test('viewing a group exposes that group without its members or their personal rules', async () => {
   const { apiKey, repo } = await setupAppTest();
-  await repo.users.save({ id: 3, username: 'bob', passwordHash: null, isAdmin: false, createdAt: '', deletedAt: null });
+  await repo.users.save({ id: 3, username: 'bob', email: null, passwordHash: null, isAdmin: false, createdAt: '', deletedAt: null });
   const group = await repo.groups.create('Reviewed', 120);
   await repo.groups.replaceMembers(group.id, [3]);
   await repo.accessRecords.save({ principal: { kind: 'user', id: apiKey.userId }, scope: { kind: 'group', groupId: group.id }, sortOrder: 0, values: { 'Permission.View': true } });
@@ -89,8 +89,8 @@ test('viewing a group exposes that group without its members or their personal r
 
 test('resolving another user\'s scope does not expand that user\'s membership groups', async () => {
   const { apiKey, repo } = await setupAppTest();
-  await repo.users.save({ id: 3, username: 'audited', passwordHash: null, isAdmin: false, createdAt: '', deletedAt: null });
-  await repo.users.save({ id: 4, username: 'other', passwordHash: null, isAdmin: false, createdAt: '', deletedAt: null });
+  await repo.users.save({ id: 3, username: 'audited', email: null, passwordHash: null, isAdmin: false, createdAt: '', deletedAt: null });
+  await repo.users.save({ id: 4, username: 'other', email: null, passwordHash: null, isAdmin: false, createdAt: '', deletedAt: null });
   const group = await repo.groups.create('Shared', 120);
   await repo.groups.replaceMembers(group.id, [3, 4]);
   await repo.accessRecords.save({ principal: { kind: 'user', id: apiKey.userId }, scope: { kind: 'user', userId: 3 }, sortOrder: 0, values: { 'Permission.View': true } });
@@ -110,8 +110,8 @@ test('resolving another user\'s scope does not expand that user\'s membership gr
 
 test('a group viewer cannot probe membership through its own /Groups rule', async () => {
   const { apiKey, repo } = await setupAppTest();
-  await repo.users.save({ id: 3, username: 'member', passwordHash: null, isAdmin: false, createdAt: '', deletedAt: null });
-  await repo.users.save({ id: 4, username: 'outsider', passwordHash: null, isAdmin: false, createdAt: '', deletedAt: null });
+  await repo.users.save({ id: 3, username: 'member', email: null, passwordHash: null, isAdmin: false, createdAt: '', deletedAt: null });
+  await repo.users.save({ id: 4, username: 'outsider', email: null, passwordHash: null, isAdmin: false, createdAt: '', deletedAt: null });
   const group = await repo.groups.create('Reviewed', 120);
   await repo.groups.replaceMembers(group.id, [3]);
   await repo.accessRecords.save({ principal: { kind: 'user', id: apiKey.userId }, scope: { kind: 'group', groupId: group.id }, sortOrder: 0, values: { 'Permission.View': true } });
@@ -132,7 +132,7 @@ test('a group viewer cannot probe membership through its own /Groups rule', asyn
 
 test('non-admin access resolve accepts only projected user and group principals', async () => {
   const { apiKey, repo } = await setupAppTest();
-  await repo.users.save({ id: 3, username: 'bob', passwordHash: null, isAdmin: false, createdAt: '', deletedAt: null });
+  await repo.users.save({ id: 3, username: 'bob', email: null, passwordHash: null, isAdmin: false, createdAt: '', deletedAt: null });
   const group = await repo.groups.create('Operators', 120);
   await repo.groups.replaceMembers(group.id, [3]);
   await repo.accessRecords.save({ principal: { kind: 'user', id: apiKey.userId }, scope: { kind: 'user', userId: 3 }, sortOrder: 0, values: { 'Permission.View': true } });

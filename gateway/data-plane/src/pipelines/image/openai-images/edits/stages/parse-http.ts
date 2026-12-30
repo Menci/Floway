@@ -2,6 +2,7 @@ import {
   jsonErrorHttpResponse,
   type GatewayServices,
   type InboundHttpResponseValue,
+  type InboundHttpRequestBody,
 } from '../../../../common/index.ts';
 import {
   parseJsonOpenAIImagesEdit,
@@ -19,7 +20,6 @@ import {
   isJsonMediaType,
   isMultipartFormDataMediaType,
   openaiErrorBody,
-  type HttpRequestBody,
 } from '@floway-dev/protocols/common';
 import type { OpenAIImagesEditsRequest } from '@floway-dev/protocols/openai-images';
 
@@ -31,7 +31,7 @@ export const parseOpenAIImagesEditsHttpStage = defineStep({
       'inbound.http.url': required<string>(),
       'inbound.http.method': required<string>(),
       'inbound.http.headers': required<HttpHeaders>(),
-      'inbound.http.body': required<HttpRequestBody>(),
+      'inbound.http.body': required<InboundHttpRequestBody>(),
     },
     consumes: ['inbound.http.url', 'inbound.http.method', 'inbound.http.body'],
     provides: {

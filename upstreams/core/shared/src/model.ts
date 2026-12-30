@@ -49,14 +49,15 @@ export interface GenerationModelInfo {
   image_detail_original?: boolean;
   reasoning?: {
     // Discrete effort levels — a closed set of named presets (e.g. low/medium/high).
+    // Excludes "none"; disabling reasoning is declared separately via `can_disable`.
     effort?: { supported: readonly string[]; default: string };
     // Operator-supplied token budget. Bounds are optional; absent bounds mean
     // "operator can supply a budget, but legal range is unknown".
     budget_tokens?: { min?: number; max?: number };
     // Model-controlled adaptive depth — the model decides how much reasoning to do.
     adaptive?: boolean;
-    // Always-on reasoning — the model cannot be instructed to skip it.
-    mandatory?: boolean;
+    // Whether the model allows turning reasoning off.
+    can_disable?: boolean;
   };
 }
 

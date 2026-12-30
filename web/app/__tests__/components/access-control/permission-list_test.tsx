@@ -8,7 +8,7 @@ import { defaultUserPreferences } from '@floway-dev/gateway-contracts';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
 const data: ScopeExpressionData = {
-  users: [{ id: 2, username: 'alice', isAdmin: false, createdAt: '', preferences: { ...defaultUserPreferences }, groupIds: [1] }],
+  users: [{ id: 2, username: 'alice', email: null, isAdmin: false, createdAt: '', preferences: { ...defaultUserPreferences }, groupIds: [1] }],
   groups: [{ id: 1, name: 'Platform', hue: 210, memberIds: [2], createdAt: '', deletedAt: null }],
   upstreams: [], models: [],
 };

@@ -27,6 +27,33 @@ test('Copilot decision models carry vendor input and prompt-caching rates withou
   }
 });
 
+test('Copilot prices Claude Opus 5.6 and Sonnet 5.6 at base standard rates without a Fast lane', () => {
+  const opus56 = pricingForCopilotPublicModelId('claude-opus-5-6');
+  const opus56Base = published({ input_tokens: '4', input_cache_read_tokens: '0.2', input_cache_write_tokens: '5', output_tokens: '20' });
+  assertEquals(priceRequest(opus56, { inputTokens: 250000 }), { selector: {}, rates: opus56Base });
+  assertEquals(priceRequest(opus56, { serviceTier: 'fast', inputTokens: 1000 }), { selector: {}, rates: opus56Base });
+
+  const sonnet56 = pricingForCopilotPublicModelId('claude-sonnet-5-6');
+  const sonnet56Base = published({ input_tokens: '2', input_cache_read_tokens: '0.1', input_cache_write_tokens: '2.5', output_tokens: '10' });
+  assertEquals(priceRequest(sonnet56, { inputTokens: 250000 }), { selector: {}, rates: sonnet56Base });
+  assertEquals(priceRequest(sonnet56, { serviceTier: 'fast', inputTokens: 1000 }), { selector: {}, rates: sonnet56Base });
+});
+
+test('Copilot prices Gemini Helium and post-promo Gemini 4 Carbon and Argon at single-band standard rates', () => {
+  const helium = pricingForCopilotPublicModelId('gemini-helium');
+  const heliumRates = published({ input_tokens: '1.5', input_cache_read_tokens: '0.075', output_tokens: '7.5' });
+  assertEquals(priceRequest(helium, { inputTokens: 1000 }), { selector: {}, rates: heliumRates });
+  assertEquals(priceRequest(helium, { inputTokens: 250000 }), { selector: {}, rates: heliumRates });
+  assertEquals(priceRequest(helium, { serviceTier: 'priority', inputTokens: 1000 }), { selector: {}, rates: heliumRates });
+
+  const carbonRates = published({ input_tokens: '4', input_cache_read_tokens: '0.2', output_tokens: '20' });
+  for (const id of ['gemini-4-carbon', 'gemini-4-argon'] as const) {
+    const pricing = pricingForCopilotPublicModelId(id);
+    assertEquals(priceRequest(pricing, { inputTokens: 1000 }), { selector: {}, rates: carbonRates });
+    assertEquals(priceRequest(pricing, { inputTokens: 250000 }), { selector: {}, rates: carbonRates });
+  }
+});
+
 test('Copilot prices Claude Fable 5.2 at base standard rates without a Fast lane', () => {
   const fable = pricingForCopilotPublicModelId('claude-fable-5-2');
   const base = published({ input_tokens: '8', input_cache_read_tokens: '0.2', input_cache_write_tokens: '10', output_tokens: '40' });

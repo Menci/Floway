@@ -12,7 +12,6 @@ import {
 import {
   createLazyText,
   encodeBase64,
-  encodeHex,
   type ExternalBlobRef,
   type LazyText,
   type LazyTextBlobStore,
@@ -21,12 +20,7 @@ import { type HttpMultipartPart } from '@floway-dev/protocols/common';
 
 const textEncoder = new TextEncoder();
 
-const sha256Hex = async (bytes: Uint8Array): Promise<string> => {
-  const copy = new Uint8Array(bytes);
-  return encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', copy)));
-};
-
-const makeBinaryBlob = async (fileKey: string, raw: Uint8Array): Promise<ExternalBlobRef> => {
+const makeBinaryBlob = (fileKey: string, raw: Uint8Array): ExternalBlobRef => {
   const b64Len = Math.ceil(raw.byteLength / 3) * 4;
   return {
     fileKey,
@@ -34,17 +28,15 @@ const makeBinaryBlob = async (fileKey: string, raw: Uint8Array): Promise<Externa
     rawByteLength: raw.byteLength,
     textByteLength: b64Len,
     jsonEscapedByteLength: b64Len,
-    sha256: await sha256Hex(raw),
   };
 };
 
-const makeUtf8Blob = async (fileKey: string, rawBytes: Uint8Array): Promise<ExternalBlobRef> => ({
+const makeUtf8Blob = (fileKey: string, rawBytes: Uint8Array): ExternalBlobRef => ({
   fileKey,
   encoding: 'utf8',
   rawByteLength: rawBytes.byteLength,
   textByteLength: rawBytes.byteLength,
   jsonEscapedByteLength: rawBytes.byteLength,
-  sha256: await sha256Hex(rawBytes),
 });
 
 const streamFromSizedChunks = (
@@ -128,8 +120,8 @@ describe('encodeMultipartBody streaming lazy blobs', () => {
   test('streams base64-binary blobs directly byte-for-byte identical to buffered Uint8Array with O(1) contentLength and 2x replayability', async () => {
     const pngBytes = makeBinaryPayload(2051, 7);
     const maskBytes = makeBinaryPayload(513, 19);
-    const pngBlob = await makeBinaryBlob('blobs/image.bin', pngBytes);
-    const maskBlob = await makeBinaryBlob('blobs/mask.bin', maskBytes);
+    const pngBlob = makeBinaryBlob('blobs/image.bin', pngBytes);
+    const maskBlob = makeBinaryBlob('blobs/mask.bin', maskBytes);
     const { store, getSpy, getStreamSpy } = makeChunkedStore([
       ['blobs/image.bin', pngBytes],
       ['blobs/mask.bin', maskBytes],
@@ -195,7 +187,7 @@ describe('encodeMultipartBody streaming lazy blobs', () => {
       const raw = makeBinaryPayload(byteLen, byteLen + 3);
       const b64 = encodeBase64(raw);
       const utf8Bytes = textEncoder.encode(b64);
-      const utf8Blob = await makeUtf8Blob(`utf8-${byteLen}`, utf8Bytes);
+      const utf8Blob = makeUtf8Blob(`utf8-${byteLen}`, utf8Bytes);
 
       const { store, getSpy, getStreamSpy } = makeChunkedStore([
         [`utf8-${byteLen}`, utf8Bytes],
@@ -236,7 +228,7 @@ describe('encodeMultipartBody streaming lazy blobs', () => {
     // Large (>64 KiB) single-chunk utf8 Base64 payload exercises multi-step BASE64_DECODE_STEP_CHARS slicing.
     const largeRaw = makeBinaryPayload(60_000, 11);
     const largeUtf8Bytes = textEncoder.encode(encodeBase64(largeRaw));
-    const largeUtf8Blob = await makeUtf8Blob('utf8-60k', largeUtf8Bytes);
+    const largeUtf8Blob = makeUtf8Blob('utf8-60k', largeUtf8Bytes);
     const largeStore = makeChunkedStore([['utf8-60k', largeUtf8Bytes]], [largeUtf8Bytes.byteLength]).store;
     const streamedLarge = encodeMultipartBody([
       { name: 'image', value: { name: 'large.png', mediaType: 'image/png', lazyBase64: createLazyText([{ kind: 'blob', blob: largeUtf8Blob }]) as LazyText, byteLength: largeRaw.byteLength } },
@@ -258,8 +250,8 @@ describe('encodeMultipartBody streaming lazy blobs', () => {
     const part1B64 = encodeBase64(part1Raw); // 8 chars
     const part2B64 = encodeBase64(part2Raw); // 8 chars
     const utf8BridgeBytes = textEncoder.encode(part1B64.slice(5) + part2B64.slice(0, 2)); // 5 chars (off 4-char boundary)
-    const utf8BridgeBlob = await makeUtf8Blob('multi-utf8', utf8BridgeBytes);
-    const tailBinaryBlob = await makeBinaryBlob('multi-bin', tailBinaryRaw);
+    const utf8BridgeBlob = makeUtf8Blob('multi-utf8', utf8BridgeBytes);
+    const tailBinaryBlob = makeBinaryBlob('multi-bin', tailBinaryRaw);
 
     const multiLazy = createLazyText([
       { kind: 'inline', text: part1B64.slice(0, 5) }, // 5 chars -> leaves 1-char carry
@@ -288,7 +280,7 @@ describe('encodeMultipartBody streaming lazy blobs', () => {
 
   test('cancels and releases active blob stream readers cleanly between pulls, mid-read, and while getStream is pending', async () => {
     const raw = makeBinaryPayload(128, 5);
-    const blob = await makeBinaryBlob('cancel-between', raw);
+    const blob = makeBinaryBlob('cancel-between', raw);
     const lazy = createLazyText([{ kind: 'blob', blob }]) as LazyText;
 
     // 1. Cancel between pulls after reading opening header + first blob chunk.
@@ -369,7 +361,7 @@ describe('encodeMultipartBody streaming lazy blobs', () => {
 
   test('fails upfront on missing fileStore or mismatched binary byteLength and throws HttpBodySourceError on missing, corrupted, BOM, or invalid blobs', async () => {
     const raw = makeBinaryPayload(21, 9);
-    const binaryBlob = await makeBinaryBlob('err-bin', raw);
+    const binaryBlob = makeBinaryBlob('err-bin', raw);
     const lazyBinary = createLazyText([{ kind: 'blob', blob: binaryBlob }]) as LazyText;
 
     // Upfront error when fileStore is absent.
@@ -405,7 +397,7 @@ describe('encodeMultipartBody streaming lazy blobs', () => {
       { name: 'file', value: { name: 'a.bin', mediaType: 'application/octet-stream', lazyBase64: lazyBinary, byteLength: raw.byteLength } },
     ];
 
-    // Missing blob, getStream failure, truncated blob, oversized blob, hash mismatch (base64-binary).
+    // Missing blob, getStream failure, truncated blob, oversized blob (base64-binary).
     await expectBodySourceFailure(binPart, makeChunkedStore([]).store, /missing/);
     await expectBodySourceFailure(binPart, {
       get: async () => null,
@@ -413,13 +405,10 @@ describe('encodeMultipartBody streaming lazy blobs', () => {
     }, /Failed to open external lazy-text blob stream/);
     await expectBodySourceFailure(binPart, makeChunkedStore([['err-bin', raw.subarray(0, 10)]]).store, /size mismatch/);
     await expectBodySourceFailure(binPart, makeChunkedStore([['err-bin', new Uint8Array([...raw, 0])]]).store, /size mismatch/);
-    const flipped = new Uint8Array(raw);
-    flipped[0] ^= 0xff;
-    await expectBodySourceFailure(binPart, makeChunkedStore([['err-bin', flipped]]).store, /hash mismatch/);
 
     // UTF-8 base64 blob failures: wrong declared byteLength (too small & too large), invalid UTF-8, BOM, invalid canonical Base64.
     const validUtf8B64 = textEncoder.encode(encodeBase64(raw));
-    const utf8Blob = await makeUtf8Blob('err-utf8', validUtf8B64);
+    const utf8Blob = makeUtf8Blob('err-utf8', validUtf8B64);
     const lazyUtf8 = createLazyText([{ kind: 'blob', blob: utf8Blob }]) as LazyText;
     const utf8Store = makeChunkedStore([['err-utf8', validUtf8B64]], [3]).store;
 
@@ -432,14 +421,14 @@ describe('encodeMultipartBody streaming lazy blobs', () => {
 
     // Invalid UTF-8 bytes in utf8 blob (including truncated trailing multi-byte sequence).
     const invalidUtf8 = new Uint8Array([0x41, 0x41, 0x41, 0x41, 0xe2, 0x82]);
-    const invalidUtf8Blob = await makeUtf8Blob('bad-utf8', invalidUtf8);
+    const invalidUtf8Blob = makeUtf8Blob('bad-utf8', invalidUtf8);
     await expectBodySourceFailure([
       { name: 'file', value: { name: 'u.bin', mediaType: 'application/octet-stream', lazyBase64: createLazyText([{ kind: 'blob', blob: invalidUtf8Blob }]) as LazyText, byteLength: 4 } },
     ], makeChunkedStore([['bad-utf8', invalidUtf8]], [2]).store, /invalid UTF-8/);
 
     // Leading UTF-8 BOM (EF BB BF) must be preserved (ignoreBOM: true) and rejected as invalid canonical Base64.
     const bomPrefixed = new Uint8Array([0xef, 0xbb, 0xbf, 0x41, 0x41, 0x41, 0x41]);
-    const bomBlob = await makeUtf8Blob('bom-b64', bomPrefixed);
+    const bomBlob = makeUtf8Blob('bom-b64', bomPrefixed);
     await expectBodySourceFailure([
       { name: 'file', value: { name: 'u.bin', mediaType: 'application/octet-stream', lazyBase64: createLazyText([{ kind: 'blob', blob: bomBlob }]) as LazyText, byteLength: 3 } },
     ], makeChunkedStore([['bom-b64', bomPrefixed]], [3, 4]).store, /Invalid canonical base64/);
@@ -447,7 +436,7 @@ describe('encodeMultipartBody streaming lazy blobs', () => {
     // Invalid canonical Base64 cases: bad symbol, ASCII whitespace, interior '=', non-zero trailing bits, truncated group.
     for (const badB64 of ['!@#$', 'AA A', 'AA==BBBB', 'AB==', 'ABC']) {
       const badBytes = textEncoder.encode(badB64);
-      const badBlob = await makeUtf8Blob('bad-b64', badBytes);
+      const badBlob = makeUtf8Blob('bad-b64', badBytes);
       await expectBodySourceFailure([
         { name: 'file', value: { name: 'u.bin', mediaType: 'application/octet-stream', lazyBase64: createLazyText([{ kind: 'blob', blob: badBlob }]) as LazyText, byteLength: 3 } },
       ], makeChunkedStore([['bad-b64', badBytes]], [1, 2]).store, /Invalid canonical base64/);
@@ -456,7 +445,7 @@ describe('encodeMultipartBody streaming lazy blobs', () => {
 
   test('sendHttp threads fileStore into multipart serialization and panics without failover on missing store or corrupt blob', async () => {
     const pngBytes = makeBinaryPayload(64, 42);
-    const pngBlob = await makeBinaryBlob('send-mp-1', pngBytes);
+    const pngBlob = makeBinaryBlob('send-mp-1', pngBytes);
     const lazyFile = {
       name: 'photo.png',
       mediaType: 'image/png',
@@ -513,10 +502,8 @@ describe('encodeMultipartBody streaming lazy blobs', () => {
     expect(getSpy).toHaveBeenCalledTimes(0);
     expect(getStreamSpy).toHaveBeenCalledTimes(1);
 
-    // Corrupted blob panics with HttpBodySourceError without converting to HttpTransportFailure.
-    const corruptBytes = new Uint8Array(pngBytes);
-    corruptBytes[5] ^= 0x01;
-    const corruptStore = makeChunkedStore([['send-mp-1', corruptBytes]], [16]).store;
+    // Truncated blob panics with HttpBodySourceError without converting to HttpTransportFailure.
+    const truncatedStore = makeChunkedStore([['send-mp-1', pngBytes.subarray(0, 10)]], [16]).store;
     let sendCaught: unknown;
     try {
       await sendHttp({
@@ -532,13 +519,13 @@ describe('encodeMultipartBody streaming lazy blobs', () => {
           return new Response('ok');
         },
         signal: new AbortController().signal,
-        fileStore: corruptStore,
+        fileStore: truncatedStore,
       });
     } catch (error) {
       sendCaught = error;
     }
     expect(sendCaught).toBeInstanceOf(HttpBodySourceError);
     expect(findHttpBodySourceError(sendCaught)).not.toBeNull();
-    expect((sendCaught as Error).message).toMatch(/hash mismatch/);
+    expect((sendCaught as Error).message).toMatch(/size mismatch/);
   });
 });

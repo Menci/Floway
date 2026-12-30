@@ -8,6 +8,7 @@ import {
 } from '../common/decode-stream.ts';
 import type { SseReadableFrame } from '../common/sse.ts';
 import { isOpenAIResponsesTerminalEvent, type OpenAIResponsesResultEx, openaiResponsesResultToEvents, type OpenAIResponsesStreamEventEx } from './index.ts';
+import { readSafeJsonInteger } from '@floway-dev/json-shared';
 
 // Lifecycle wrappers, resource terminals, and error notifications carry no
 // content deltas. Unknown event types count as structured content so a new
@@ -39,7 +40,8 @@ const sequencer = () => {
     stampNext,
     stamp(event: OpenAIResponsesStreamEventEx): OpenAIResponsesStreamEventEx {
       if (event.sequence_number === undefined) return stampNext(event);
-      if (event.sequence_number >= next) next = event.sequence_number + 1;
+      const seq = readSafeJsonInteger(event.sequence_number);
+      if (seq !== undefined && seq >= next) next = seq + 1;
       return event;
     },
   };

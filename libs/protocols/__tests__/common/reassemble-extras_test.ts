@@ -1,6 +1,7 @@
 import { test } from 'vitest';
 
 import { captureExtras } from '../../src/common/reassemble-extras.ts';
+import { isRawNumber, rawJsonNumber } from '@floway-dev/json-shared';
 import { assertEquals } from '@floway-dev/test-utils';
 
 const EMPTY_KNOWN = new Set<string>();
@@ -127,4 +128,19 @@ test('captureExtras preserves own __proto__ keys without mutating prototypes', (
   assertEquals(Object.hasOwn(item, '__proto__'), true);
   assertEquals(item['__proto__'], { x: 1, y: 2 });
   assertEquals(JSON.stringify(extras), '{"__proto__":{"a":1,"b":2},"items":[{"index":0,"__proto__":{"x":1,"y":2}}]}');
+});
+
+test('captureExtras preserves raw JSON number fields and merges raw-integer indexed arrays', () => {
+  const extras: Record<string, unknown> = {};
+  captureExtras({
+    score: rawJsonNumber('1.0'),
+    items: [{ index: rawJsonNumber('0.0'), text: 'hel', weight: rawJsonNumber('1.0') }],
+  }, EMPTY_KNOWN, extras);
+  captureExtras({
+    score: rawJsonNumber('2.0'),
+    items: [{ index: rawJsonNumber('0.0'), text: 'lo', weight: rawJsonNumber('2.50') }],
+  }, EMPTY_KNOWN, extras);
+
+  assertEquals(isRawNumber(extras.score), true);
+  assertEquals(JSON.stringify(extras), '{"score":2.0,"items":[{"index":0.0,"text":"hello","weight":2.50}]}');
 });

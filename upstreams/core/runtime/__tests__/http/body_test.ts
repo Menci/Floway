@@ -141,6 +141,7 @@ describe('parseBufferedHttpBody', () => {
     expect(parseBufferedHttpBody('42', 'application/problem+json; charset=utf-8')).toEqual({ kind: 'json', value: 42 });
     expect(parseBufferedHttpBody('"hello"', 'text/plain')).toEqual({ kind: 'text', text: '"hello"' });
     expect(parseBufferedHttpBody('42')).toEqual({ kind: 'text', text: '42' });
+    expect(parseBufferedHttpBody('1.0')).toEqual({ kind: 'text', text: '1.0' });
     expect(parseBufferedHttpBody('{broken', 'application/json')).toEqual({ kind: 'text', text: '{broken' });
     expect(parseBufferedHttpBody('   ', 'application/json')).toEqual({ kind: 'text', text: '   ' });
   });

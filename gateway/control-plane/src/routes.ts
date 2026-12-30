@@ -7,7 +7,18 @@ import { createAccessRecord, deleteAccessRecord, getPermissionsData, listAccessR
 import { fullUpstreamActionError } from './access-control/upstream-edit.ts';
 import { AGENT_SETUP_ROUTE_PATH, agentSetupControlRoutes } from './agent-setup.ts';
 import { createKey, deleteKey, listKeys, rotateKey, updateKey } from './api-keys/routes.ts';
+import { completeOidcSignIn, OIDC_START_PATH, startOidcSignIn } from './auth/oidc/routes.ts';
+import {
+  deleteOwnPasskey,
+  finishPasskeyLogin,
+  finishPasskeyRegistration,
+  listOwnPasskeys,
+  renameOwnPasskey,
+  startPasskeyLogin,
+  startPasskeyRegistration,
+} from './auth/passkey/routes.ts';
 import { authLogin, authLogout, authMe } from './auth/routes.ts';
+import { getBootstrap } from './bootstrap/routes.ts';
 import { getClientSettings, putGlobalClientSettings, putOwnClientSettings } from './client-settings/routes.ts';
 import { createDataTransferRoutes } from './data-transfer/routes.ts';
 import { dumpRoutes } from './dump.ts';
@@ -17,10 +28,11 @@ import { controlPlaneModels } from './models/routes.ts';
 import { performanceOverview } from './performance/routes.ts';
 import { createPluginRoutes, createPluginSdkRoutes, PLUGINS_API_BASE_PATH } from './plugins/routes.ts';
 import { createProxy, deleteProxy, listAllBackoffs, listProxies, listProxyBackoffs, listProxyOptions, resetProxyBackoffs, testProxy, updateProxy } from './proxies/routes.ts';
-import { accessRecordBody, upstreamMetricsQuery, upstreamMetricSeriesQuery, upstreamMetricResetsBody, upstreamOptionsQuery, authLoginBody, changeOwnPasswordBody, clientSettingsOverridesBody, updateOwnPreferencesBody, createAliasBody, createGroupBody, createKeyBody, createProxyBody, createUserBody, exportQuery, importBody, modelsQuery, performanceQuery, proxyOptionsQuery, resetBackoffBody, reorderAccessRecordsBody, reorderUpstreamsBody, resolveAccessBody, rotateKeyBody, siteSettingsBody, testProxyBody, tokenUsageOverviewQuery, tokenUsageQuery, updateAliasBody, updateGroupBody, updateKeyBody, updateProxyBody, updateUpstreamBody, updateUserBody, webSearchConfigSchema, webSearchUsageQuery } from './schemas.ts';
+import { accessRecordBody, upstreamMetricsQuery, upstreamMetricSeriesQuery, upstreamMetricResetsBody, upstreamOptionsQuery, authLoginBody, changeOwnPasswordBody, clientSettingsOverridesBody, updateOwnEmailBody, updateOwnPreferencesBody, createAliasBody, createGroupBody, createKeyBody, createProxyBody, createUserBody, exportQuery, importBody, modelsQuery, oidcCompleteBody, passkeyLoginFinishBody, passkeyRegisterFinishBody, performanceQuery, proxyOptionsQuery, renamePasskeyBody, resetBackoffBody, reorderAccessRecordsBody, reorderUpstreamsBody, resolveAccessBody, rotateKeyBody, singleSignOnSettingsSchema, singleSignOnTestBody, siteSettingsBody, testProxyBody, tokenUsageOverviewQuery, tokenUsageQuery, updateAliasBody, updateGroupBody, updateKeyBody, updateProxyBody, updateUpstreamBody, updateUserBody, webSearchConfigSchema, webSearchUsageQuery } from './schemas.ts';
 import { getWebSearchConfigRoute, putWebSearchConfigRoute, testWebSearchConfigRoute } from './search-config/routes.ts';
 import { webSearchUsage } from './search-usage/routes.ts';
 import { saveUpstream } from './shared/save-upstreams.ts';
+import { getSingleSignOn, putSingleSignOn, testSingleSignOn } from './single-sign-on/routes.ts';
 import { getSiteSettings, putSiteSettings } from './site-settings/routes.ts';
 import { tokenUsageOverview } from './token-usage/overview.ts';
 import { tokenUsage } from './token-usage/routes.ts';
@@ -28,7 +40,7 @@ import { upstreamMetrics, upstreamMetricSeries, upstreamMetricResets } from './u
 import { createFetchSavedModels } from './upstreams/models.ts';
 import { createUpstreamRouteHandlers } from './upstreams/routes.ts';
 import { createUserQuota, deleteUserQuota, listQuotaResetOptions, listUserQuotas, resetUserQuota, updateUserQuota } from './user-quotas/routes.ts';
-import { changeOwnPassword, createUser, deleteUser, getUserDirectory, listUsers, updateOwnPreferences, updateUser } from './users/routes.ts';
+import { changeOwnPassword, createUser, deleteUser, deleteUserPasskeys, getUserDirectory, listUsers, releaseRemovedUser, updateOwnEmail, updateOwnPreferences, updateUser } from './users/routes.ts';
 import type { PluginManager } from '@floway-dev/gateway-plugins';
 import { createQuotaSchema, getRepo, quotaPolicySchema } from '@floway-dev/gateway-repo';
 import {
@@ -36,7 +48,6 @@ import {
   type AuthVars,
   controlPlaneAuthMiddleware,
   gatewayRuntimeBindingsFromContext,
-  getRuntimeInfo,
   internalErrorResponse,
   userFromContext,
   zValidator,
@@ -227,8 +238,13 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
     .get('/api/health', c => c.json({ status: 'ok', service: 'floway' }))
     .get('/favicon.ico', () => new Response(null, { status: 204 }))
     .post('/auth/login', zValidator('json', authLoginBody), authLogin)
-    // Public read: the sign-in page renders the site name before authentication.
-    .get('/api/site-settings', getSiteSettings)
+    .post('/auth/passkey/login/start', startPasskeyLogin)
+    .post('/auth/passkey/login/finish', zValidator('json', passkeyLoginFinishBody), finishPasskeyLogin)
+    .get(OIDC_START_PATH, startOidcSignIn)
+    .post('/auth/oidc/complete', zValidator('json', oidcCompleteBody), completeOidcSignIn)
+    // Public read: fetched at dashboard boot before authentication and
+    // refreshed when single sign-on settings change.
+    .get('/api/bootstrap', getBootstrap)
     // Public read: self-hosted Plugin SDK bundle, skill guide, and metadata
     // carry only open-source host declarations so coding agents and developers
     // can fetch `skill.md` and download `@floway-dev/plugin-sdk` without credentials.
@@ -240,7 +256,6 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
     .use('/auth/*', controlPlaneAuthMiddleware)
     .post('/auth/logout', authLogout)
     .get('/auth/me', authMe)
-    .get('/api/runtime-info', c => c.json(getRuntimeInfo(c.req.raw)))
     .route(PLUGINS_API_BASE_PATH, createPluginRoutes(pluginManager))
     .get('/api/client-settings', getClientSettings)
     .get('/api/keys', listKeys)
@@ -280,7 +295,13 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
     // Self-service password change is session-only (the current-password check
     // pairs with a logged-in dashboard session); admins reset other users'
     // passwords through PATCH /api/users/:id below, which is admin-gated.
+    .patch('/api/users/me/email', zValidator('json', updateOwnEmailBody), updateOwnEmail)
     .patch('/api/users/me/password', zValidator('json', changeOwnPasswordBody), changeOwnPassword)
+    .get('/api/users/me/passkeys', listOwnPasskeys)
+    .post('/api/users/me/passkeys/register/start', startPasskeyRegistration)
+    .post('/api/users/me/passkeys/register/finish', zValidator('json', passkeyRegisterFinishBody), finishPasskeyRegistration)
+    .patch('/api/users/me/passkeys/:id', zValidator('json', renamePasskeyBody), renameOwnPasskey)
+    .delete('/api/users/me/passkeys/:id', deleteOwnPasskey)
     .patch('/api/users/me/preferences', zValidator('json', updateOwnPreferencesBody), updateOwnPreferences)
     .put('/api/users/me/client-settings', zValidator('json', clientSettingsOverridesBody), putOwnClientSettings)
     .get('/api/permissions', getPermissionsData)
@@ -293,6 +314,8 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
       .post('/users', zValidator('json', createUserBody), createUser)
       .patch('/users/:id', zValidator('json', updateUserBody), updateUser)
       .delete('/users/:id', deleteUser)
+      .delete('/users/:id/external-identity', releaseRemovedUser)
+      .delete('/users/:id/passkeys', deleteUserPasskeys)
       .get('/user-quota-reset-options/:id', listQuotaResetOptions)
       .post('/user-quotas', zValidator('json', createQuotaSchema), createUserQuota)
       .put('/user-quotas/:id', zValidator('json', quotaPolicySchema), updateUserQuota)
@@ -326,7 +349,11 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
       .post('/aliases', zValidator('json', createAliasBody), createAlias)
       .put('/aliases/:id', zValidator('json', updateAliasBody), updateAlias)
       .delete('/aliases/:id', deleteAlias)
+      .get('/site-settings', getSiteSettings)
       .put('/site-settings', zValidator('json', siteSettingsBody), putSiteSettings)
+      .get('/single-sign-on', getSingleSignOn)
+      .put('/single-sign-on', zValidator('json', singleSignOnSettingsSchema), putSingleSignOn)
+      .post('/single-sign-on/test', zValidator('json', singleSignOnTestBody), testSingleSignOn)
       .put('/client-settings/global', zValidator('json', clientSettingsOverridesBody), putGlobalClientSettings)
       .get('/search-config', getWebSearchConfigRoute)
       .put('/search-config', zValidator('json', webSearchConfigSchema), putWebSearchConfigRoute)

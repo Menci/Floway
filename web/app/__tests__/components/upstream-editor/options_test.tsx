@@ -20,6 +20,7 @@ const BASE_DEFAULTS: UpstreamOptionDefaults = {
   vendorDialect: 'standard',
   usageCachedTokensAccounting: 'auto',
   stripPromptCacheKey: false,
+  onClientDisconnect: 'cancel',
   instructionRole: 'preserve',
   inlineSystem: 'keep',
   emptyToolsToolChoiceNone: false,
@@ -326,5 +327,18 @@ describe('UpstreamOptionControl input kinds', () => {
     expect(modelSpy).toHaveBeenLastCalledWith({ openaiResponsesPersistentEffort: { value: 'default' } });
     expect(modelControl.value).toBe('default');
     expect(modelControl.closest('.fui-Combobox')?.className).toContain('font-mono');
+  });
+
+  it('commits instructionRole user option from the Messages & Tools selector', () => {
+    const onChangeSpy = vi.fn();
+    renderInApp(<StatefulOptionsEditor onChangeSpy={onChangeSpy} />);
+
+    const roleControl = screen.getByRole('combobox', {
+      name: 'Messages & tools: Instruction message role',
+    });
+    fireEvent.click(roleControl);
+    fireEvent.click(screen.getByRole('option', { name: 'Rewrite all → user' }));
+    expect(onChangeSpy).toHaveBeenLastCalledWith({ instructionRole: 'user' });
+    expect(roleControl.textContent).toBe('Rewrite all → user');
   });
 });

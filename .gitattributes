@@ -10,6 +10,9 @@
 **/__tests__/**        linguist-generated=true linguist-vendored=true
 libs/test-utils/src/** linguist-generated=true linguist-vendored=true
 
+# Byte-exact JSON parser fixtures (including invalid UTF-8, UTF-16 BOM, NUL, and bare CR/CRLF).
+libs/json/shared/__tests__/fixtures/json-test-suite/test_*/** binary
+
 # Checked-in generator output. The `.generated.` infix is what keeps this a
 # pattern rather than a list of paths; output named anything else opts itself
 # out.

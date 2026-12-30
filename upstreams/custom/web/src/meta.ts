@@ -3,6 +3,8 @@ import { ServerRegular } from '@fluentui/react-icons';
 import { refineCustomIngressHeaderRules } from './ingress-header-rules-validation';
 import { PATH_OVERRIDE_OPTIONS } from './path-override-options';
 import type { CustomDashboardUpstreamRecord } from '@floway-dev/upstream-custom-control-plane';
+import { CUSTOM_DEFAULT_OPTIONS } from '@floway-dev/upstream-custom-shared';
+import { CLAUDE_CODE_CLIENT_PROFILE_OPTIONS } from '@floway-dev/upstream-shared';
 import {
   trimApiKeyConfig,
   withApiKeyField,
@@ -24,6 +26,9 @@ export const customWebMeta = {
   formatSummary: record => record.config.baseUrl,
   canFetchModelCatalog: config => Boolean(config.baseUrl) && config.modelsFetch.enabled,
   autoFetchEnabled: config => config.modelsFetch.enabled,
+  optionDefaultsForConfig: config => config.clientProfile === 'claude-code'
+    ? { ...CUSTOM_DEFAULT_OPTIONS, ...CLAUDE_CODE_CLIENT_PROFILE_OPTIONS }
+    : CUSTOM_DEFAULT_OPTIONS,
   manualOverridesShadowAuto: config => config.modelsFetch.enabled,
   cloneForCopy: (source, base) => ({
     ...base,
@@ -34,6 +39,7 @@ export const customWebMeta = {
   }),
   prepareFormConfig: record => ({
     ...withApiKeyField(record.config),
+    clientProfile: record.config.clientProfile ?? null,
     // The override fields register the whole map, so the edited value
     // carries every listed path whether or not the stored config does.
     // Seeding the blanks keeps the saved state and the edited state the

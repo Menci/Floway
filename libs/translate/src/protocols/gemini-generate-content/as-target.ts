@@ -50,7 +50,7 @@ export const geminiGenerateContentTargetProtocol: TargetProtocol<
   GenerateContentTargetContext
 > = {
   name: 'geminiGenerateContent',
-  unspillLazy: { nonCanonicalDataUrls: true, toolResultText: true },
+  unspillLazy: { nonCanonicalDataUrls: 'all', toolResultText: true },
   write: (
     request: IRInputRequestHeader,
     turns: readonly (IRInputTurn | RestoredAssistantTurn<GeminiGenerateContentInputAssistantTurn<TextValue>>)[],

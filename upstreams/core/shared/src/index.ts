@@ -130,3 +130,4 @@ export {
   type UpstreamMetricLabels,
 } from './metrics/identity.ts';
 export type { UpstreamMetricObservation, UpstreamMetrics } from './metrics/types.ts';
+export { CLAUDE_CODE_CLIENT_PROFILE_OPTIONS, CLIENT_PROFILES, isClientProfile, type ClientProfile } from './client-profiles.ts';

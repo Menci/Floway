@@ -35,10 +35,14 @@ export function MetadataEditor({ disabled, issues, kind, onChange, readOnly, val
   };
   const patchReasoning = (patch: FieldPatch<NonNullable<NonNullable<AnnouncedMetadata['generation']>['reasoning']>>) => {
     const reasoning = applyFieldPatch(value.generation?.reasoning ?? {}, patch);
-    patchGeneration({ reasoning: Object.keys(reasoning).length ? reasoning : undefined });
+    const hasControl = reasoning.effort !== undefined || reasoning.budget_tokens !== undefined || reasoning.adaptive === true;
+    patchGeneration({ reasoning: hasControl ? reasoning : undefined });
   };
   const effort = value.generation?.reasoning?.effort;
   const budget = value.generation?.reasoning?.budget_tokens;
+  const adaptive = value.generation?.reasoning?.adaptive === true;
+  const hasReasoningControl = effort !== undefined || budget !== undefined || adaptive;
+  const canDisable = value.generation?.reasoning?.can_disable === true;
   const issueProps = (field: AnnouncedMetadataField) => issues[field] === undefined
     ? {}
     : { validationMessage: t(issues[field]), validationState: 'error' as const };
@@ -65,14 +69,15 @@ export function MetadataEditor({ disabled, issues, kind, onChange, readOnly, val
         <section className={SECTION_STACK_CLASS}>
           <SectionHeader level={4} title={t('models.aliases.metadata.reasoning')} />
           <div className={`${TWO_COLUMN_FORM_CLASS} gap-3`}>
-            <Switch checked={effort !== undefined} disabled={disabled || value.generation?.reasoning?.mandatory === true} readOnly={readOnly} label={t('models.aliases.metadata.effortEnabled')} onChange={(_, data) => patchReasoning({ effort: data.checked ? { supported: ['low', 'medium', 'high'], default: 'medium' } : undefined })} />
-            <Switch checked={budget !== undefined} disabled={disabled || value.generation?.reasoning?.mandatory === true} readOnly={readOnly} label={t('models.aliases.metadata.budgetEnabled')} onChange={(_, data) => patchReasoning({ budget_tokens: data.checked ? {} : undefined })} />
-            <Switch checked={value.generation?.reasoning?.adaptive === true} disabled={disabled || value.generation?.reasoning?.mandatory === true} readOnly={readOnly} label={t('models.aliases.metadata.adaptive')} onChange={(_, data) => patchReasoning({ adaptive: data.checked ? true : undefined })} />
-            <Switch checked={value.generation?.reasoning?.mandatory === true} disabled={disabled || effort !== undefined || budget !== undefined || value.generation?.reasoning?.adaptive === true} readOnly={readOnly} label={t('models.aliases.metadata.mandatory')} onChange={(_, data) => patchReasoning({ mandatory: data.checked ? true : undefined })} />
+            <Switch checked={effort !== undefined} disabled={disabled} readOnly={readOnly} label={t('models.aliases.metadata.effortEnabled')} onChange={(_, data) => patchReasoning({ effort: data.checked ? { supported: ['low', 'medium', 'high'], default: 'medium' } : undefined })} />
+            <Switch checked={budget !== undefined} disabled={disabled} readOnly={readOnly} label={t('models.aliases.metadata.budgetEnabled')} onChange={(_, data) => patchReasoning({ budget_tokens: data.checked ? {} : undefined })} />
+            <Switch checked={adaptive} disabled={disabled} readOnly={readOnly} label={t('models.aliases.metadata.adaptive')} onChange={(_, data) => patchReasoning({ adaptive: data.checked ? true : undefined })} />
+            <Switch checked={canDisable} disabled={disabled || !hasReasoningControl} readOnly={readOnly} label={t('models.aliases.metadata.canDisable')} onChange={(_, data) => patchReasoning({ can_disable: data.checked ? true : undefined })} />
           </div>
           {effort && <div className={`${TWO_COLUMN_FORM_CLASS} gap-3`}>
             <CommaSeparatedEffortsInput
               disabled={disabled}
+              error={issues.efforts === undefined ? undefined : t(issues.efforts)}
               label={t('models.aliases.metadata.efforts')}
               hint={t('models.aliases.metadata.effortsHint')}
               onChange={supported => patchReasoning({ effort: { supported, default: supported.includes(effort.default) ? effort.default : supported[0] ?? '' } })}
@@ -91,8 +96,9 @@ export function MetadataEditor({ disabled, issues, kind, onChange, readOnly, val
   );
 }
 
-function CommaSeparatedEffortsInput({ disabled, hint, label, onChange, readOnly, value }: {
+function CommaSeparatedEffortsInput({ disabled, error, hint, label, onChange, readOnly, value }: {
   disabled: boolean;
+  error?: string | undefined;
   hint: string;
   label: string;
   onChange: (value: string[]) => void;
@@ -105,7 +111,7 @@ function CommaSeparatedEffortsInput({ disabled, hint, label, onChange, readOnly,
     : { projected: [...value], text: value.join(', ') };
   if (currentDraft !== draft) setDraft(currentDraft);
 
-  return <Field hint={hint} label={label}>
+  return <Field hint={hint} label={label} {...(error === undefined ? {} : { validationMessage: error, validationState: 'error' as const })}>
     <Input
       disabled={disabled}
       readOnly={readOnly}

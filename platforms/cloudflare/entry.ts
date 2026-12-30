@@ -8,6 +8,7 @@ import {
 import { createCloudflarePluginSdkAssetStore } from './src/plugin-sdk-assets.ts';
 import { createSvalPluginServerLoader } from './src/plugin-sval-loader.ts';
 import { resolveScheduledRuntimeLocation } from './src/runtime-location.ts';
+import { serveCloudflareSpaFallback } from './src/spa-fallback.ts';
 import { upgradeCloudflareWebSocket } from './src/websocket.ts';
 import { createApp } from '@floway-dev/gateway';
 import { initPluginServerLoader } from '@floway-dev/gateway-plugins';
@@ -49,6 +50,9 @@ const { app, pluginManager } = createApp({
 
 export default {
   async fetch(req: Request, env: CloudflareEnv, ctx: ExecutionContext) {
+    const spaResponse = await serveCloudflareSpaFallback(req, env.ASSETS);
+    if (spaResponse !== null) return spaResponse;
+
     const platform = createCloudflareRequestRuntime(env);
     const repo = new SqlRepo(platform.db, platform.fileStore);
     initRepo(repo);

@@ -53,7 +53,7 @@ for (const backend of backends) {
     const repo = await backend.make();
     await repo.apiKeys.save(apiKey('key-1', 1));
     await repo.apiKeys.save({ ...apiKey('old-key', 1), serverSecret: 'fe'.repeat(32), deletedAt: '2026-07-12T01:00:00Z' });
-    await repo.users.save({ id: 2, username: 'second-user', isAdmin: false, passwordHash: null, createdAt: new Date(0).toISOString(), deletedAt: null });
+    await repo.users.save({ id: 2, username: 'second-user', email: null, isAdmin: false, passwordHash: null, createdAt: new Date(0).toISOString(), deletedAt: null });
     await repo.apiKeys.save(apiKey('other-key', 2));
     const start = Date.parse('2026-07-12T00:30:00Z');
     const through = Date.parse('2026-07-12T01:05:00Z');

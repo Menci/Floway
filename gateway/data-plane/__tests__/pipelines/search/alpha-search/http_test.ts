@@ -281,5 +281,26 @@ describe('/alpha/search data plane', () => {
       expect(body.output).toContain('(no results)');
       expect(stub.calls).toHaveLength(0);
     });
+
+    it('accepts RawJsonNumber non-negative safe integers for settings.image_settings.max_results', async () => {
+      const { apiKey } = await setupAppTest({ webSearchConfig: TAVILY_CONFIG });
+      const stub = makeStubProvider();
+      mockResolveConfigured.mockReturnValue({ type: 'enabled', backend: 'tavily', impl: stub.backend });
+      const app = buildAlphaSearchApp();
+
+      const okResponse = await app.request(SEARCH_PATH, {
+        method: 'POST',
+        body: '{"settings":{"image_settings":{"max_results":2.0}},"commands":{"search_query":[{"q":"react"}]}}',
+        headers: { authorization: `Bearer ${apiKey.key}`, 'content-type': 'application/json' },
+      });
+      expect(okResponse.status).toBe(200);
+
+      const badResponse = await app.request(SEARCH_PATH, {
+        method: 'POST',
+        body: '{"settings":{"image_settings":{"max_results":-1.0}},"commands":{"search_query":[{"q":"react"}]}}',
+        headers: { authorization: `Bearer ${apiKey.key}`, 'content-type': 'application/json' },
+      });
+      expect(badResponse.status).toBe(400);
+    });
   });
 });

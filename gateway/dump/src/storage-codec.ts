@@ -3,12 +3,14 @@ import type { z } from 'zod';
 import {
   dumpBodyDescriptorSchema,
   dumpHeadersSchema,
-  persistedDumpMetadataSchema,
+  dumpStoredCaptureSchema,
   dumpStreamEventsSchema,
+  persistedDumpMetadataSchema,
 } from '@floway-dev/gateway-contracts';
 import type { DumpMetadata, DumpStreamEvent } from '@floway-dev/gateway-contracts';
 
 export type DumpBodyDescriptor = z.infer<typeof dumpBodyDescriptorSchema>;
+export type StoredDumpCapture = z.infer<typeof dumpStoredCaptureSchema>;
 
 const parseJson = <T>(text: string, context: string, schema: z.ZodType<T>): T => {
   try {
@@ -51,6 +53,18 @@ export const decodeDumpBodyDescriptor = (text: string, context: string): DumpBod
 export const validateDumpStreamEvents = (events: DumpStreamEvent[], context: string): DumpStreamEvent[] => {
   try {
     return dumpStreamEventsSchema.parse(events);
+  } catch (cause) {
+    const detail = cause instanceof Error ? `: ${cause.message}` : '';
+    throw new Error(`Invalid ${context}${detail}`, { cause });
+  }
+};
+
+export const decodeStoredCapture = (text: string, context: string): StoredDumpCapture =>
+  parseJson(text, context, dumpStoredCaptureSchema);
+
+export const validateStoredCapture = (capture: StoredDumpCapture, context: string): StoredDumpCapture => {
+  try {
+    return dumpStoredCaptureSchema.parse(capture);
   } catch (cause) {
     const detail = cause instanceof Error ? `: ${cause.message}` : '';
     throw new Error(`Invalid ${context}${detail}`, { cause });

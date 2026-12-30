@@ -1,16 +1,15 @@
 import type { ControlPlaneGroup, ControlPlaneUser, ControlPlaneUserDirectory } from '../../api/types';
+import type { GroupOption } from '../groups/field';
 
 export interface DirectoryMember {
   user: ControlPlaneUser;
   createdAt: string;
 }
 
-export type DirectoryGroupOption = Pick<ControlPlaneGroup, 'id' | 'name' | 'hue'> & { memberCount: number };
-
 export interface UserDirectoryIndex {
   groupsByUser: ReadonlyMap<number, readonly ControlPlaneGroup[]>;
   membersByGroup: ReadonlyMap<number, readonly DirectoryMember[]>;
-  groupOptions: readonly DirectoryGroupOption[];
+  groupOptions: readonly GroupOption[];
 }
 
 export const indexUserDirectory = (directory: ControlPlaneUserDirectory): UserDirectoryIndex => {

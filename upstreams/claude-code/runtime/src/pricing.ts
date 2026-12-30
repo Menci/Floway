@@ -5,9 +5,10 @@
 // https://docs.claude.com/en/docs/about-claude/pricing
 //
 // Prompt-cache writes are input × 1.25 (5-minute) and × 2 (1-hour). Reads are
-// normally × 0.1, with model-specific reductions to × 0.05 on Opus 5.5 and
-// × 0.025 on Fable 5.1/5.2. Fast mode is an explicit `serviceTier: 'fast'`
-// entry whose cache rates are recorded with the same multiplier as token I/O.
+// normally × 0.1, with model-specific reductions to × 0.05 on Opus 5.5/5.6 and
+// Sonnet 5.5/5.6, and × 0.025 on Fable 5.1/5.2 and Mythos 5.1/5.2. Fast mode
+// is an explicit `serviceTier: 'fast'` entry whose cache rates are recorded
+// with the same multiplier as token I/O.
 //
 // Refresh procedure: .agents/skills/fetching-models-pricing/.
 
@@ -24,6 +25,10 @@ const fastPricing = (rates: PriceVector, fastRates: PriceVector): ModelPricing =
 
 const OPUS_RATES = { input_tokens: '5', input_cache_read_tokens: '0.5', input_cache_write_tokens: '6.25', input_cache_write_1h_tokens: '10', output_tokens: '25' };
 const SONNET_PRICING = tokenBasePricing({ input_tokens: '3', input_cache_read_tokens: '0.3', input_cache_write_tokens: '3.75', input_cache_write_1h_tokens: '6', output_tokens: '15' });
+// Sonnet 5.6 retains Sonnet 5.5's $2/$10 base rates and 0.05x cache-read
+// multiplier, with no Fast mode on any platform.
+// https://platform.claude.com/docs/en/models/sonnet-5-6/overview
+const SONNET_5_6_PRICING = tokenBasePricing({ input_tokens: '2', input_cache_read_tokens: '0.1', input_cache_write_tokens: '2.5', input_cache_write_1h_tokens: '4', output_tokens: '10' });
 // Sonnet 5.5 cuts cache reads to 0.05x while retaining Sonnet 5's remaining
 // rates. Keep the two cards separate so a change to either model cannot
 // silently alter the other.
@@ -34,6 +39,13 @@ const SONNET_5_PRICING = tokenBasePricing({ input_tokens: '2', input_cache_read_
 const OPUS_PRICING = tokenBasePricing(OPUS_RATES);
 const OPUS_FAST6X_PRICING = fastPricing(OPUS_RATES, { input_tokens: '30', input_cache_read_tokens: '3', input_cache_write_tokens: '37.5', input_cache_write_1h_tokens: '60', output_tokens: '150' });
 const OPUS_FAST2X_PRICING = fastPricing(OPUS_RATES, { input_tokens: '10', input_cache_read_tokens: '1', input_cache_write_tokens: '12.5', input_cache_write_1h_tokens: '20', output_tokens: '50' });
+// Opus 5.6 keeps Opus 5.5's $4/$20 base rates and 0.05x cache-read multiplier,
+// but Fast mode is unavailable on the first-party Claude API and Claude
+// subscriptions (Google Cloud only), so this card stays Base-only.
+// https://platform.claude.com/docs/en/models/opus-5-6/overview
+// https://platform.claude.com/docs/en/build-with-claude/fast-mode#feature-availability
+// https://code.claude.com/docs/en/fast-mode
+const OPUS_5_6_PRICING = tokenBasePricing({ input_tokens: '4', input_cache_read_tokens: '0.2', input_cache_write_tokens: '5', input_cache_write_1h_tokens: '8', output_tokens: '20' });
 const OPUS_5_5_PRICING = fastPricing(
   { input_tokens: '4', input_cache_read_tokens: '0.2', input_cache_write_tokens: '5', input_cache_write_1h_tokens: '8', output_tokens: '20' },
   { input_tokens: '8', input_cache_read_tokens: '0.4', input_cache_write_tokens: '10', input_cache_write_1h_tokens: '16', output_tokens: '40' },
@@ -52,6 +64,10 @@ const FABLE_5_2_PRICING = fastPricing(
 const FABLE_5_1_PRICING = tokenBasePricing({ input_tokens: '10', input_cache_read_tokens: '0.25', input_cache_write_tokens: '12.5', input_cache_write_1h_tokens: '20', output_tokens: '50' });
 
 const CLAUDE_CODE_MODEL_PRICING: Record<string, ModelPricing> = {
+  // https://platform.claude.com/docs/en/models/opus-5-6/overview
+  // https://platform.claude.com/docs/en/about-claude/pricing
+  // https://github.com/anomalyco/models.dev/blob/d4b479899b1bfde691cea9a4e0fd2fc66556a85f/providers/anthropic/models/claude-opus-5-6.toml
+  'claude-opus-5-6': OPUS_5_6_PRICING,
   // https://platform.claude.com/docs/en/models/opus-5-5/overview
   // https://platform.claude.com/docs/en/about-claude/pricing
   // https://github.com/anomalyco/models.dev/blob/1ba7a9dff9a2be54e824d7211475b8d9d3b4c5de/providers/anthropic/models/claude-opus-5-5.toml
@@ -62,6 +78,10 @@ const CLAUDE_CODE_MODEL_PRICING: Record<string, ModelPricing> = {
   'claude-opus-4-6': OPUS_FAST6X_PRICING,
   // Claude Code accepts the same id returned by Anthropic's model catalog.
   // https://support.claude.com/en/articles/11940350-claude-code-model-configuration
+  // https://platform.claude.com/docs/en/models/sonnet-5-6/overview
+  // https://platform.claude.com/docs/en/about-claude/pricing
+  // https://github.com/anomalyco/models.dev/blob/823c1309e6884685f36acbb410d640e1a666b5c7/providers/anthropic/models/claude-sonnet-5-6.toml
+  'claude-sonnet-5-6': SONNET_5_6_PRICING,
   'claude-sonnet-5-5': SONNET_5_5_PRICING,
   'claude-sonnet-5': SONNET_5_PRICING,
   'claude-sonnet-4-6': SONNET_PRICING,

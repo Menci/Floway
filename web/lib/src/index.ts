@@ -48,6 +48,8 @@ export {
   formatTokenRateFromTpot,
 } from './format-number';
 export {
+  adaptiveTime,
+  adaptiveTimeParts,
   dateTime,
   formatDate,
   numericDate,
@@ -55,6 +57,9 @@ export {
   numericTime,
   relativeTime,
   shortDate,
+  shortDateRange,
+  type AdaptiveTimeOptions,
+  type AdaptiveTimeParts,
 } from './format-time';
 export {
   hexToOklchHue,
@@ -77,6 +82,7 @@ export {
   type PageTransitionKind,
 } from './page-navigation';
 export { clampPercent, percentText } from './percent';
+export { holdLayoutReaders, whenLayoutRests } from './layout-motion';
 export { prefersReducedMotion } from './reduced-motion';
 export { oneOf, repeatedValues } from './search-params';
 export { installSecureContextCrypto } from './secure-context-crypto';

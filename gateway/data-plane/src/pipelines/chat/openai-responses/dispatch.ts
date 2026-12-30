@@ -28,6 +28,7 @@ import { openaiResponsesTargetPicker } from './lib/shape.ts';
 import { remapOpenAIResponsesPersistentEffortStage } from './stages/remap-persistent-effort.ts';
 import { routeOpenAIResponsesTargetStage } from './stages/route-target.ts';
 import { runOpenAIResponsesHostedToolsStage } from './stages/run-hosted-tools/index.ts';
+import { shimOpenAIResponsesCollaborationStage } from './stages/shim-collaboration.ts';
 import { shimOpenAIResponsesCompactStage } from './stages/shim-compact.ts';
 import { stampOpenAIResponsesAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
 import { openaiResponsesTarget } from './target.ts';
@@ -68,6 +69,7 @@ export const openaiResponsesDispatchTail = compose({
     shimOpenAIResponsesCompactStage,
     runOpenAIResponsesHostedToolsStage,
     remapOpenAIResponsesPersistentEffortStage,
+    shimOpenAIResponsesCollaborationStage,
     routeOpenAIResponsesTargetStage.to({
       self: openaiResponsesTarget,
       anthropicMessages: anthropicMessagesTarget,

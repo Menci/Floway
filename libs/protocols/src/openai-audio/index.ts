@@ -14,6 +14,7 @@ import {
   type SseFrame,
   type SseReadableFrame,
 } from '../common/index.ts';
+import { isJsonObject } from '@floway-dev/json-shared';
 
 export {
   serializeModelFieldOpenAIAudioTranscriptionRequest,
@@ -38,10 +39,9 @@ export interface OpenAIAudioTranscriptionStreamItem {
 }
 
 export const isOpenAIAudioTranscriptionDoneEvent = (event: unknown): event is OpenAIAudioTranscriptionDoneEvent =>
-  typeof event === 'object'
-  && event !== null
-  && (event as { type?: unknown }).type === 'transcript.text.done'
-  && typeof (event as { text?: unknown }).text === 'string';
+  isJsonObject(event)
+  && event.type === 'transcript.text.done'
+  && typeof event.text === 'string';
 
 export interface DecodeOpenAIAudioTranscriptionsStreamOptions {
   readonly signal?: AbortSignal;

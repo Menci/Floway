@@ -10,6 +10,12 @@ import { unwrapToolArguments } from '../../../shared/tool-schema-envelope.ts';
 import { toOpenAIChatCompletionsInputAssistantTurn, type OpenAIChatCompletionsOutputAssistantTurnState } from './assistant-turn.ts';
 import { openaiChatCompletionsErrorFromEvent } from './error.ts';
 import { usageToIR } from './usage.ts';
+import {
+  isJsonObject,
+  readSafeJsonInteger,
+  requireNonNegativeSafeJsonInteger,
+  requireSafeJsonInteger,
+} from '@floway-dev/json-shared';
 import type { ProtocolFrame } from '@floway-dev/protocols/common';
 import {
   createOpenAIChatCompletionsEventAccumulator,
@@ -48,7 +54,7 @@ type ChatChunk = Omit<OpenAIChatCompletionsStreamEvent, keyof { choices: unknown
   choices: ChatChoiceEvent[];
 };
 
-const isDelta = (value: unknown): value is ChatDelta => value !== null && typeof value === 'object' && !Array.isArray(value);
+const isDelta = (value: unknown): value is ChatDelta => isJsonObject(value);
 
 type ChatReasoningField = 'reasoning' | 'reasoning_text' | 'reasoning_content';
 
@@ -180,10 +186,11 @@ export const readOpenAIChatCompletionsEvents = async function* (
 
   const start = (chunk: ChatChunk): void => {
     if (started) return;
+    const created = readSafeJsonInteger(chunk.created);
     ir.event({
       type: 'start',
       ...(typeof chunk.id === 'string' && chunk.id !== '' ? { id: chunk.id } : {}),
-      ...(typeof chunk.created === 'number' ? { created: chunk.created } : {}),
+      ...(created !== undefined ? { created } : {}),
     });
     started = true;
   };
@@ -225,12 +232,14 @@ export const readOpenAIChatCompletionsEvents = async function* (
     const availableCodePoints = state.coordinateIndex.codePointLength;
     const citations = annotations.map(annotation => {
       const native = annotation.url_citation;
-      if (!Number.isInteger(native.start_index) || !Number.isInteger(native.end_index) || native.start_index < 0 || native.end_index < native.start_index) {
+      const startIndex = readSafeJsonInteger(native.start_index);
+      const endIndex = readSafeJsonInteger(native.end_index);
+      if (startIndex === undefined || endIndex === undefined || startIndex < 0 || endIndex < startIndex) {
         throw new RangeError('Invalid code-point range');
       }
-      const start = Math.min(native.start_index, availableCodePoints);
-      const end = Math.min(native.end_index, availableCodePoints);
-      return { annotation, range: state.coordinateIndex!.codePointRangeToUTF16(start, end), exceedsAvailableText: native.end_index > availableCodePoints };
+      const start = Math.min(startIndex, availableCodePoints);
+      const end = Math.min(endIndex, availableCodePoints);
+      return { annotation, range: state.coordinateIndex!.codePointRangeToUTF16(start, end), exceedsAvailableText: endIndex > availableCodePoints };
     });
     // Only the message that is still open can receive citations; earlier parts already ended.
     const openSegments = state.message?.isOpen === true ? state.textSegments.filter(segment => segment.item === state.message) : [];
@@ -358,9 +367,10 @@ export const readOpenAIChatCompletionsEvents = async function* (
   };
 
   const readToolCall = (index: number, choice: ChatChoiceState, call: ChatToolCall): void => {
-    let tool = choice.tools.get(call.index);
+    const callIndex = requireSafeJsonInteger(call.index, 'ChatCompletions tool call index');
+    let tool = choice.tools.get(callIndex);
     if (tool?.item !== undefined && !tool.item.isOpen) {
-      console.warn('Ignoring ChatCompletions update for a closed tool call', { choice: index, tool: call.index });
+      console.warn('Ignoring ChatCompletions update for a closed tool call', { choice: index, tool: callIndex });
       return;
     }
     if (tool === undefined) {
@@ -381,8 +391,8 @@ export const readOpenAIChatCompletionsEvents = async function* (
         kind: 'function',
         callIdAssigned: false,
       };
-      choice.tools.set(call.index, tool);
-      if (call.index >= 0) (choice.fieldState.tool_calls ??= [])[call.index] = undefined;
+      choice.tools.set(callIndex, tool);
+      if (callIndex >= 0) (choice.fieldState.tool_calls ??= [])[callIndex] = undefined;
       choice.currentTool = tool;
     }
     const fn: ToolFragment | undefined = call.custom ?? call.function;
@@ -395,7 +405,7 @@ export const readOpenAIChatCompletionsEvents = async function* (
     let textFragmentId: TextFragmentId | undefined;
     if (typeof fragment === 'string' && fragment !== '') {
       let field: ReadFieldStates['text'];
-      if (call.index === -1) {
+      if (callIndex === -1) {
         const state = choice.fieldState.function_call ??= {};
         field = state.arguments ??= createReadFieldState('text');
       } else {
@@ -409,7 +419,7 @@ export const readOpenAIChatCompletionsEvents = async function* (
           field = existing ?? createReadFieldState('text');
           if (existing === undefined) tool.fieldState = { function: { arguments: field } };
         }
-        (choice.fieldState.tool_calls ??= [])[call.index] = tool.fieldState;
+        (choice.fieldState.tool_calls ??= [])[callIndex] = tool.fieldState;
       }
       textFragmentId = appendReadField(options.roundTrip.builder, field, fragment);
     }
@@ -434,7 +444,7 @@ export const readOpenAIChatCompletionsEvents = async function* (
       // Clients such as the Vercel AI SDK reject a first tool delta without one:
       // https://github.com/vercel/ai/blob/ba05943b69ad070558bb5bc912da99ec66d7d263/packages/provider-utils/src/streaming-tool-call-tracker.ts#L356-L395
       const custom = tool.kind === 'custom';
-      const callId = call.index === -1 ? IRAbsent : tool.id;
+      const callId = callIndex === -1 ? IRAbsent : tool.id;
       tool.item = createItem(index, choice, custom
         ? { type: 'custom_tool_call', ...(callId === undefined ? {} : { call_id: callId }), ...namingOf(tool.name), input: '' }
         : { type: 'function_call', ...(callId === undefined ? {} : { call_id: callId }), ...namingOf(tool.name), arguments: '' });
@@ -484,7 +494,7 @@ export const readOpenAIChatCompletionsEvents = async function* (
   };
 
   const readChoice = (chunk: ChatChunk, entry: ChatChoiceEvent): void => {
-    const index = entry.index as number;
+    const index = requireNonNegativeSafeJsonInteger(entry.index, 'ChatCompletions choice index');
     const nativeDelta = entry.delta;
     const deltaIsObject = isDelta(nativeDelta);
     const delta: ChatDelta = deltaIsObject ? nativeDelta : {};

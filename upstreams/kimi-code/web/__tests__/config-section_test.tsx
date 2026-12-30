@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import { kimiCodeWebRegistration } from '../src/index';
 import { kimiCodeWebEn } from '../src/locales/en';
-import { currentUsage, kimiCodeRecord } from './fixture';
+import { kimiCodeRecord, monthlyUsage } from './fixture';
 import { upstreamWebEn } from '@floway-dev/upstream-web/locales/en';
 import { UpstreamConfigSectionHarness } from '@floway-dev/upstream-web/testing';
 import { renderInApp } from '@floway-dev/web-winui/testing';
@@ -16,7 +16,7 @@ beforeEach(() => {
     const path = new URL(String(input), 'http://localhost').pathname;
     if (path !== '/api/upstreams/kimi-code/usage') throw new Error(`Unexpected request to ${path}`);
     usageRequests.push(JSON.parse(String(init?.body)));
-    return Response.json({ observation: { fetchedAt: 2000, data: currentUsage }, account: null, accountError: null });
+    return Response.json({ observation: { fetchedAt: 2000, data: monthlyUsage }, account: null, accountError: null });
   }));
 });
 

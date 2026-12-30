@@ -18,11 +18,12 @@ import {
   validateCustomManualModels,
   type CustomUpstreamConfig as StoredCustomUpstreamConfig,
 } from '@floway-dev/upstream-custom';
+import { CLIENT_PROFILES, type ClientProfile } from '@floway-dev/upstream-shared';
 
 type CustomConfigFields = Pick<
   StoredCustomUpstreamConfig,
   'baseUrl' | 'endpoints' | 'ingressHeadersRules' | 'modelsFetch' | 'openaiResponsesRetentionSeconds' | 'openaiResponsesWebSocket' | 'pathOverrides'
->;
+> & { clientProfile?: ClientProfile | null };
 
 type CustomUpstreamConfig = CustomConfigFields & {
   apiKey?: string;
@@ -46,6 +47,7 @@ const customConfigSchema = z.object({
   // PATCH passes `null` to explicitly clear pathOverrides; nullable() keeps
   // that escape hatch.
   pathOverrides: z.record(z.string(), z.string()).nullable().exactOptional(),
+  clientProfile: z.enum(CLIENT_PROFILES).nullable().exactOptional(),
   ingressHeadersRules: z.array(z.object({
     key: z.string(),
     value: z.string().nullable(),
@@ -83,6 +85,7 @@ export const customControlPlaneRegistration = defineUpstreamControlPlaneRegistra
       ...structuredClone(patch),
     };
     if (patch.pathOverrides === null) delete next.pathOverrides;
+    if (patch.clientProfile === null) delete next.clientProfile;
     return next;
   },
   validateManualModels: validateCustomManualModels,
@@ -95,6 +98,7 @@ export const customControlPlaneRegistration = defineUpstreamControlPlaneRegistra
         baseUrl: config.baseUrl,
         endpoints: cloneValue(config.endpoints),
         ...(config.pathOverrides !== undefined ? { pathOverrides: cloneValue(config.pathOverrides) } : {}),
+        ...(config.clientProfile !== undefined ? { clientProfile: config.clientProfile } : {}),
         ingressHeadersRules: cloneValue(config.ingressHeadersRules),
         modelsFetch: cloneValue(config.modelsFetch),
         openaiResponsesRetentionSeconds: config.openaiResponsesRetentionSeconds,

@@ -42,7 +42,10 @@ import { stampAnthropicMessagesAffinityEgressStage } from './stages/stamp-affini
 import { stripAnthropicMessagesBillingAttributionStage } from './stages/strip-billing-attribution.ts';
 import { anthropicMessagesTarget } from './target.ts';
 import { compose } from '@floway-dev/pipeline';
-import { generateAnthropicId } from '@floway-dev/protocols/anthropic-messages';
+import {
+  ANTHROPIC_MESSAGES_PAYLOAD_SPILL_SCHEMA,
+  generateAnthropicId,
+} from '@floway-dev/protocols/anthropic-messages';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 import { modelSupportsTextOutput } from '@floway-dev/upstream-shared';
 
@@ -99,4 +102,5 @@ export const anthropicMessagesRoute = defineHttpRoute(
     ],
   }),
   renderAnthropicMessagesHostError,
+  ANTHROPIC_MESSAGES_PAYLOAD_SPILL_SCHEMA,
 );

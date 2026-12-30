@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { parseNonNegativeDecimalString } from '@floway-dev/pricing';
+import { DECISION_PROTOCOLS } from '@floway-dev/protocols/decision';
 import { RERANK_PROTOCOLS } from '@floway-dev/protocols/rerank';
 import {
   normalizeDisabledPublicModelIds,
@@ -95,6 +96,9 @@ const effortSchema = z.object({
     .transform(arr => Array.from(new Set(arr))),
   default: z.string().min(1),
 }).refine(
+  r => !r.supported.some(eff => eff.toLowerCase() === 'none'),
+  { message: 'effort.supported must not include "none"; declare reasoning.can_disable' },
+).refine(
   r => r.supported.includes(r.default),
   { message: 'effort.default must appear in effort.supported' },
 );
@@ -111,15 +115,15 @@ const reasoningSchema = z.object({
   effort: effortSchema.exactOptional(),
   budget_tokens: budgetTokensSchema.exactOptional(),
   adaptive: z.literal(true).exactOptional(),
-  mandatory: z.literal(true).exactOptional(),
+  can_disable: z.literal(true).exactOptional(),
 }).refine(
-  r => r.effort !== undefined || r.budget_tokens !== undefined || r.adaptive !== undefined || r.mandatory !== undefined,
-  { message: 'reasoning must have at least one of effort, budget_tokens, adaptive, mandatory' },
+  r => r.effort !== undefined || r.budget_tokens !== undefined || r.adaptive !== undefined,
+  { message: 'reasoning must have at least one of effort, budget_tokens, adaptive' },
 );
 
 export const generationSchema = z.object({
   modalities: modalitiesSchema.exactOptional(),
-  // A real boolean, unlike reasoning.adaptive / reasoning.mandatory: false is
+  // A real boolean, unlike reasoning.adaptive / reasoning.can_disable: false is
   // the upstream stating it rejects detail 'original', not the absence of a
   // statement.
   image_detail_original: z.boolean().exactOptional(),
@@ -149,6 +153,10 @@ export const upstreamModelSchema = z.object({
   endpoints: modelEndpointsSchema,
   rerankTarget: z.object({
     protocol: z.enum(RERANK_PROTOCOLS),
+    path: z.string().exactOptional(),
+  }).strict().exactOptional(),
+  decisionTarget: z.object({
+    protocol: z.enum(DECISION_PROTOCOLS),
     path: z.string().exactOptional(),
   }).strict().exactOptional(),
   display_name: z.string().exactOptional(),
@@ -187,6 +195,9 @@ export const upstreamModelSchema = z.object({
 ).refine(
   m => m.rerankTarget === undefined || kindForEndpoints(m.endpoints) === 'rerank',
   { message: 'rerankTarget is only allowed when endpoints select rerank', path: ['rerankTarget'] },
+).refine(
+  m => m.decisionTarget === undefined || kindForEndpoints(m.endpoints) === 'decision',
+  { message: 'decisionTarget is only allowed when endpoints select decision', path: ['decisionTarget'] },
 );
 
 // Per-upstream proxy fallback list. Each entry is an object with a required

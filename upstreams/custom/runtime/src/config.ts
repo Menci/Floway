@@ -21,11 +21,13 @@
 
 import { createSnapshotConfigReader, endpointsField, modelsField, validateUpstreamPath, type UpstreamModelConfig, type UpstreamRecord } from '@floway-dev/upstream';
 import {
+  CUSTOM_AUTH_STYLES,
   CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS,
   customIngressHeaderNameIssue,
   isCustomIngressHeaderValue,
+  type CustomAuthStyle,
 } from '@floway-dev/upstream-custom-shared';
-import type { ModelEndpoints } from '@floway-dev/upstream-shared';
+import { CLIENT_PROFILES, isClientProfile, type ClientProfile, type ModelEndpoints } from '@floway-dev/upstream-shared';
 
 // Logical endpoints the admin may override. Sub-paths (the messages
 // count-tokens endpoint, the responses compact endpoint) and the catalog
@@ -50,7 +52,7 @@ const CUSTOM_PATH_OVERRIDE_KEYS = [
 
 export type CustomPathOverrideKey = typeof CUSTOM_PATH_OVERRIDE_KEYS[number];
 
-export type CustomAuthStyle = 'bearer' | 'x-api-key' | 'x-goog-api-key';
+export type { CustomAuthStyle };
 
 export interface CustomModelsFetch {
   enabled: boolean;
@@ -89,6 +91,7 @@ export interface CustomUpstreamConfig {
   baseUrl: string;
   endpoints: ModelEndpoints;
   pathOverrides?: Partial<Record<CustomPathOverrideKey, string>>;
+  clientProfile?: ClientProfile;
   ingressHeadersRules: CustomIngressHeaderRule[];
   modelsFetch: CustomModelsFetch;
   // Seconds this upstream promises to retain stored Responses API items for
@@ -188,10 +191,10 @@ const pathOverridesField = (value: unknown): NonNullable<CustomUpstreamConfig['p
   return pathOverrides;
 };
 
-const CUSTOM_AUTH_STYLES: ReadonlySet<CustomAuthStyle> = new Set<CustomAuthStyle>(['bearer', 'x-api-key', 'x-goog-api-key']);
+const CUSTOM_AUTH_STYLE_SET: ReadonlySet<CustomAuthStyle> = new Set<CustomAuthStyle>(CUSTOM_AUTH_STYLES);
 
 const customAuthStyleField = (value: unknown): CustomAuthStyle => {
-  if (typeof value !== 'string' || !CUSTOM_AUTH_STYLES.has(value as CustomAuthStyle)) {
+  if (typeof value !== 'string' || !CUSTOM_AUTH_STYLE_SET.has(value as CustomAuthStyle)) {
     throw new Error('Malformed custom upstream config: modelsFetch.authStyle must be "bearer", "x-api-key", or "x-goog-api-key"');
   }
   return value as CustomAuthStyle;
@@ -239,6 +242,13 @@ const openaiResponsesWebSocketField = (value: unknown): boolean => {
   return value;
 };
 
+const clientProfileField = (value: unknown): ClientProfile => {
+  if (!isClientProfile(value)) {
+    throw new Error(`Malformed custom upstream config: clientProfile must be one of ${CLIENT_PROFILES.join(', ')}`);
+  }
+  return value;
+};
+
 export const validateCustomManualModels = (value: unknown): UpstreamModelConfig[] =>
   modelsField(value ?? [], 'custom');
 
@@ -250,6 +260,7 @@ export const parseCustomUpstreamConfig = (config: unknown): CustomUpstreamConfig
     baseUrl: baseUrlField(config.baseUrl),
     endpoints: endpointsField(config.endpoints, 'custom upstream config: endpoints', { allowEmpty: true }),
     ...(config.pathOverrides !== undefined ? { pathOverrides: pathOverridesField(config.pathOverrides) } : {}),
+    ...(config.clientProfile !== undefined && config.clientProfile !== null ? { clientProfile: clientProfileField(config.clientProfile) } : {}),
     ingressHeadersRules: ingressHeadersRulesField(config.ingressHeadersRules),
     modelsFetch: modelsFetchField(config.modelsFetch),
     openaiResponsesRetentionSeconds: openaiResponsesRetentionSecondsField(config.openaiResponsesRetentionSeconds),

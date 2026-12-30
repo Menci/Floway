@@ -199,6 +199,7 @@ const reasoningField = (value: unknown, label: string): NonNullable<GenerationMo
     const supported: string[] = [];
     for (const eff of value.effort.supported) {
       if (typeof eff !== 'string' || eff.length === 0) throw new Error(`Malformed ${label}.effort.supported: every entry must be a non-empty string`);
+      if (eff.toLowerCase() === 'none') throw new Error(`Malformed ${label}.effort.supported: "none" is declared via ${label}.can_disable`);
       if (!supported.includes(eff)) supported.push(eff);
     }
     if (supported.length === 0) throw new Error(`Malformed ${label}.effort.supported: must have at least one entry`);
@@ -227,14 +228,14 @@ const reasoningField = (value: unknown, label: string): NonNullable<GenerationMo
     if (value.adaptive) result.adaptive = true;
   }
 
-  if (value.mandatory !== undefined) {
-    if (typeof value.mandatory !== 'boolean') throw new Error(`Malformed ${label}.mandatory: must be a boolean`);
+  if (value.can_disable !== undefined) {
+    if (typeof value.can_disable !== 'boolean') throw new Error(`Malformed ${label}.can_disable: must be a boolean`);
     // Strip false — semantically equivalent to absent.
-    if (value.mandatory) result.mandatory = true;
+    if (value.can_disable) result.can_disable = true;
   }
 
-  if (result.effort === undefined && result.budget_tokens === undefined && result.adaptive === undefined && result.mandatory === undefined) {
-    throw new Error(`Malformed ${label}: must have at least one of effort, budget_tokens, adaptive, mandatory`);
+  if (result.effort === undefined && result.budget_tokens === undefined && result.adaptive === undefined) {
+    throw new Error(`Malformed ${label}: must have at least one of effort, budget_tokens, adaptive`);
   }
 
   return result;
@@ -255,7 +256,7 @@ export const generationField = (value: unknown, label: string): GenerationModelI
     if (typeof value.image_detail_original !== 'boolean') {
       throw new Error(`Malformed ${label}.image_detail_original: must be a boolean`);
     }
-    // Unlike reasoning.adaptive / reasoning.mandatory, false is a fact about the
+    // Unlike reasoning.adaptive / reasoning.can_disable, false is a fact about the
     // upstream rather than the absence of one, so it round-trips as false.
     out.image_detail_original = value.image_detail_original;
   }

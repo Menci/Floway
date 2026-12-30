@@ -9,6 +9,7 @@ import {
   type MeteringUsageOptions,
 } from '../../../common/index.ts';
 import type { TokenUsage } from '@floway-dev/gateway-contracts';
+import { isJsonObject, readFiniteJsonNumber } from '@floway-dev/json-shared';
 import { billableServiceTier } from '@floway-dev/pricing';
 import {
   isOpenAIUsageOnlyEventShape,
@@ -22,21 +23,19 @@ export const tokenUsageFromOpenAICompletionsUsage = (
   declaredExclusive: boolean,
   identity: string,
 ): TokenUsage | null => {
-  if (!usage || typeof usage !== 'object') return null;
-  const { prompt_tokens: promptTokens, completion_tokens: completionTokens } = usage as {
-    prompt_tokens?: unknown;
-    completion_tokens?: unknown;
-  };
-  if (typeof promptTokens !== 'number' || typeof completionTokens !== 'number') return null;
+  if (!isJsonObject(usage)) return null;
+  const promptTokens = readFiniteJsonNumber(usage.prompt_tokens);
+  const completionTokens = readFiniteJsonNumber(usage.completion_tokens);
+  if (promptTokens === undefined || completionTokens === undefined) return null;
 
   const { cacheRead, cacheWrite } = openAICacheTokensFromUsage(usage);
-  const { total_tokens: totalTokens } = usage as { total_tokens?: unknown };
+  const totalTokens = readFiniteJsonNumber(usage.total_tokens);
   const fold = foldsExclusiveCacheTokens(
     declaredExclusive,
     {
       inputTokens: promptTokens,
       outputTokens: completionTokens,
-      totalTokens: typeof totalTokens === 'number' ? totalTokens : undefined,
+      totalTokens,
       cacheRead,
       cacheWrite,
     },

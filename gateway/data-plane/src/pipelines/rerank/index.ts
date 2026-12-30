@@ -3,6 +3,7 @@ import {
   createEncodeProtocolResponseStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
+  createRetainOnClientDisconnectStage,
   defineHttpRoute,
   encodeHttpStage,
   GATEWAY_CORE_RESPONSE,
@@ -48,6 +49,7 @@ const createRerankTarget = (sourceProtocol: RerankSourceProtocol) =>
     request: GATEWAY_TARGET_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
+      createRetainOnClientDisconnectStage('rerank'),
       createRecordMeteringStage('rerank', {
         operation: 'rerank',
         usage: {

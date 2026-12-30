@@ -1,7 +1,15 @@
 import { captureExtras } from '../common/reassemble-extras.ts';
 import { isOpenAIChatCompletionsErrorEvent, openaiChatCompletionsErrorPayloadMessage } from './errors.ts';
 import type { OpenAIChatCompletionsChoiceNonStreaming, OpenAIChatCompletionsChoiceNonStreamingEx, OpenAIChatCompletionsDelta, OpenAIChatCompletionsAssistantDeltaEx, OpenAIChatCompletionsAssistantOutputMessageEx, OpenAIChatCompletionsFinishReason, OpenAIChatCompletionsResultEx, OpenAIChatCompletionsStreamEventEx, OpenAIChatCompletionsToolCall, OpenAIChatCompletionsAudio, OpenAIChatCompletionsLogprobs } from './index.ts';
-import { isJsonObject } from '@floway-dev/json-shared';
+import {
+  isJsonNumber,
+  isJsonObject,
+  jsonNumberText,
+  readFiniteJsonNumber,
+  readSafeJsonInteger,
+  requireNonNegativeSafeJsonInteger,
+  type MaybeRaw,
+} from '@floway-dev/json-shared';
 
 // OpenAI-compatible relays (e.g. SenseNova) can serialize an unset streaming
 // `finish_reason` as `""` instead of `null`; official SDKs and gateways treat
@@ -64,9 +72,10 @@ const accumulateToolCalls = (choice: ChoiceAccumulator, value: OpenAIChatComplet
   if (value == null) return;
 
   for (const toolCall of value) {
+    const toolIndex = requireNonNegativeSafeJsonInteger(toolCall.index, 'Chat Completions tool call index');
     const fn = toolCall.function;
     const custom = toolCall.custom;
-    const current: ToolCallAccumulator = choice.toolCalls.get(toolCall.index) ?? { id: '', name: '', arguments: '', type: 'function', extras: {} };
+    const current: ToolCallAccumulator = choice.toolCalls.get(toolIndex) ?? { id: '', name: '', arguments: '', type: 'function', extras: {} };
     if (toolCall.id !== undefined) current.id = toolCall.id;
     // A later fragment may repeat `name: ""`; an empty name never renames an open call.
     if (fn?.name !== undefined && fn.name !== '') current.name = fn.name;
@@ -82,8 +91,24 @@ const accumulateToolCalls = (choice: ChoiceAccumulator, value: OpenAIChatComplet
     if (previousProviderFields !== providerFields && isJsonObject(previousProviderFields) && isJsonObject(providerFields)) current.extras.provider_specific_fields = { ...previousProviderFields, ...providerFields };
     const extraContent = current.extras.extra_content;
     if (isJsonObject(extraContent) && isJsonObject(extraContent.google) && typeof extraContent.google.thought_signature === 'string' && extraContent.google.thought_signature !== '') current.thoughtSignature ??= extraContent.google.thought_signature;
-    choice.toolCalls.set(toolCall.index, current);
+    choice.toolCalls.set(toolIndex, current);
   }
+};
+
+const isNonZeroCreated = (value: unknown): value is MaybeRaw<number> => {
+  const numeric = readFiniteJsonNumber(value);
+  return numeric !== undefined && numeric !== 0;
+};
+
+const sameReasoningDetailKey = (key: 'id' | 'index' | 'format', left: unknown, right: unknown): boolean => {
+  if (left === right) return true;
+  if (key === 'index' && isJsonNumber(left) && isJsonNumber(right)) {
+    const leftInt = readSafeJsonInteger(left);
+    const rightInt = readSafeJsonInteger(right);
+    if (leftInt !== undefined && rightInt !== undefined) return leftInt === rightInt;
+    return jsonNumberText(left) === jsonNumberText(right);
+  }
+  return false;
 };
 
 // OpenRouter streams text/summary fragments with repeated indices; encrypted
@@ -97,7 +122,7 @@ const accumulateReasoningDetails = (current: unknown, incoming: unknown): unknow
     if (!isJsonObject(previous) || !isJsonObject(detail)
       || previous.type !== detail.type
       || detail.type !== 'reasoning.text' && detail.type !== 'reasoning.summary'
-      || ['id', 'index', 'format'].some(key => previous[key] != null && detail[key] != null && previous[key] !== detail[key])) {
+      || (['id', 'index', 'format'] as const).some(key => previous[key] != null && detail[key] != null && !sameReasoningDetailKey(key, previous[key], detail[key]))) {
       details.push(detail);
       continue;
     }
@@ -191,7 +216,8 @@ export interface OpenAIChatCompletionsEventAccumulator {
 export const createOpenAIChatCompletionsEventAccumulator = (): OpenAIChatCompletionsEventAccumulator => {
   let id = '';
   let model = '';
-  let created = 0;
+  let hasCreated = false;
+  let created: MaybeRaw<number> = 0;
   let systemFingerprint: string | undefined;
   let serviceTier: OpenAIChatCompletionsResultEx['service_tier'];
   let lastUsage: OpenAIChatCompletionsResultEx['usage'] | undefined;
@@ -205,7 +231,10 @@ export const createOpenAIChatCompletionsEventAccumulator = (): OpenAIChatComplet
 
     if (!id && chunk.id) id = chunk.id;
     if (!model && chunk.model) model = chunk.model;
-    if (!created && chunk.created) created = chunk.created;
+    if (!hasCreated && isNonZeroCreated(chunk.created)) {
+      created = chunk.created;
+      hasCreated = true;
+    }
     if (!systemFingerprint && typeof chunk.system_fingerprint === 'string' && chunk.system_fingerprint) {
       systemFingerprint = chunk.system_fingerprint;
     }
@@ -216,8 +245,9 @@ export const createOpenAIChatCompletionsEventAccumulator = (): OpenAIChatComplet
     captureExtras(chunk, KNOWN_CHUNK_KEYS, chunkExtras);
 
     for (const streamed of chunk.choices) {
-      const choice = choices.get(streamed.index) ?? createChoiceAccumulator(streamed.index);
-      choices.set(streamed.index, choice);
+      const choiceIndex = requireNonNegativeSafeJsonInteger(streamed.index, 'Chat Completions choice index');
+      const choice = choices.get(choiceIndex) ?? createChoiceAccumulator(choiceIndex);
+      choices.set(choiceIndex, choice);
       captureExtras(streamed, KNOWN_CHOICE_KEYS, choice.choiceExtras);
 
       const delta = streamed.delta as OpenAIChatCompletionsAssistantDeltaEx;

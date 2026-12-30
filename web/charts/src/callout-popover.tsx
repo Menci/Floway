@@ -7,11 +7,12 @@ export interface ChartCalloutTarget { getBoundingClientRect: () => DOMRect }
 
 export function ChartCalloutPopover({ children, pointerStore, target }: { children: ReactNode; pointerStore: ChartHoverPointerStore; target: ChartCalloutTarget }) {
   const surfaceRef = useRef<HTMLDivElement | null>(null);
+  // In the top layer, since the cards the charts are in clip what they hold.
+  useLayoutEffect(() => surfaceRef.current!.showPopover(), []);
   useLayoutEffect(() => {
+    const surface = surfaceRef.current!;
     let frame: number | null = null;
     const position = () => {
-      const surface = surfaceRef.current;
-      if (surface === null) return;
       const point = target.getBoundingClientRect();
       const gap = 20;
       const inset = 8;
@@ -19,8 +20,7 @@ export function ChartCalloutPopover({ children, pointerStore, target }: { childr
       const height = surface.offsetHeight;
       const x = Math.max(inset, Math.min(point.x + (point.x + gap + width <= window.innerWidth - inset ? gap : -gap - width), window.innerWidth - inset - width));
       const y = Math.max(inset, Math.min(point.y + (point.y + gap + height <= window.innerHeight - inset ? gap : -gap - height), window.innerHeight - inset - height));
-      const containingRect = surface.offsetParent?.getBoundingClientRect() ?? new DOMRect();
-      surface.style.transform = `translate3d(${x - containingRect.left}px, ${y - containingRect.top}px, 0)`;
+      surface.style.transform = `translate3d(${x}px, ${y}px, 0)`;
     };
     const schedule = () => {
       if (frame !== null) return;
@@ -31,7 +31,7 @@ export function ChartCalloutPopover({ children, pointerStore, target }: { childr
     };
     const unsubscribe = pointerStore.subscribe(schedule);
     const resizeObserver = new ResizeObserver(schedule);
-    if (surfaceRef.current !== null) resizeObserver.observe(surfaceRef.current);
+    resizeObserver.observe(surface);
     position();
     return () => {
       unsubscribe();
@@ -39,5 +39,5 @@ export function ChartCalloutPopover({ children, pointerStore, target }: { childr
       if (frame !== null) cancelAnimationFrame(frame);
     };
   }, [pointerStore, target]);
-  return <div aria-live="polite" ref={surfaceRef} role="status" style={{ ...chartCalloutSurfaceStyle, left: 0, position: 'absolute', top: 0, zIndex: 1 }}>{children}</div>;
+  return <div aria-live="polite" popover="manual" ref={surfaceRef} role="status" style={{ ...chartCalloutSurfaceStyle, color: 'inherit', inset: '0 auto auto 0', margin: 0, maxHeight: 'calc(100vh - 16px)', overflow: 'hidden', position: 'fixed' }}>{children}</div>;
 }

@@ -39,6 +39,12 @@ test('audio transcription usage accepts partial details and leaves unclassified 
       usage: { type: 'tokens', input_tokens: 14, input_token_details, output_tokens: 45, total_tokens: 59 },
     }).quantities, quantities);
   }
+  assertEquals(
+    openaiAudioTranscriptionUsageMeasurement(parseJSONWithRawNumbers(
+      '{"usage":{"type":"tokens","input_tokens":14.0,"input_token_details":{"text_tokens":4.0,"audio_tokens":10.0},"output_tokens":45.0,"total_tokens":59.0}}',
+    )).quantities,
+    { input_tokens: '4', input_audio_tokens: '10', output_tokens: '45' },
+  );
 });
 
 test('audio transcription usage rejects malformed declared metrics', () => {

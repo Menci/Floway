@@ -30,6 +30,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@floway-dev/upstream-shared": "workspace:*",
     "@floway-dev/upstream-custom-shared": "workspace:*",
     "@floway-dev/upstream-web": "workspace:*",
     "@floway-dev/web-i18n": "workspace:*",

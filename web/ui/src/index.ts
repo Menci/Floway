@@ -1,3 +1,4 @@
+export { ADAPTIVE_TIME_REFRESH_MS, AdaptiveTime, type AdaptiveTimeProps } from './adaptive-time';
 export { avatarColorForHue } from './avatar-hue';
 export { BackNavigationButton } from './back-navigation-button';
 export { useBadgeHue } from './badge-hue';
@@ -23,6 +24,7 @@ export { Input } from './input';
 export { HttpMethodBadge, HttpStatusBadge } from './http-badge';
 export { IdentityAvatar } from './identity-avatar';
 export { infoLabelSlot } from './info-label';
+export { InfoTooltipButton } from './info-tooltip-button';
 export { InlineCombobox } from './inline-combobox';
 export {
   CHECKBOX_LIST_CLASS,
@@ -32,6 +34,7 @@ export {
   PINNED_CARD_FILL_CLASS,
   SCROLLPORT_FILL_CLASS,
   SECTION_STACK_CLASS,
+  SETTINGS_COLUMN_MAX_WIDTH_CLASS,
   SETTINGS_PAGE_CLASS,
   SETTINGS_SECTION_HEADER_CLASS,
   TIGHT_STACK_CLASS,
@@ -97,6 +100,8 @@ export { SecretInput } from './secret-input';
 export { SectionHeader } from './section-header';
 export {
   SETTINGS_CARD_TRIGGER_PROPS,
+  SETTINGS_CONTROL_WIDTH_CLASS,
+  SETTINGS_READOUT_MAX_WIDTH_CLASS,
   SettingsCard,
   SettingsExpander,
   SettingsExpanderItem,

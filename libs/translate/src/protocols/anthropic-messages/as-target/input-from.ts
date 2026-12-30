@@ -10,6 +10,7 @@ import {
   isTextValue,
   isTextValueNonEmpty,
   parseJSONWithRawNumbers,
+  readFiniteJsonNumber,
   type TextValue,
 } from '@floway-dev/json-shared';
 import type {
@@ -114,6 +115,15 @@ const documentBlock = (document: IRInputDocument): Extract<AnthropicMessagesUser
 
 const systemContent = (content: readonly IRInputTextPart[]): AnthropicMessagesTextBlockParam<TextValue>[] => content.map(part => ({ type: 'text', text: part.text }));
 
+const audioUnsupportedError = (media: IRInputMedia): TranslateInputException => {
+  const mediaType = media.source_kind === 'base64' || media.source_kind === 'url' ? media.media_type : undefined;
+  return new TranslateInputException(
+    mediaType === undefined
+      ? 'Cannot translate an audio part to Anthropic Messages.'
+      : `Cannot translate an audio part of MIME type '${mediaType}' to Anthropic Messages.`,
+  );
+};
+
 const userContent = (
   item: Extract<IRInputClientItem, { type: 'message'; role: 'user' }>,
 ): AnthropicMessagesUserContentBlock<TextValue>[] => {
@@ -128,7 +138,7 @@ const userContent = (
     case 'document':
       blocks.push(documentBlock(part.document));
       break;
-    case 'audio': throw new TranslateInputException(`Cannot translate an audio part of MIME type '${part.audio.media_type}' to Anthropic Messages.`);
+    case 'audio': throw audioUnsupportedError(part.audio);
     default: throw new TranslateInputException(`Invalid '${(part as { type: string }).type}' content part.`);
     }
   }
@@ -144,6 +154,7 @@ const toolResultContent = (
     if (part.type === 'text') { blocks.push({ type: 'text', text: part.text }); continue; }
     if (part.type === 'file') { blocks.push(mediaDocumentBlock(part.file)); continue; }
     if (part.type === 'document') { blocks.push(documentBlock(part.document)); continue; }
+    if (part.type === 'audio') throw audioUnsupportedError(part.audio);
     blocks.push(imageBlock(part.image));
   }
   // Messages spells an empty tool result as the empty string.
@@ -364,7 +375,7 @@ export const anthropicMessagesSettingsFromIR = (settings: IRInputSettings): Part
   const thinking = settings.reasoning_budget_dynamic === true
     ? { type: 'adaptive' as const }
     : settings.reasoning_budget !== undefined
-      ? settings.reasoning_budget === 0
+      ? readFiniteJsonNumber(settings.reasoning_budget) === 0
         ? { type: 'disabled' as const }
         : { type: 'enabled' as const, budget_tokens: settings.reasoning_budget }
       : settings.reasoning_effort === 'none'

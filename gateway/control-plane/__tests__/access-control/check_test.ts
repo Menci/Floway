@@ -9,6 +9,7 @@ import { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
 const subject: User = {
   id: 2,
   username: 'alice',
+  email: null,
   passwordHash: null,
   isAdmin: false,
   createdAt: '2026-01-01T00:00:00.000Z',

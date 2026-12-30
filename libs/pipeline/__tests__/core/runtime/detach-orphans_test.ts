@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import type { Resource } from '../../../src/core/resource.ts';
 import { createScopedResource } from '../../../src/core/runtime/host.ts';
 import type { BackgroundErrorSource } from '../../../src/core/scope.ts';
 import {
@@ -385,5 +386,140 @@ describe('Floway detach and abnormal-exit orphan cleanup', () => {
     ]));
     expect(trace.indexOf('outer-dispose-done')).toBeLessThan(trace.indexOf('inner-dispose-done'));
     expect(trace.indexOf('detached-1-done')).toBeLessThan(trace.indexOf('detached-2-done'));
+  });
+
+  it('transfers live child calls and resources via scope.detach({ moveCalls, moveResources }), enforces normal-exit leak checks, and cleans up on throw', async () => {
+    const space = defineSpace<
+      { mode: 'drain-ok' | 'leak-call' | 'worker-throw' },
+      { foreground: string }
+    >();
+
+    let releaseChild!: () => void;
+    let childGate = new Promise<void>(resolve => { releaseChild = resolve; });
+    let childSignalAborted = false;
+    let leafSignal: AbortSignal | null = null;
+    let resourceDisposed = false;
+    let workerObservedValue = '';
+
+    const leaf = defineTerminal({
+      name: 'detached-move-leaf',
+      request: { mode: required<'drain-ok' | 'leak-call' | 'worker-throw'>() },
+      response: { foreground: required<string>(), res: required<Resource<string>>() },
+      execute: async (_req, scope) => {
+        leafSignal = scope.signal;
+        await childGate;
+        childSignalAborted = scope.signal.aborted;
+        const res = createScopedResource(scope, {
+          setup: ({ control }) => ({
+            open: () => {
+              control.finish();
+              return 'moved-payload';
+            },
+            dispose: () => {
+              resourceDisposed = true;
+            },
+          }),
+        });
+        return { foreground: 'leaf-done', res };
+      },
+    });
+
+    const leafSpace = defineSpace<
+      { mode: 'drain-ok' | 'leak-call' | 'worker-throw' },
+      { foreground: string; res: Resource<string> }
+    >();
+    const leafCompiled = compile(compose({
+      name: 'detached-move-leaf-pipeline',
+      spaces: [leafSpace],
+      request: { mode: required },
+      response: { foreground: required, res: required },
+      stages: [leaf],
+    }));
+
+    const parent = defineTerminal({
+      name: 'detached-move-parent',
+      request: { mode: required<'drain-ok' | 'leak-call' | 'worker-throw'>() },
+      response: { foreground: required<string>() },
+      execute: async (req, scope) => {
+        const childController = new AbortController();
+        const childCall = scope.run(leafCompiled, req, {}, { signal: childController.signal });
+        scope.detach(async (_services, _log, detached) => {
+          if (req.mode === 'worker-throw') {
+            throw new Error('detached-worker-boom');
+          }
+          const res = await childCall;
+          workerObservedValue = detached.open(res.res);
+          if (req.mode === 'drain-ok') {
+            detached.cancel(childCall);
+          }
+        }, { moveCalls: [childCall] });
+        return { foreground: 'returned-early' };
+      },
+    });
+
+    const compiled = compile(compose({
+      name: 'detached-move-root',
+      spaces: [space],
+      request: { mode: required },
+      response: { foreground: required },
+      stages: [parent],
+    }));
+
+    // 1. Normal handoff: parent returns immediately while detached worker awaits childCall and opens its Resource.
+    const parentAbort = new AbortController();
+    const bgErrors1: unknown[] = [];
+    const host1 = createHostScope({
+      signal: parentAbort.signal,
+      waitUntil: () => {},
+      onBackgroundError: err => { bgErrors1.push(err); },
+    });
+    const call1 = host1.run(compiled, { mode: 'drain-ok' }, {});
+    expect(await call1).toEqual({ foreground: 'returned-early' });
+    parentAbort.abort(new Error('foreground-left'));
+    host1.cancel(call1);
+    host1.close();
+    releaseChild();
+    await host1.drainBackground();
+    expect(childSignalAborted).toBe(false);
+    expect(workerObservedValue).toBe('moved-payload');
+    expect(bgErrors1).toEqual([]);
+
+    // 2. Forgetting detached.cancel(childCall) reports a custody leak via onBackgroundError and cleans up leaked calls.
+    childGate = new Promise<void>(resolve => { releaseChild = resolve; });
+    leafSignal = null;
+    const bgErrors2: unknown[] = [];
+    const host2 = createHostScope({
+      signal: new AbortController().signal,
+      waitUntil: () => {},
+      onBackgroundError: err => { bgErrors2.push(err); },
+    });
+    const call2 = host2.run(compiled, { mode: 'leak-call' }, {});
+    expect(await call2).toEqual({ foreground: 'returned-early' });
+    host2.cancel(call2);
+    host2.close();
+    releaseChild();
+    await host2.drainBackground();
+    expect(leafSignal!.aborted).toBe(true);
+    expect(bgErrors2).toHaveLength(1);
+    expect(bgErrors2[0]).toBeInstanceOf(Error);
+
+    // 3. Throwing inside the detached worker aborts moved childCall and cleans up custody.
+    childGate = new Promise<void>(resolve => { releaseChild = resolve; });
+    resourceDisposed = false;
+    const bgErrors3: unknown[] = [];
+    const host3 = createHostScope({
+      signal: new AbortController().signal,
+      waitUntil: () => {},
+      onBackgroundError: err => { bgErrors3.push(err); },
+    });
+    const call3 = host3.run(compiled, { mode: 'worker-throw' }, {});
+    expect(await call3).toEqual({ foreground: 'returned-early' });
+    host3.cancel(call3);
+    host3.close();
+    releaseChild();
+    await host3.drainBackground();
+    expect(childSignalAborted).toBe(true);
+    expect(resourceDisposed).toBe(true);
+    expect(bgErrors3.some(e => e instanceof Error && e.message === 'detached-worker-boom')).toBe(true);
   });
 });

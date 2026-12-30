@@ -1,13 +1,21 @@
 import { protocolError } from '../../../common/index.ts';
 import { decodeBase64UrlJson, encodeBase64UrlJson } from '../../common/lib/base64url-json.ts';
-import type {
-  LocalWebSearchService,
-  WebSearchBackend,
-  WebSearchBackendName,
-  WebSearchBackendRequest,
-  WebSearchBackendResult,
+import {
+  normalizeDomainEntry,
+  type LocalWebSearchService,
+  type WebSearchBackend,
+  type WebSearchBackendName,
+  type WebSearchBackendRequest,
+  type WebSearchBackendResult,
 } from '@floway-dev/gateway-web-search';
-import { isJsonObject, isTextValue, type TextValue } from '@floway-dev/json-shared';
+import {
+  isJsonObject,
+  isTextValue,
+  parseJSONWithRawNumbers,
+  readSafeJsonInteger,
+  requireNonNegativeSafeJsonInteger,
+  type TextValue,
+} from '@floway-dev/json-shared';
 import {
   createStream,
   ok,
@@ -77,11 +85,6 @@ interface OwnedReplayToolResult {
   searchResultOwnership: SearchResultOwnership[];
 }
 
-interface ReplayAwareAnthropicMessagesWebSearchShimState {
-  priorSearchUseCount: number;
-  requestSearchResultOwnership: SearchResultOwnership[];
-}
-
 export interface ActiveAnthropicMessagesWebSearchBackend {
   readonly backendName: WebSearchBackendName;
   readonly impl: WebSearchBackend;
@@ -93,17 +96,19 @@ type AnthropicMessagesWebSearchShimState =
   | {
     readonly mode: 'inactive';
   }
-  | ({
-    readonly mode: 'replay_only';
-  } & ReplayAwareAnthropicMessagesWebSearchShimState)
-  | ({
+  | {
+    readonly mode: 'replay_only' | 'excluded';
+    readonly requestSearchResultOwnership: SearchResultOwnership[];
+  }
+  | {
     readonly mode: 'active';
     readonly toolVersion: AnthropicMessagesNativeWebSearchTool['type'];
-    readonly maxUses: number | undefined;
+    readonly remainingUses: number | undefined;
     readonly allowedDomains: string[] | undefined;
     readonly blockedDomains: string[] | undefined;
     readonly userLocation: WebSearchBackendRequest['userLocation'];
-  } & ReplayAwareAnthropicMessagesWebSearchShimState);
+    readonly requestSearchResultOwnership: SearchResultOwnership[];
+  };
 
 // Official Anthropic API exposes native web_search to the model with this
 // description and query-only input schema, and requires the native tool name to
@@ -123,18 +128,21 @@ const UPSTREAM_WEB_SEARCH_TOOL_DEFINITION: AnthropicMessagesClientTool = {
   },
 };
 
-const normalizeNonEmptyDomainList = (domains?: string[]): string[] | undefined => {
-  const normalized = domains?.map(domain => domain.trim()).filter(domain => domain.length > 0);
-  return normalized && normalized.length > 0 ? [...new Set(normalized)] : undefined;
+// Messages accepts subpaths and wildcards in the path only.
+// https://platform.claude.com/docs/en/agents-and-tools/tool-use/server-tools#domain-filtering
+const isWebSearchDomain = (entry: unknown): boolean => {
+  if (typeof entry !== 'string') return false;
+  const value = entry.trim();
+  return !/[\s\\?#]/.test(value) && normalizeDomainEntry(value.split('/', 1)[0]!) !== null;
 };
+
+const normalizeNonEmptyDomainList = (domains?: string[]): string[] | undefined =>
+  domains?.length ? [...new Set(domains.map(domain => domain.trim()))] : undefined;
 
 const hasExactKeys = (value: Record<string, unknown>, keys: string[]): boolean => {
   const actualKeys = Object.keys(value);
   return actualKeys.length === keys.length && actualKeys.every(key => keys.includes(key));
 };
-
-const isNonNegativeInteger = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isInteger(value) && value >= 0;
 
 const isShimWebSearchResultPayload = (value: unknown): value is ShimWebSearchResultPayload => {
   if (!isJsonObject(value) || !hasExactKeys(value, ['content'])) return false;
@@ -144,14 +152,25 @@ const isShimWebSearchResultPayload = (value: unknown): value is ShimWebSearchRes
   );
 };
 
-const isShimWebSearchCitationPayload = (value: unknown): value is ShimWebSearchCitationPayload => {
+const parseShimWebSearchCitationPayload = (value: unknown): ShimWebSearchCitationPayload | null => {
   if (!isJsonObject(value) || !hasExactKeys(value, ['search_result_index', 'start_block_index', 'end_block_index'])) {
-    return false;
+    return null;
   }
-  return isNonNegativeInteger(value.search_result_index)
-    && isNonNegativeInteger(value.start_block_index)
-    && isNonNegativeInteger(value.end_block_index)
-    && value.end_block_index >= value.start_block_index;
+  const searchResultIndex = readSafeJsonInteger(value.search_result_index);
+  const startBlockIndex = readSafeJsonInteger(value.start_block_index);
+  const endBlockIndex = readSafeJsonInteger(value.end_block_index);
+  if (
+    searchResultIndex === undefined || searchResultIndex < 0
+    || startBlockIndex === undefined || startBlockIndex < 0
+    || endBlockIndex === undefined || endBlockIndex < startBlockIndex
+  ) {
+    return null;
+  }
+  return {
+    search_result_index: searchResultIndex,
+    start_block_index: startBlockIndex,
+    end_block_index: endBlockIndex,
+  };
 };
 
 export const encodeWebSearchResultPayload = (payload: ShimWebSearchResultPayload): string =>
@@ -165,10 +184,8 @@ const decodeWebSearchResultPayload = (value: string): ShimWebSearchResultPayload
 export const encodeWebSearchCitationPayload = (payload: ShimWebSearchCitationPayload): string =>
   encodeBase64UrlJson(payload);
 
-const decodeWebSearchCitationPayload = (value: string): ShimWebSearchCitationPayload | null => {
-  const decoded = decodeBase64UrlJson(value);
-  return isShimWebSearchCitationPayload(decoded) ? decoded : null;
-};
+const decodeWebSearchCitationPayload = (value: string): ShimWebSearchCitationPayload | null =>
+  parseShimWebSearchCitationPayload(decodeBase64UrlJson(value));
 
 const isNativeWebSearchToolDefinition = (
   tool: AnthropicMessagesTool,
@@ -344,16 +361,18 @@ const prepareAnthropicMessagesWebSearchReplay = (
     }
 
     if (message.role === 'user') {
-      const foreignSearchResultOwnership = collectForeignSearchResultOwnership(message.content);
-      if (
-        pendingOwnedReplayToolResults.length > 0
-        && Array.isArray(message.content)
-        && message.content.some(block => block.type === 'tool_result')
-      ) {
+      // A message with new user content starts a turn even when it also
+      // supplies tool results. Those results still need to be merged below.
+      // https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool
+      const { content } = message;
+      const hasToolResults = Array.isArray(content) && content.some(block => block.type === 'tool_result');
+      if (!hasToolResults || content.some(block => block.type !== 'tool_result')) priorSearchUseCount = 0;
+      const foreignSearchResultOwnership = collectForeignSearchResultOwnership(content);
+      if (pendingOwnedReplayToolResults.length > 0 && hasToolResults) {
         const toolResults = pendingOwnedReplayToolResults.map(({ upstreamToolResult }) => upstreamToolResult);
         rewrittenMessages.push({
           role: 'user',
-          content: [...toolResults, ...message.content],
+          content: [...toolResults, ...content],
         });
         requestSearchResultOwnership.push(
           ...pendingOwnedReplayToolResults.flatMap(({ searchResultOwnership }) => searchResultOwnership),
@@ -375,12 +394,15 @@ const prepareAnthropicMessagesWebSearchReplay = (
     }
 
     const ownedReplayResultsByServerToolUseId = collectOwnedReplayResultsByServerToolUseId(message.content);
-    for (const ownedReplayResult of ownedReplayResultsByServerToolUseId.values()) {
-      priorSearchUseCount += 1;
-      pendingOwnedReplayToolResults.push(ownedReplayResult);
-    }
+    pendingOwnedReplayToolResults.push(...ownedReplayResultsByServerToolUseId.values());
 
     const rewrittenContent = message.content.flatMap((block): AnthropicMessagesAssistantInputContentBlock<TextValue>[] => {
+      // Failed direct calls count across requests. Searches made by code
+      // execution for dynamic filtering do not carry over.
+      // https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool#max-uses
+      if (block.type === 'server_tool_use' && block.name === WEB_SEARCH_TOOL_NAME && (block.caller?.type ?? 'direct') === 'direct') {
+        priorSearchUseCount += 1;
+      }
       if (block.type === 'server_tool_use' && ownedReplayResultsByServerToolUseId.has(block.id)) {
         return [{
           type: 'tool_use',
@@ -420,7 +442,7 @@ const prepareAnthropicMessagesWebSearchReplay = (
 
 const validateNativeWebSearchToolDefinitions = (
   payload: AnthropicMessagesPayload<TextValue>,
-): { readonly type: 'ok'; readonly nativeTool?: AnthropicMessagesNativeWebSearchTool }
+): { readonly type: 'ok'; readonly nativeTool?: AnthropicMessagesNativeWebSearchTool; readonly maxUses?: number }
   | { readonly type: 'invalid-request'; readonly message: string } => {
   const nativeToolEntries = (payload.tools ?? []).flatMap((tool, index) =>
     (isNativeWebSearchToolDefinition(tool) ? [{ tool, index }] : []));
@@ -433,40 +455,58 @@ const validateNativeWebSearchToolDefinitions = (
   }
 
   const entry = nativeToolEntries[0];
-  const nativeTool = entry?.tool;
-  if (nativeTool?.name !== undefined && nativeTool.name !== WEB_SEARCH_TOOL_NAME) {
+  if (entry === undefined) return { type: 'ok' };
+  const nativeTool = entry.tool;
+  if (nativeTool.name !== undefined && nativeTool.name !== WEB_SEARCH_TOOL_NAME) {
     return {
       type: 'invalid-request',
-      message: `tools.${entry!.index}.${nativeTool.type}.name: Input should be '${WEB_SEARCH_TOOL_NAME}'`,
+      message: `tools.${entry.index}.${nativeTool.type}.name: Input should be '${WEB_SEARCH_TOOL_NAME}'`,
     };
   }
 
-  if (
-    nativeTool !== undefined
-    && (payload.tools ?? []).some(
-      tool => !isNativeWebSearchToolDefinition(tool) && 'name' in tool && tool.name === WEB_SEARCH_TOOL_NAME,
-    )
-  ) {
+  if (payload.tools?.some(tool => !isNativeWebSearchToolDefinition(tool) && 'name' in tool && tool.name === WEB_SEARCH_TOOL_NAME)) {
     return {
       type: 'invalid-request',
       message: `Native web search tool name collides with another client tool: ${WEB_SEARCH_TOOL_NAME}.`,
     };
   }
 
-  return nativeTool === undefined ? { type: 'ok' } : { type: 'ok', nativeTool };
+  if (nativeTool.allowed_domains != null && nativeTool.blocked_domains != null) {
+    return {
+      type: 'invalid-request',
+      message: `tools.${entry.index}.${nativeTool.type}: Specify only one of allowed_domains and blocked_domains.`,
+    };
+  }
+  for (const field of ['allowed_domains', 'blocked_domains'] as const) {
+    const domains = nativeTool[field];
+    if (domains != null && (!Array.isArray(domains) || !domains.every(isWebSearchDomain))) {
+      return {
+        type: 'invalid-request',
+        message: `tools.${entry.index}.${nativeTool.type}.${field}: Expected a list of domains with optional paths.`,
+      };
+    }
+  }
+
+  if (nativeTool.max_uses == null) return { type: 'ok', nativeTool };
+  const maxUses = readSafeJsonInteger(nativeTool.max_uses);
+  if (maxUses === undefined || maxUses < 0) {
+    return { type: 'invalid-request', message: `tools.${entry.index}.${nativeTool.type}.max_uses: Expected a non-negative safe integer.` };
+  }
+  return { type: 'ok', nativeTool, maxUses };
 };
 
 const buildAnthropicMessagesWebSearchShimState = (
   nativeTool: AnthropicMessagesNativeWebSearchTool | undefined,
   replay: PreparedAnthropicMessagesWebSearchReplay,
+  choice: AnthropicMessagesPayload['tool_choice'],
+  maxUses: number | undefined,
 ): AnthropicMessagesWebSearchShimState => {
   if (nativeTool === undefined && !replay.hasOwnedReplay) return { mode: 'inactive' };
-  if (nativeTool === undefined) {
-    return {
-      mode: 'replay_only',
-      priorSearchUseCount: replay.priorSearchUseCount,
-      requestSearchResultOwnership: replay.requestSearchResultOwnership,
-    };
+  const { requestSearchResultOwnership } = replay;
+  if (nativeTool === undefined) return { mode: 'replay_only', requestSearchResultOwnership };
+  // https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools#tool-choice-options
+  if (choice?.type === 'none' || (choice?.type === 'tool' && choice.name !== WEB_SEARCH_TOOL_NAME)) {
+    return { mode: 'excluded', requestSearchResultOwnership };
   }
 
   const userLocation: WebSearchBackendRequest['userLocation'] = nativeTool.user_location
@@ -481,12 +521,11 @@ const buildAnthropicMessagesWebSearchShimState = (
   return {
     mode: 'active',
     toolVersion: nativeTool.type,
-    maxUses: nativeTool.max_uses ?? undefined,
+    remainingUses: maxUses === undefined ? undefined : maxUses - replay.priorSearchUseCount,
     allowedDomains: normalizeNonEmptyDomainList(nativeTool.allowed_domains ?? undefined),
     blockedDomains: normalizeNonEmptyDomainList(nativeTool.blocked_domains ?? undefined),
     userLocation,
-    priorSearchUseCount: replay.priorSearchUseCount,
-    requestSearchResultOwnership: replay.requestSearchResultOwnership,
+    requestSearchResultOwnership,
   };
 };
 
@@ -497,7 +536,7 @@ export const prepareAnthropicMessagesWebSearchShimRequest = (
   if (validated.type !== 'ok') return validated;
 
   const replay = prepareAnthropicMessagesWebSearchReplay(payload.messages);
-  const state = buildAnthropicMessagesWebSearchShimState(validated.nativeTool, replay);
+  const state = buildAnthropicMessagesWebSearchShimState(validated.nativeTool, replay, payload.tool_choice, validated.maxUses);
   if (state.mode === 'inactive') return { type: 'ok' as const, payload, state };
 
   return {
@@ -523,16 +562,24 @@ const rewriteResponseCitationToNative = (
   state: AnthropicMessagesWebSearchShimState,
 ): AnthropicMessagesTextCitation => {
   if (state.mode === 'inactive' || citation.type !== 'search_result_location') return citation;
-  if (state.requestSearchResultOwnership[citation.search_result_index] !== 'owned') return citation;
+  const searchResultIndex = readSafeJsonInteger(citation.search_result_index);
+  const startBlockIndex = readSafeJsonInteger(citation.start_block_index);
+  const endBlockIndex = readSafeJsonInteger(citation.end_block_index);
+  if (
+    searchResultIndex === undefined
+    || startBlockIndex === undefined
+    || endBlockIndex === undefined
+    || state.requestSearchResultOwnership[searchResultIndex] !== 'owned'
+  ) return citation;
   return {
     cited_text: '',
     type: 'web_search_result_location',
     url: citation.source,
     title: citation.title,
     encrypted_index: encodeWebSearchCitationPayload({
-      search_result_index: citation.search_result_index,
-      start_block_index: citation.start_block_index,
-      end_block_index: citation.end_block_index,
+      search_result_index: searchResultIndex,
+      start_block_index: startBlockIndex,
+      end_block_index: endBlockIndex,
     }),
     ...(citation.cited_text ? { cited_text: citation.cited_text } : {}),
   };
@@ -554,6 +601,7 @@ const buildNativeWebSearchResultBlockFromBackendResult = (
 };
 
 type ActiveBlock =
+  | { readonly kind: 'excluded' }
   | { readonly kind: 'passthrough'; readonly downstreamIndex: number }
   | { readonly kind: 'text'; readonly downstreamIndex: number }
   | {
@@ -566,9 +614,10 @@ type ActiveBlock =
 
 interface ShimStreamingState {
   downstreamIndexOffset: number;
-  currentSearchUseCount: number;
   executedSearchCount: number;
   interceptedSearches: number;
+  excludedSearches: number;
+  emittedAnswerBlock: boolean;
   hasRemainingClientToolUse: boolean;
 }
 
@@ -611,7 +660,7 @@ const runWebSearchStopHandler = async function* (
   const parsedInput = (() => {
     if (block.inputJson === '') return null;
     try {
-      const parsed = JSON.parse(block.inputJson) as unknown;
+      const parsed = parseJSONWithRawNumbers(block.inputJson);
       return isJsonObject(parsed) ? parsed : null;
     } catch {
       return null;
@@ -629,7 +678,10 @@ const runWebSearchStopHandler = async function* (
   yield ok({ type: 'content_block_stop', index: block.serverToolUseIndex });
 
   const resultBlock = await (async () => {
-    if (state.maxUses !== undefined && shimState.currentSearchUseCount >= state.maxUses) {
+    // Replay counts every emitted server_tool_use, including invalid input.
+    // Only calls that reach the backend contribute to search usage.
+    // https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool
+    if (state.remainingUses !== undefined && shimState.interceptedSearches > state.remainingUses) {
       return buildNativeWebSearchErrorResultBlock(block.upstreamToolUseId, 'max_uses_exceeded');
     }
     if (!query || query.length === 0) {
@@ -640,7 +692,6 @@ const runWebSearchStopHandler = async function* (
     }
 
     shimState.executedSearchCount += 1;
-    shimState.currentSearchUseCount += 1;
 
     try {
       const request: WebSearchBackendRequest = {
@@ -689,9 +740,10 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = <S>(
     const reader = producer.open(source);
     const shimState: ShimStreamingState = {
       downstreamIndexOffset: 0,
-      currentSearchUseCount: state.priorSearchUseCount,
       executedSearchCount: 0,
       interceptedSearches: 0,
+      excludedSearches: 0,
+      emittedAnswerBlock: false,
       hasRemainingClientToolUse: false,
     };
 
@@ -705,7 +757,7 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = <S>(
     ): AsyncGenerator<Result<AnthropicMessagesStreamEventEx, OperationStreamError>> {
       if (activeWebSearchIndex !== undefined) {
         const belongsToSearch = (event.type === 'content_block_delta' || event.type === 'content_block_stop')
-          && event.index === activeWebSearchIndex;
+          && readSafeJsonInteger(event.index) === activeWebSearchIndex;
         if (!belongsToSearch && event.type !== 'error' && event.type !== 'ping') {
           deferredEvents.push(event);
           return;
@@ -713,25 +765,36 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = <S>(
       }
 
       if (event.type === 'content_block_start') {
-        if (activeBlocks.has(event.index)) {
-          throw new Error(`upstream Anthropic Messages SSE opened content block ${event.index} twice.`);
+        const eventIndex = requireNonNegativeSafeJsonInteger(event.index, 'Anthropic content_block_start index');
+        if (activeBlocks.has(eventIndex)) {
+          throw new Error(`upstream Anthropic Messages SSE opened content block ${eventIndex} twice.`);
         }
-        const downstreamBase = event.index + shimState.downstreamIndexOffset;
+        const downstreamBase = eventIndex + shimState.downstreamIndexOffset;
 
-        if (state.mode === 'active' && event.content_block.type === 'tool_use' && event.content_block.name === WEB_SEARCH_TOOL_NAME) {
-          activeBlocks.set(event.index, {
+        if (state.mode !== 'replay_only' && event.content_block.type === 'tool_use' && event.content_block.name === WEB_SEARCH_TOOL_NAME) {
+          if (state.mode === 'excluded') {
+            activeBlocks.set(eventIndex, { kind: 'excluded' });
+            shimState.excludedSearches += 1;
+            shimState.downstreamIndexOffset -= 1;
+            return;
+          }
+          activeBlocks.set(eventIndex, {
             kind: 'web-search-tool-use',
             upstreamToolUseId: event.content_block.id,
             serverToolUseIndex: downstreamBase,
             resultIndex: downstreamBase + 1,
             inputJson: '',
           });
-          activeWebSearchIndex = event.index;
+          activeWebSearchIndex = eventIndex;
           return;
         }
 
+        if (event.content_block.type !== 'thinking' && event.content_block.type !== 'redacted_thinking') {
+          shimState.emittedAnswerBlock = true;
+        }
+
         if (event.content_block.type === 'text') {
-          activeBlocks.set(event.index, { kind: 'text', downstreamIndex: downstreamBase });
+          activeBlocks.set(eventIndex, { kind: 'text', downstreamIndex: downstreamBase });
           yield ok({ ...rewriteContentBlockStartCitations(event, state), index: downstreamBase });
           return;
         }
@@ -740,20 +803,22 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = <S>(
           shimState.hasRemainingClientToolUse = true;
         }
 
-        activeBlocks.set(event.index, { kind: 'passthrough', downstreamIndex: downstreamBase });
+        activeBlocks.set(eventIndex, { kind: 'passthrough', downstreamIndex: downstreamBase });
         yield ok({ ...event, index: downstreamBase });
         return;
       }
 
       if (event.type === 'content_block_delta') {
-        const activeBlock = activeBlocks.get(event.index);
+        const eventIndex = requireNonNegativeSafeJsonInteger(event.index, 'Anthropic content_block_delta index');
+        const activeBlock = activeBlocks.get(eventIndex);
         if (activeBlock === undefined) {
-          throw new Error(`upstream Anthropic Messages SSE emitted content_block_delta for unopened block ${event.index}.`);
+          throw new Error(`upstream Anthropic Messages SSE emitted content_block_delta for unopened block ${eventIndex}.`);
         }
 
+        if (activeBlock.kind === 'excluded') return;
         if (activeBlock.kind === 'web-search-tool-use') {
           if (event.delta.type === 'input_json_delta') {
-            activeBlocks.set(event.index, {
+            activeBlocks.set(eventIndex, {
               ...activeBlock,
               inputJson: activeBlock.inputJson + event.delta.partial_json,
             });
@@ -771,17 +836,22 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = <S>(
       }
 
       if (event.type === 'content_block_stop') {
-        const activeBlock = activeBlocks.get(event.index);
+        const eventIndex = requireNonNegativeSafeJsonInteger(event.index, 'Anthropic content_block_stop index');
+        const activeBlock = activeBlocks.get(eventIndex);
         if (activeBlock === undefined) {
-          throw new Error(`upstream Anthropic Messages SSE emitted content_block_stop for unopened block ${event.index}.`);
+          throw new Error(`upstream Anthropic Messages SSE emitted content_block_stop for unopened block ${eventIndex}.`);
         }
 
+        if (activeBlock.kind === 'excluded') {
+          activeBlocks.delete(eventIndex);
+          return;
+        }
         if (activeBlock.kind === 'web-search-tool-use') {
           if (state.mode !== 'active') {
             throw new Error('web-search shim entered intercept path without active state.');
           }
           yield* runWebSearchStopHandler(activeBlock, shimState, state, backend!);
-          activeBlocks.delete(event.index);
+          activeBlocks.delete(eventIndex);
           activeWebSearchIndex = undefined;
           const resume = deferredEvents;
           deferredEvents = [];
@@ -793,12 +863,23 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = <S>(
         }
 
         yield ok({ type: 'content_block_stop', index: activeBlock.downstreamIndex });
-        activeBlocks.delete(event.index);
+        activeBlocks.delete(eventIndex);
         return;
       }
 
       if (event.type === 'message_delta') {
         const interceptedAny = shimState.interceptedSearches > 0;
+        if (!interceptedAny && shimState.excludedSearches > 0 && !shimState.emittedAnswerBlock) {
+          terminated = true;
+          yield ok({
+            type: 'error',
+            error: {
+              type: 'api_error',
+              message: 'Upstream model only invoked disallowed web_search tool calls and produced no answer.',
+            },
+          });
+          return;
+        }
         const baseUsage = event.usage ?? EMPTY_MESSAGES_USAGE_DELTA;
         const newUsage = shimState.executedSearchCount > 0
           ? {
@@ -814,7 +895,9 @@ export const rewriteAnthropicMessagesWebSearchStreamToNative = <S>(
           type: 'message_delta',
           delta: interceptedAny
             ? { ...event.delta, stop_reason: shimState.hasRemainingClientToolUse ? 'tool_use' : 'pause_turn' }
-            : event.delta,
+            : state.mode === 'excluded' && event.delta.stop_reason === 'tool_use' && !shimState.hasRemainingClientToolUse
+              ? { ...event.delta, stop_reason: 'end_turn' }
+              : event.delta,
           usage: newUsage,
         });
         return;

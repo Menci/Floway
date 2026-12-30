@@ -136,12 +136,15 @@ const planReplaceModelsWrite = async (
     if (previous.kind === next.kind && (nextRegistration.sameRemoteConnection?.(previous, next) ?? false)) {
       const existingAuto = await repo.upstreamModels.listByUpstream(next.id, { source: 'auto' });
       const overriddenIds = new Set(effectiveManual.map(model => model.upstreamModelId));
-      const upstreamOptions = resolveEffectiveOptions(nextRegistration.defaultOptions, [next.optionOverrides]);
+      const nextDefaults = nextRegistration.optionDefaultsForRecord?.(next) ?? nextRegistration.defaultOptions;
+      const previousDefaults = nextRegistration.optionDefaultsForRecord?.(previous) ?? nextRegistration.defaultOptions;
+      const defaultsChanged = serializeStoredConfig(previousDefaults) !== serializeStoredConfig(nextDefaults);
+      const upstreamOptions = resolveEffectiveOptions(nextDefaults, [next.optionOverrides]);
       const keptAuto: UpstreamModelEntry[] = existingAuto
         .filter(({ model }) => !overriddenIds.has(model.upstreamModelId))
         .map(({ model }) => ({
           source: 'auto',
-          model: optionsChanged ? { ...model, options: upstreamOptions } : model,
+          model: optionsChanged || defaultsChanged ? { ...model, options: upstreamOptions } : model,
         }));
       const manualRemoved = previousManualModels.some(prev => !overriddenIds.has(prev.upstreamModelId));
       const clearErrorForTransport = transportChanged && hadError;

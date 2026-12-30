@@ -8,6 +8,7 @@ import { createTestSidecarCodec } from '../../../round-trip/sidecar-codec.ts';
 import { iterate } from '../../../shared/iterables.ts';
 import { expectTrip } from '../../../trip.ts';
 import { toOpenAIResponsesInputItems } from '../../helpers.ts';
+import { rawJsonNumber } from '@floway-dev/json-shared';
 import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import { doneFrame, eventFrame, FAST_SERVICE_TIER, type ProtocolFrame } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentStreamEvent } from '@floway-dev/protocols/gemini-generate-content';
@@ -255,6 +256,94 @@ test('hoists leading developer messages, handles logprobs/json_object/adaptive t
       { inlineData: { mimeType: 'audio/wav', data: 'YXVk' } },
     ],
   }]);
+
+  const responsesAudioTrip = expectTrip(await routeOpenAIResponsesViaGeminiGenerateContent({
+    stream: true,
+    tools: [
+      { type: 'function', name: 'record_audio', parameters: { type: 'object' } },
+      { type: 'function', name: 'fetch_audio_link', parameters: { type: 'object' } },
+    ],
+    input: [
+      {
+        type: 'message',
+        role: 'user',
+        content: [
+          { type: 'input_text', text: 'Listen to these clips' },
+          { type: 'input_audio', audio_url: 'data:audio/wav;base64,d2F2' },
+          { type: 'input_audio', audio_url: 'data:audio/mpeg;base64,bXAz' },
+          { type: 'input_audio', audio_url: 'data:audio/mp4;base64,bTRh' },
+          { type: 'input_audio', audio_url: 'data:audio/webm;base64,d2VibQ==' },
+          { type: 'input_audio', audio_url: 'data:audio/ogg;base64,b2dn' },
+          { type: 'input_audio', audio_url: 'https://example.com/clip.wav' },
+        ],
+      },
+      { type: 'function_call', call_id: 'call_rec', name: 'record_audio', arguments: '{}' },
+      { type: 'function_call', call_id: 'call_url', name: 'fetch_audio_link', arguments: '{}' },
+      {
+        type: 'function_call_output',
+        call_id: 'call_rec',
+        output: [
+          { type: 'input_text', text: 'captured' },
+          { type: 'input_audio', audio_url: 'data:audio/wav;base64,Y2xpcA==' },
+        ],
+      },
+      {
+        type: 'function_call_output',
+        call_id: 'call_url',
+        output: [
+          { type: 'input_audio', audio_url: 'https://example.com/tool.mp3' },
+        ],
+      },
+    ],
+  }, options()));
+  expect(responsesAudioTrip.target.contents).toEqual([
+    {
+      role: 'user',
+      parts: [
+        { text: 'Listen to these clips' },
+        { inlineData: { mimeType: 'audio/wav', data: 'd2F2' } },
+        { inlineData: { mimeType: 'audio/mpeg', data: 'bXAz' } },
+        { inlineData: { mimeType: 'audio/mp4', data: 'bTRh' } },
+        { inlineData: { mimeType: 'audio/webm', data: 'd2VibQ==' } },
+        { inlineData: { mimeType: 'audio/ogg', data: 'b2dn' } },
+        { fileData: { fileUri: 'https://example.com/clip.wav' } },
+      ],
+    },
+    {
+      role: 'model',
+      parts: [
+        { thoughtSignature: 'skip_thought_signature_validator', functionCall: { id: 'call_rec', name: 'record_audio', args: {} } },
+        { functionCall: { id: 'call_url', name: 'fetch_audio_link', args: {} } },
+      ],
+    },
+    {
+      role: 'user',
+      parts: [
+        {
+          functionResponse: {
+            id: 'call_rec',
+            name: 'record_audio',
+            response: { output: 'captured' },
+            parts: [{ inlineData: { mimeType: 'audio/wav', data: 'Y2xpcA==' } }],
+          },
+        },
+        {
+          functionResponse: {
+            id: 'call_url',
+            name: 'fetch_audio_link',
+            response: { output: 'Audio output is attached in the following user content.' },
+          },
+        },
+      ],
+    },
+    {
+      role: 'user',
+      parts: [
+        { text: 'Audio output from tool call call_url:' },
+        { fileData: { fileUri: 'https://example.com/tool.mp3' } },
+      ],
+    },
+  ]);
 
   // Responses `include` omitting logprobs sets `logprobs: false` in IR; GenerateContent must omit both fields.
   const withoutLogprobs = expectTrip(await routeOpenAIResponsesViaGeminiGenerateContent({
@@ -1107,4 +1196,14 @@ test('forwards TranslateOptions.fallbackModel into Gemini target event reading w
     options(),
   ));
   await expect(collectOpenAIResponsesProtocolEventsToResult(withoutFallback.events(iterate(frames)))).rejects.toThrow(TypeError);
+});
+
+test('maps RawJsonNumber zero reasoning_budget to disabled Gemini thinkingConfig', async () => {
+  const trip = expectTrip(await routeAnthropicMessagesViaGeminiGenerateContent({
+    max_tokens: 256,
+    stream: true,
+    thinking: { type: 'enabled', budget_tokens: rawJsonNumber('0.0') },
+    messages: [{ role: 'user', content: 'hi' }],
+  }, options()));
+  expect(trip.target.generationConfig?.thinkingConfig).toEqual({ thinkingBudget: 0 });
 });

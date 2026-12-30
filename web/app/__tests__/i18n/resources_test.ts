@@ -115,4 +115,29 @@ describe('translation resources', () => {
       }
     }
   });
+
+  // WinUI button text is a concise single-word verb ("Save" / "保存"):
+  // https://github.com/MicrosoftDocs/windows-dev-docs/blob/9faccce8e799865138ad3d9833c2e553cefeebbc/hub/apps/develop/ui/controls/buttons.md#L65
+  // Consolidate plain save buttons under `ui.save` (mirroring `ui.cancel`) while
+  // keeping multi-step compound actions ("Save and …" / "保存并…") distinct.
+  it('reuses ui.save instead of per-surface or verbose save button labels', () => {
+    const redundantSaveKeys = leafKeys(en)
+      .filter(key => key !== 'translation.ui.save' && key.endsWith('.save'));
+    expect(redundantSaveKeys).toEqual([]);
+
+    const englishVerboseSaveLabels = [...leafEntries(en)]
+      .filter(([key, value]) =>
+        key !== 'translation.ui.save'
+        && /^Save(?!\s+and\b)(?:\s+[a-z0-9-]+){0,5}$/i.test(value))
+      .map(([key, value]) => `${key}: ${value}`);
+    expect(englishVerboseSaveLabels).toEqual([]);
+
+    const zhHans = locales.find(([language]) => language === 'zh-Hans')![1];
+    const chineseVerboseSaveLabels = [...leafEntries(zhHans)]
+      .filter(([key, value]) =>
+        key !== 'translation.ui.save'
+        && /^保存(?!并|后|此|已|将|了)[\u4e00-\u9fffA-Za-z0-9 -]{0,16}$/.test(value))
+      .map(([key, value]) => `${key}: ${value}`);
+    expect(chineseVerboseSaveLabels).toEqual([]);
+  });
 });

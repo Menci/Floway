@@ -29,6 +29,7 @@ export const TEST_SERVER_SECRET = 'ab'.repeat(32);
 export const makeTestUser = (overrides: Partial<User> = {}): User => ({
   id: 1,
   username: 'tester',
+  email: null,
   passwordHash: null,
   isAdmin: true,
   createdAt: '2026-01-01T00:00:00.000Z',
@@ -144,6 +145,7 @@ export function createTestPipelineEnv(options: TestPipelineEnvBaseOptions & { re
     runtimeLocation: options.runtimeLocation ?? 'LOCAL',
     bindings,
     dump: options.dump ?? null,
+    clientSignal: new AbortController().signal,
   });
   return { repo, fileStore, dumpStubs, bindings, services };
 }

@@ -1,5 +1,5 @@
 import type { BufferedHttpBody } from './request-body.ts';
-import { isJsonObject } from '@floway-dev/json-shared';
+import { isJsonObject, readSafeJsonInteger, type MaybeRaw } from '@floway-dev/json-shared';
 
 export interface DecodedProtocolError<TError> {
   readonly error: TError;
@@ -62,7 +62,7 @@ export const openaiErrorBody = (
 
 export interface GoogleRpcErrorResponse {
   readonly error: {
-    readonly code: number;
+    readonly code: MaybeRaw<number>;
     readonly message: string;
     readonly status: string;
     readonly details?: Record<string, unknown>[];
@@ -89,5 +89,7 @@ const GOOGLE_RPC_HTTP_ERROR_STATUSES = new Map<number, string>([
 export const googleRpcStatusForHttpStatus = (status: number): string | undefined =>
   GOOGLE_RPC_HTTP_ERROR_STATUSES.get(status);
 
-export const googleRpcHttpStatusCode = (status: number): number =>
-  Number.isInteger(status) && status >= 400 && status <= 599 ? status : 500;
+export const googleRpcHttpStatusCode = (status: MaybeRaw<number>): number => {
+  const numeric = readSafeJsonInteger(status);
+  return numeric !== undefined && numeric >= 400 && numeric <= 599 ? numeric : 500;
+};

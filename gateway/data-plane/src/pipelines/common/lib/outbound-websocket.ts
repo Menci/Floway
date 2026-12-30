@@ -27,6 +27,7 @@ interface ActiveSlotEntry {
   readonly generation: number;
   readonly connection: WebSocketClientConnection;
   state: object | null;
+  closed: boolean;
 }
 
 const headersToWireLines = (headers: HttpHeaders): [string, string][] =>
@@ -43,12 +44,11 @@ const closeConnection = async (
   }
 };
 
-// Single-slot outbound WebSocket manager scoped to one inbound WebSocket
-// connection. Enforces at most one live outbound WebSocket at any time:
-// switching upstream, reloading upstream config, or switching protocol op
-// closes any previous socket at `dispatch-upstream` before entering the next
-// black-box upstream, and closing the inbound socket tears everything down
-// (`closeAll`).
+// Connection-scoped slot holding at most one reusable outbound WebSocket for
+// an inbound WebSocket connection. `dispatch-upstream` calls `evictMismatched`
+// before switching upstream, config version, or protocol op; `detachActive`
+// transfers the active socket to a retained background drain so it finishes
+// independently of `closeAll` and subsequent turns.
 export const createOutboundWebSocketSlot = (options: OutboundWebSocketSlotOptions) => {
   const now = options.now ?? Date.now;
   const cooldownUntilByKey = new Map<string, number>();
@@ -57,25 +57,26 @@ export const createOutboundWebSocketSlot = (options: OutboundWebSocketSlotOption
   let nextGeneration = 1;
   let closed = false;
 
+  const closeEntry = async (entry: ActiveSlotEntry, reason?: unknown): Promise<void> => {
+    if (entry.closed) return;
+    entry.closed = true;
+    if (active?.generation === entry.generation) {
+      active = null;
+    }
+    await closeConnection(entry.connection, reason);
+  };
+
   const dropActive = async (reason?: unknown): Promise<void> => {
     const current = active;
     if (current === null) return;
-    active = null;
-    await closeConnection(current.connection, reason);
-  };
-
-  const dropIfGeneration = async (generation: number, reason?: unknown): Promise<void> => {
-    const current = active;
-    if (current === null || current.generation !== generation) return;
-    active = null;
-    await closeConnection(current.connection, reason);
+    await closeEntry(current, reason);
   };
 
   const makeHandle = (entry: ActiveSlotEntry, reused: boolean): OutboundWebSocketHandle => ({
     connection: entry.connection,
     reused,
     discard: async (reason?: unknown) => {
-      await dropIfGeneration(entry.generation, reason);
+      await closeEntry(entry, reason);
     },
   });
 
@@ -149,6 +150,7 @@ export const createOutboundWebSocketSlot = (options: OutboundWebSocketSlotOption
         generation,
         connection,
         state: null,
+        closed: false,
       };
       active = entry;
 
@@ -190,11 +192,18 @@ export const createOutboundWebSocketSlot = (options: OutboundWebSocketSlotOption
     }
   };
 
+  const detachActive = (): (() => Promise<void>) | null => {
+    const current = active;
+    if (current === null) return null;
+    active = null;
+    return () => closeEntry(current, 'detached outbound websocket drain finished');
+  };
+
   const closeAll = async (): Promise<void> => {
     closed = true;
     cooldownUntilByKey.clear();
     await dropActive('inbound websocket closed');
   };
 
-  return { service, evictMismatched, closeAll };
+  return { service, evictMismatched, detachActive, closeAll };
 };

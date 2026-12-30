@@ -26,6 +26,7 @@ import {
   serverErrorEnvelope,
 } from './protocol.ts';
 import type { DumpAccumulator } from '@floway-dev/gateway-dump';
+import { readSafeJsonInteger, requireNonNegativeSafeJsonInteger } from '@floway-dev/json-shared';
 import type { Result, StreamReader } from '@floway-dev/pipeline';
 import { eventFrame } from '@floway-dev/protocols/common';
 import {
@@ -44,7 +45,6 @@ export interface ActiveOpenAIResponsesTurnState {
   interrupted: boolean;
   terminal: boolean;
   requestInterrupt?: ((eventId: string | undefined) => void) | undefined;
-  cancelUpstream?: (() => void) | undefined;
 }
 
 const UTF8_ENCODER = new TextEncoder();
@@ -86,11 +86,13 @@ export const deliverWebSocketTurnStream = async (options: {
   readonly eventId: string | undefined;
   readonly dump: DumpAccumulator | null;
   readonly gracefulInterrupt: GracefulInterruptController;
-  readonly cancelTurnCall: () => void;
-  readonly teardownTurnCall: () => void;
+  readonly turnControl: {
+    readonly abort: () => void;
+    readonly retained: boolean;
+  };
   readonly failTurn: (status: number, error: Record<string, unknown>, retryAfter?: string) => void;
   readonly evictPreviousSnapshot: () => void;
-}): Promise<void> => {
+}): Promise<200 | 499 | 500> => {
   const {
     ctx,
     reader,
@@ -101,15 +103,13 @@ export const deliverWebSocketTurnStream = async (options: {
     eventId,
     dump,
     gracefulInterrupt,
-    cancelTurnCall,
-    teardownTurnCall,
+    turnControl,
     failTurn,
     evictPreviousSnapshot,
   } = options;
   const connectionSignal = ctx.scope.signal;
   const keepAlive = createStreamKeepAliveWaiter<OpenAIResponsesStreamEventEx, OperationStreamError>(connectionSignal);
 
-  let pendingNext: Promise<IteratorResult<Result<OpenAIResponsesStreamEventEx, OperationStreamError>>> | null = null;
   let terminalEvent: ClientOpenAIResponsesStreamEvent | undefined;
   let lastResponse: OpenAIResponsesResultEx | undefined;
   const pendingItems = new Map<number, string>();
@@ -156,6 +156,7 @@ export const deliverWebSocketTurnStream = async (options: {
     clearGracefulTimer();
     hardAborted = true;
     emitInterruptAccepted();
+    turnControl.abort();
     const interruptRequestedAt = Date.now();
     interruptWaitWarning = setTimeout(() => {
       console.warn('Floway: Responses WebSocket interrupt is still waiting for the upstream stream to stop after abort', {
@@ -164,7 +165,6 @@ export const deliverWebSocketTurnStream = async (options: {
         waitedMs: Date.now() - interruptRequestedAt,
       });
     }, INTERRUPT_UPSTREAM_ABORT_WARNING_MS);
-    cancelTurnCall();
   };
 
   turn.requestInterrupt = (reqEventId): void => {
@@ -198,100 +198,106 @@ export const deliverWebSocketTurnStream = async (options: {
     }
   };
 
-  try {
-    while (true) {
-      if (connectionSignal.aborted) {
-        stoppedByDownstream = true;
-        return;
-      }
-
-      pendingNext ??= reader.next();
-      let raced;
-      try {
-        raced = await keepAlive.wait(pendingNext);
-      } catch (nextError) {
-        pendingNext = null;
-        if (turn.interrupted) break;
-        throw nextError;
-      }
-
-      if (raced.kind === 'aborted') {
-        void pendingNext.catch(() => {});
-        pendingNext = null;
-        stoppedByDownstream = true;
-        return;
-      }
-
-      if (raced.kind === 'keepalive') {
-        if (!streamed) continue;
-        if (!emitWsJson(ctx, { type: KEEP_ALIVE_EVENT_TYPE, sequence_number: sequence.take() }, eventId, dump)) {
+  const run = async (): Promise<void> => {
+    let pendingNext: Promise<IteratorResult<Result<OpenAIResponsesStreamEventEx, OperationStreamError>>> | null = null;
+    try {
+      while (true) {
+        if (connectionSignal.aborted) {
           stoppedByDownstream = true;
           return;
         }
-        continue;
-      }
 
-      pendingNext = null;
-      if (raced.step.done) {
-        completedNormally = true;
-        break;
-      }
+        pendingNext ??= reader.next();
+        let raced;
+        try {
+          raced = await keepAlive.wait(pendingNext);
+        } catch (nextError) {
+          pendingNext = null;
+          if (turn.interrupted) break;
+          throw nextError;
+        }
 
-      const item = raced.step.value;
-      if (!item.ok) {
-        if (turn.interrupted) break;
-        if (isAbortedOperationStreamError(item.error) || connectionSignal.aborted) {
+        if (raced.kind === 'aborted') {
           stoppedByDownstream = true;
           return;
         }
-        throw operationStreamErrorToError(item.error);
-      }
 
-      if (hardAborted) break;
-      if (terminalEvent !== undefined) continue;
+        if (raced.kind === 'keepalive') {
+          if (!streamed) continue;
+          if (!emitWsJson(ctx, { type: KEEP_ALIVE_EVENT_TYPE, sequence_number: sequence.take() }, eventId, dump)) {
+            stoppedByDownstream = true;
+            return;
+          }
+          continue;
+        }
 
-      const sessionEvent = isOpenAIResponsesSessionLifecycleEvent(item.value.type)
-        ? (await applyOpenAIResponsesSessionEvent(item.value, {
-            committer,
-            responseId: turn.responseId,
-          })).event
-        : item.value;
-      const event = completeOpenAIResponsesEventResource(sessionEvent, resourceSources);
+        pendingNext = null;
+        if (raced.step.done) {
+          completedNormally = true;
+          break;
+        }
 
-      dump?.frame(eventFrame(event));
+        const item = raced.step.value;
+        if (!item.ok) {
+          if (turn.interrupted) break;
+          if (isAbortedOperationStreamError(item.error) || connectionSignal.aborted) {
+            stoppedByDownstream = true;
+            return;
+          }
+          throw operationStreamErrorToError(item.error);
+        }
 
-      if (event.type === 'error' || event.type === 'response.failed') {
-        sawSourceFailure = true;
-      }
-      if ('response' in event && event.response && typeof event.response === 'object') {
-        lastResponse = event.response;
-      }
-      if (event.type === 'response.created') {
-        turn.created = true;
-      }
-      if (event.type === 'response.output_item.added' && typeof event.item.id === 'string') {
-        pendingItems.set(event.output_index, event.item.id);
-      }
-      if (event.type === 'response.output_item.done') {
-        pendingItems.delete(event.output_index);
-        completedItems.set(event.output_index, event.item);
-      }
-      if (event.type === 'response.output_item.interrupted') {
-        pendingItems.delete(event.output_index);
-      }
+        if (hardAborted) break;
+        if (terminalEvent !== undefined) continue;
 
-      if (isOpenAIResponsesTerminalEvent(event)) {
-        clearGracefulTimer();
-        turn.terminal = true;
-        terminalEvent = event;
-        continue;
-      }
+        const sessionEvent = isOpenAIResponsesSessionLifecycleEvent(item.value.type)
+          ? (await applyOpenAIResponsesSessionEvent(item.value, {
+              committer,
+              responseId: turn.responseId,
+            })).event
+          : item.value;
+        const event = completeOpenAIResponsesEventResource(sessionEvent, resourceSources);
 
-      if (!emitWsJson(ctx, sequence.renumber(event), eventId, dump)) {
-        stoppedByDownstream = true;
-        return;
+        dump?.frame(eventFrame(event));
+
+        if (event.type === 'error' || event.type === 'response.failed') {
+          sawSourceFailure = true;
+        }
+        if ('response' in event && event.response && typeof event.response === 'object') {
+          lastResponse = event.response;
+        }
+        if (event.type === 'response.created') {
+          turn.created = true;
+        }
+        if (event.type === 'response.output_item.added' && typeof event.item.id === 'string') {
+          const outputIndex = readSafeJsonInteger(event.output_index);
+          if (outputIndex !== undefined) pendingItems.set(outputIndex, event.item.id);
+        }
+        if (event.type === 'response.output_item.done') {
+          const outputIndex = requireNonNegativeSafeJsonInteger(event.output_index, 'OpenAI Responses output_index');
+          pendingItems.delete(outputIndex);
+          completedItems.set(outputIndex, event.item);
+        }
+        if (event.type === 'response.output_item.interrupted') {
+          const outputIndex = readSafeJsonInteger(event.output_index);
+          if (outputIndex !== undefined) pendingItems.delete(outputIndex);
+        }
+
+        if (isOpenAIResponsesTerminalEvent(event)) {
+          clearGracefulTimer();
+          turn.terminal = true;
+          terminalEvent = event;
+          continue;
+        }
+
+        if (!emitWsJson(ctx, sequence.renumber(event), eventId, dump)) {
+          stoppedByDownstream = true;
+          return;
+        }
+        streamed = true;
       }
-      streamed = true;
+    } finally {
+      if (pendingNext !== null) void pendingNext.catch(() => {});
     }
 
     clearGracefulTimer();
@@ -299,7 +305,6 @@ export const deliverWebSocketTurnStream = async (options: {
 
     if (turn.interrupted && !turn.terminal) {
       emitInterruptAccepted();
-      teardownTurnCall();
       // https://github.com/openai/codex/blob/12de0e395d3313bc564190d983cb4f5acf0be713/codex-rs/core/tests/suite/pending_input.rs#L1140-L1168
       for (const [outputIndex, itemId] of [...pendingItems].sort(([left], [right]) => left - right)) {
         const interruptedEvent: ClientOpenAIResponsesStreamEvent = {
@@ -367,30 +372,36 @@ export const deliverWebSocketTurnStream = async (options: {
       }
     }
     turn.terminal = true;
+  };
+
+  let turnEndedFailed = true;
+  let retainedClientDisconnect = false;
+  try {
+    await run();
   } catch (error) {
-    if (pendingNext !== null) void pendingNext.catch(() => {});
     if (connectionSignal.aborted) {
       stoppedByDownstream = true;
-      return;
+    } else {
+      streamFailed = true;
+      failTurn(500, serverErrorEnvelope(error));
+      dump?.failed(error);
     }
-    streamFailed = true;
-    failTurn(500, serverErrorEnvelope(error));
-    dump?.failed(error);
   } finally {
     keepAlive.dispose();
     clearGracefulTimer();
     clearInterruptWarning();
     turn.requestInterrupt = undefined;
-    turn.cancelUpstream = undefined;
-    teardownTurnCall();
 
-    const turnEndedFailed = streamFailed || sawSourceFailure || stoppedByDownstream || !completedNormally;
+    retainedClientDisconnect = stoppedByDownstream
+      && !sawSourceFailure
+      && turnControl.retained;
+    turnEndedFailed = streamFailed || sawSourceFailure || stoppedByDownstream || !completedNormally;
     if (turnEndedFailed) {
       evictPreviousSnapshot();
-      if (!streamFailed) {
+      if (!streamFailed && !retainedClientDisconnect) {
         dump?.failed(`responses ws turn failed (stopped=${stoppedByDownstream}, source-failed=${sawSourceFailure})`);
       }
     }
-    if (dump !== null) ctx.scope.services.persistTurnDump(dump, turnEndedFailed ? 500 : 200);
   }
+  return turnEndedFailed ? (retainedClientDisconnect ? 499 : 500) : 200;
 };

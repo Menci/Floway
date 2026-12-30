@@ -6,9 +6,8 @@ import { useTranslation } from '../../i18n/translation';
 import type { DirectoryMember } from '../users/directory';
 import { UserIdentity } from '../users/identity';
 import { GroupIdentity } from './identity';
-import { useLocale } from '@floway-dev/web-i18n';
-import { dateTime, shortDate } from '@floway-dev/web-lib';
 import {
+  AdaptiveTime,
   ConfirmFlyout,
   EmptyState,
   Input,
@@ -32,7 +31,6 @@ import {
   TableHeaderCell,
   TableRow,
   Text,
-  Tooltip,
   makeStyles,
   mergeClasses,
 } from '@floway-dev/web-winui';
@@ -94,7 +92,6 @@ export function GroupsMasterDetail({ disabled, groups, membersByGroup, onCreate,
 
 function GroupDetails({ disabled, group: selected, members, onDelete, onEdit, onMemberChange, users }: Pick<Parameters<typeof GroupsMasterDetail>[0], 'disabled' | 'onDelete' | 'onEdit' | 'onMemberChange' | 'users'> & { group: ControlPlaneGroup; members: readonly DirectoryMember[] }) {
   const { t } = useTranslation();
-  const locale = useLocale();
   const memberIds = new Set(members.map(member => member.user.id));
   return <section className="grid content-start min-w-0">
     <header className="flex items-center justify-between gap-3 flex-wrap px-[var(--floway-panel-inset)] py-3 border-b border-b-solid border-b-[var(--winui-divider-stroke-default)]">
@@ -102,9 +99,9 @@ function GroupDetails({ disabled, group: selected, members, onDelete, onEdit, on
         <GroupIdentity group={selected} />
         <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
           <Text className="floway-control-label text-fui-fg2" size={200}>{t('directory.groups.members.count', { count: members.length })}</Text>
-          <Tooltip content={dateTime(selected.createdAt, locale)} relationship="description">
-            <Text className="winui-focus-rect floway-control-label text-fui-fg2" size={200} tabIndex={0} wrap={false}><time dateTime={selected.createdAt}>{t('directory.groups.createdAt', { date: shortDate(selected.createdAt, locale) })}</time></Text>
-          </Tooltip>
+          <Text className="floway-control-label text-fui-fg2" size={200} wrap={false}>
+            <AdaptiveTime format={({ text }) => t('directory.groups.createdAt', { date: text })} value={selected.createdAt} />
+          </Text>
         </div>
       </div>
       <div className="flex items-center gap-1 flex-none">
@@ -122,8 +119,8 @@ function GroupDetails({ disabled, group: selected, members, onDelete, onEdit, on
           <TableActionsHeader />
         </TableRow></TableHeader>
         <TableBody>{members.map(({ user, createdAt: joinedAt }) => <TableRow className="h-11" key={user.id}>
-          <TableCell className="!pl-[var(--floway-panel-inset)]"><UserIdentity isAdmin={user.isAdmin} username={user.username} /></TableCell>
-          <TableCell className="whitespace-nowrap tabular-nums"><Tooltip content={dateTime(joinedAt, locale)} relationship="description"><time className="winui-focus-rect floway-control-label whitespace-nowrap" dateTime={joinedAt} tabIndex={0}>{shortDate(joinedAt, locale)}</time></Tooltip></TableCell>
+          <TableCell className="!pl-[var(--floway-panel-inset)]"><UserIdentity email={user.email} isAdmin={user.isAdmin} username={user.username} /></TableCell>
+          <TableCell className="whitespace-nowrap tabular-nums"><AdaptiveTime className="floway-control-label whitespace-nowrap" value={joinedAt} /></TableCell>
           <TableCell><ConfirmFlyout
             actionLabel={t('directory.groups.remove.confirm')}
             disabled={disabled}
@@ -148,7 +145,10 @@ function AddMember({ disabled, group, onAdd, users }: {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const visible = users.filter(user => user.username.toLowerCase().includes(query.trim().toLowerCase()));
+  const needle = query.trim().toLowerCase();
+  const visible = users.filter(user =>
+    user.username.toLowerCase().includes(needle)
+    || user.email?.toLowerCase().includes(needle) === true);
   return <Popover onOpenChange={(_, data) => { setOpen(data.open); setQuery(''); }} open={open} positioning={{ position: 'below', align: 'end' }} trapFocus>
     <PopoverTrigger disableButtonEnhancement><Button disabled={disabled} icon={<PersonAddRegular />}>{t('directory.groups.actions.add')}</Button></PopoverTrigger>
     <PopoverSurface aria-label={group.name} className="w-[min(320px,calc(100vw-32px))] !p-2 grid gap-1">
@@ -156,7 +156,7 @@ function AddMember({ disabled, group, onAdd, users }: {
       <ScrollArea axes="vertical" className="max-h-[260px]">
         {visible.length === 0 && <Text className="text-fui-fg2 px-2 py-2" role="status">{t(users.length === 0 ? 'directory.groups.members.allAdded' : 'directory.groups.members.noMatches')}</Text>}
         <List aria-label={t('directory.groups.fields.members')} navigationMode="items">
-          {visible.map(user => <ListItem aria-description={user.isAdmin ? t('directory.users.role.admin') : undefined} aria-label={user.username} aria-disabled={disabled} key={user.id} onAction={() => { if (!disabled) { setOpen(false); void onAdd(user); } }} value={user.id}><UserIdentity isAdmin={user.isAdmin} username={user.username} /></ListItem>)}
+          {visible.map(user => <ListItem aria-description={user.isAdmin ? t('directory.users.role.admin') : undefined} aria-label={user.username} aria-disabled={disabled} key={user.id} onAction={() => { if (!disabled) { setOpen(false); void onAdd(user); } }} value={user.id}><UserIdentity email={user.email} isAdmin={user.isAdmin} username={user.username} /></ListItem>)}
         </List>
       </ScrollArea>
     </PopoverSurface>

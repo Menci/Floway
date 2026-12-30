@@ -8,7 +8,7 @@ import { putChatGPTQuota } from '@floway-dev/upstream-chatgpt';
 
 it('lets admins manage quotas while users can only read their own usage', async () => {
   const { repo, adminSession, apiKey } = await setupAppTest();
-  const session = await repo.sessions.create(apiKey.userId);
+  const session = await repo.sessions.create(apiKey.userId, null);
   const request = (path: string, sendAs: string, method = 'GET', json?: unknown) => requestApp(`/api/${path}`, {
     method,
     headers: { 'x-floway-session': sendAs, 'content-type': 'application/json' },
@@ -115,7 +115,7 @@ it('binds quotas to the observed cycle using provider reset rules', async () => 
 
 it('publishes the selected upstream deadline to members without moving the usage period', async () => {
   const { repo, apiKey } = await setupAppTest();
-  const session = await repo.sessions.create(apiKey.userId);
+  const session = await repo.sessions.create(apiKey.userId, null);
   const upstream = buildChatGPTUpstreamRecord();
   await saveUpstreamForTest(repo.upstreams, upstream);
   const now = Date.now();

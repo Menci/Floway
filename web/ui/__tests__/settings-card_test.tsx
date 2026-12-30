@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { SettingsExpander } from '../src/settings-card';
+import { SettingsExpander, SettingsExpanderItem } from '../src/settings-card';
 import { FluentProvider, winuiLightTheme } from '@floway-dev/web-winui';
 
 const mockRect = (top: number, height: number): DOMRect => ({
@@ -180,5 +180,33 @@ describe('SettingsExpander', () => {
       </FluentProvider>,
     );
     expect(screen.getByTestId('scrollport').scrollTop).toBe(0);
+  });
+
+  it('aligns expander trailing actions to the 44px chevron gutter and drops sub-row icon indent when no header icon is present', () => {
+    render(
+      <FluentProvider theme={winuiLightTheme}>
+        <div data-testid="with-icon">
+          <SettingsExpander action={<button type="button">Header action</button>} contentFlush defaultOpen header="With icon" icon={<span aria-hidden />}>
+            <SettingsExpanderItem action={<button type="button">Sub action</button>} header="Sub row" />
+          </SettingsExpander>
+        </div>
+        <div data-testid="without-icon">
+          <SettingsExpander contentFlush defaultOpen header="Without icon">
+            <SettingsExpanderItem header="Plain sub row" />
+          </SettingsExpander>
+        </div>
+      </FluentProvider>,
+    );
+
+    const headerActionSlot = screen.getByRole('button', { name: 'Header action' }).parentElement!;
+    expect(getComputedStyle(headerActionSlot).marginInlineEnd).toBe('4px');
+
+    const withIconItem = screen.getByText('Sub row').closest('[role="group"] > div') as HTMLElement;
+    expect(getComputedStyle(withIconItem).paddingInlineEnd).toBe('44px');
+
+    const withIconRow = screen.getByTestId('with-icon').firstElementChild as HTMLElement;
+    const withoutIconRow = screen.getByTestId('without-icon').firstElementChild as HTMLElement;
+    expect(getComputedStyle(withIconRow).getPropertyValue('--floway-expander-item-start').trim()).toBe('');
+    expect(getComputedStyle(withoutIconRow).getPropertyValue('--floway-expander-item-start').trim()).toBe('16px');
   });
 });

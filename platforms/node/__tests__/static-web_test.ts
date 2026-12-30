@@ -85,6 +85,7 @@ test('preserves gateway 404s and never falls back for missing assets', async () 
 
   const asset = await fetch(new Request('http://floway.test/assets/missing.js'));
   expect(asset.status).toBe(404);
+  expect(asset.headers.get('cache-control')).toBe('no-store');
 
   const dottedRoute = await fetch(new Request('http://floway.test/dashboard/release-1.0'));
   expect(dottedRoute.status).toBe(200);
@@ -92,6 +93,7 @@ test('preserves gateway 404s and never falls back for missing assets', async () 
 
   const traversal = await fetch(new Request('http://floway.test/%2e%2e%2foutside'));
   expect(traversal.status).toBe(404);
+  expect(traversal.headers.get('cache-control')).toBe('no-store');
 });
 
 test('blocks Cloudflare metadata files at root with 404 and no SPA fallback', async () => {
@@ -103,6 +105,7 @@ test('blocks Cloudflare metadata files at root with 404 and no SPA fallback', as
   for (const path of ['/_headers', '/_HEADERS', '/%5fheaders', '/./_headers', '/_redirects']) {
     const response = await fetch(new Request(`http://floway.test${path}`));
     expect(response.status, path).toBe(404);
+    expect(response.headers.get('cache-control'), path).toBe('no-store');
     expect(await response.text(), path).toBe('Not found');
   }
 });

@@ -153,7 +153,7 @@ describe('API key detail subpage', () => {
     const combo = screen.getByRole('combobox', { name: i18n.t('settings.client.randomizeUpstreams.title') });
     expect(combo.textContent).toContain('Off (Global)');
 
-    const saveButton = screen.getByRole('button', { name: i18n.t('apiKeys.actions.save') }) as HTMLButtonElement;
+    const saveButton = screen.getByRole('button', { name: i18n.t('ui.save') }) as HTMLButtonElement;
     expect(saveButton.disabled).toBe(true);
 
     const earlyCombo = screen.getByRole('combobox', { name: i18n.t('settings.client.earlyStreamResponse.title') });

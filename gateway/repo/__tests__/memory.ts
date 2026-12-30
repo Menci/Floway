@@ -30,6 +30,10 @@ import type {
   ClientSettingsRecord,
   ClientSettingsRepo,
   EnabledUpstreamModelsCacheRow,
+  ExternalIdentitiesRepo,
+  ExternalIdentity,
+  ExternalUserProvision,
+  ExternalUserProvisionResult,
   Group,
   GroupWithMembers,
   GroupsRepo,
@@ -37,6 +41,11 @@ import type {
   ModelsRefreshSuccessInput,
   ModelAliasesRepo,
   ModelAliasRecord,
+  Passkey,
+  PasskeyChallenge,
+  PasskeyChallengeKind,
+  PasskeyChallengesRepo,
+  PasskeysRepo,
   PerformanceRepo,
   PerformanceOverviewQueryOptions,
   PerformanceSliceQuery,
@@ -46,6 +55,7 @@ import type {
   ProxyRecord,
   ProxyRepo,
   QuotaUsageWindow,
+  RemovedExternalUser,
   Repo,
   ResolvedUpstreamModelMatch,
   OpenAIResponsesItemsRepo,
@@ -54,6 +64,8 @@ import type {
   UpstreamResponsesStateMatch,
   UpstreamResponsesStateRepo,
   ScheduledMaintenanceRepo,
+  SingleSignOnRepo,
+  SingleSignOnSettings,
   SiteSettings,
   SiteSettingsRepo,
   SpilledFilesRepo,
@@ -84,6 +96,7 @@ import type {
   GroupMembership,
   UserPreferencesRepo,
   UsersRepo,
+  UsersRestoreInput,
 } from '../src/types.ts';
 import { serializeStoredState } from '../src/upstreams/json.ts';
 import { MemoryUserQuotasRepo } from './memory-user-quotas.ts';
@@ -159,17 +172,16 @@ import {
 const SEED_ADMIN_USER: User = {
   id: SEED_ADMIN_USER_ID,
   username: 'admin',
+  email: null,
   passwordHash: null,
   isAdmin: true,
   createdAt: new Date(0).toISOString(),
   deletedAt: null,
 };
 
-// Mirror the SQL `username TEXT COLLATE NOCASE` collation: usernames match
-// case-insensitively for both lookup and uniqueness. `USERNAME_PATTERN`
-// restricts usernames to ASCII, so a plain `toLowerCase()` fold is exactly
-// SQLite's NOCASE.
-const usernamesMatch = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+// Mirror the SQL `COLLATE NOCASE` collation on username and email: lookups and
+// uniqueness match case-insensitively.
+const foldAscii = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
 class MemoryUsersRepo implements UsersRepo {
   constructor(private groups: GroupsRepo) {}
@@ -193,13 +205,24 @@ class MemoryUsersRepo implements UsersRepo {
   }
 
   findByUsername(username: string): Promise<User | null> {
-    const u = this.users.find(u => usernamesMatch(u.username, username) && u.deletedAt === null);
+    const u = this.users.find(u => foldAscii(u.username, username) && u.deletedAt === null);
+    return Promise.resolve(u ? { ...u } : null);
+  }
+
+  findByEmail(email: string): Promise<User | null> {
+    const u = this.users.find(u => u.email !== null && foldAscii(u.email, email) && u.deletedAt === null);
     return Promise.resolve(u ? { ...u } : null);
   }
 
   createNewUser(template: Omit<User, 'id'>): Promise<User> {
-    const collision = this.users.find(u => usernamesMatch(u.username, template.username) && u.deletedAt === null);
-    if (collision) throw new Error(`username taken: ${template.username}`);
+    if (template.deletedAt === null) {
+      if (this.users.some(u => foldAscii(u.username, template.username) && u.deletedAt === null)) {
+        throw new Error(`username taken: ${template.username}`);
+      }
+      if (template.email !== null && this.users.some(u => u.email !== null && foldAscii(u.email, template.email!) && u.deletedAt === null)) {
+        throw new Error(`email taken: ${template.email}`);
+      }
+    }
     const id = this.users.reduce((max, u) => Math.max(max, u.id), 0) + 1;
     const user: User = { ...template, id };
     this.users.push(user);
@@ -207,11 +230,17 @@ class MemoryUsersRepo implements UsersRepo {
   }
 
   async save(user: User, groupIds?: readonly number[]): Promise<void> {
-    // Match SQL's partial unique index `WHERE deleted_at IS NULL`: a clash is
+    // Match SQL's partial unique indexes `WHERE deleted_at IS NULL`: a clash is
     // only meaningful when the new row is also active. A soft-deleted import
-    // can carry a username already in use by an active row without colliding.
-    const collision = this.users.find(u => usernamesMatch(u.username, user.username) && u.deletedAt === null && u.id !== user.id);
-    if (collision && user.deletedAt === null) throw new Error(`username taken: ${user.username}`);
+    // can carry a username or email already in use by an active row without colliding.
+    if (user.deletedAt === null) {
+      if (this.users.some(u => foldAscii(u.username, user.username) && u.deletedAt === null && u.id !== user.id)) {
+        throw new Error(`username taken: ${user.username}`);
+      }
+      if (user.email !== null && this.users.some(u => u.email !== null && foldAscii(u.email, user.email!) && u.deletedAt === null && u.id !== user.id)) {
+        throw new Error(`email taken: ${user.email}`);
+      }
+    }
     const i = this.users.findIndex(u => u.id === user.id);
     if (i >= 0) this.users[i] = { ...user };
     else this.users.push({ ...user });
@@ -225,9 +254,94 @@ class MemoryUsersRepo implements UsersRepo {
     return true;
   }
 
-  deleteAll(): Promise<void> {
-    this.users = [];
+  replaceAll(users: User[]): void {
+    this.users = users.map(u => ({ ...u }));
+  }
+}
+
+class MemoryExternalIdentitiesRepo implements ExternalIdentitiesRepo {
+  private identities: ExternalIdentity[] = [];
+
+  constructor(
+    private users: UsersRepo,
+    private apiKeys: ApiKeyRepo,
+    private groups: GroupsRepo,
+  ) {}
+
+  snapshot(): ExternalIdentity[] {
+    return this.identities.map(identity => ({ ...identity, idTokenClaims: structuredClone(identity.idTokenClaims) }));
+  }
+
+  reset(identities: readonly ExternalIdentity[]): void {
+    this.identities = identities.map(identity => ({ ...identity, idTokenClaims: structuredClone(identity.idTokenClaims) }));
+  }
+
+  restore(identities: readonly ExternalIdentity[]): void {
+    for (const identity of identities) {
+      const existing = this.identities.find(row => row.issuer === identity.issuer && row.subject === identity.subject);
+      if (existing && existing.userId !== identity.userId) throw new Error(`external identity already belongs to user ${existing.userId}`);
+      if (existing) {
+        existing.providerUsername = identity.providerUsername;
+        existing.idTokenClaims = structuredClone(identity.idTokenClaims);
+      } else if (this.identities.some(row => row.userId === identity.userId)) {
+        throw new Error(`user ${identity.userId} already has an external identity`);
+      } else {
+        this.identities.push({ ...identity, idTokenClaims: structuredClone(identity.idTokenClaims) });
+      }
+    }
+  }
+
+  listAll(): Promise<ExternalIdentity[]> {
+    return Promise.resolve(this.snapshot().toSorted((a, b) => a.userId - b.userId));
+  }
+
+  find(issuer: string, subject: string): Promise<ExternalIdentity | null> {
+    return Promise.resolve(this.snapshot().find(row => row.issuer === issuer && row.subject === subject) ?? null);
+  }
+
+  getByUserId(userId: number): Promise<ExternalIdentity | null> {
+    return Promise.resolve(this.snapshot().find(row => row.userId === userId) ?? null);
+  }
+
+  updateSnapshot(issuer: string, subject: string, providerUsername: string, idTokenClaims: Record<string, unknown>): Promise<void> {
+    const identity = this.identities.find(row => row.issuer === issuer && row.subject === subject);
+    if (identity) {
+      identity.providerUsername = providerUsername;
+      identity.idTokenClaims = structuredClone(idTokenClaims);
+    }
     return Promise.resolve();
+  }
+
+  async listRemovedUsers(): Promise<RemovedExternalUser[]> {
+    const users = new Map((await this.users.listIncludingDeleted()).map(user => [user.id, user]));
+    return (await this.listAll()).flatMap(({ userId, providerUsername }) => {
+      const user = users.get(userId);
+      return user?.deletedAt ? [{ id: userId, username: user.username, email: user.email, providerUsername, deletedAt: user.deletedAt }] : [];
+    });
+  }
+
+  async provisionUser(input: ExternalUserProvision): Promise<ExternalUserProvisionResult> {
+    const { issuer, subject, providerUsername, idTokenClaims, username, email, defaultKey, groupIds, createdAt } = input;
+    if (await this.find(issuer, subject)) return 'identity-exists';
+    for (const groupId of groupIds) {
+      if (!await this.groups.getById(groupId)) return 'group-missing';
+    }
+    if (await this.users.findByUsername(username)) return 'username-taken';
+    if (email !== null && await this.users.findByEmail(email)) return 'email-taken';
+    const user = await this.users.createNewUser({ username, email, passwordHash: null, isAdmin: false, createdAt, deletedAt: null });
+    this.identities.push({ issuer, subject, userId: user.id, providerUsername, idTokenClaims: structuredClone(idTokenClaims), createdAt });
+    await this.apiKeys.save({ ...defaultKey, userId: user.id, createdAt, enabled: true, upstreamIds: null, deletedAt: null, dumpRetentionSeconds: null });
+    for (const groupId of groupIds) {
+      await this.groups.setMember(groupId, user.id, true);
+    }
+    return 'created';
+  }
+
+  async releaseRemoved(userId: number): Promise<boolean> {
+    if (await this.users.getById(userId)) return false;
+    const before = this.identities.length;
+    this.identities = this.identities.filter(row => row.userId !== userId);
+    return this.identities.length < before;
   }
 }
 
@@ -498,18 +612,24 @@ class MemorySessionsRepo implements SessionsRepo {
   private sessions: Session[] = [];
 
   getByIdAndTouch(id: string): Promise<Session | null> {
-    const i = this.sessions.findIndex(s => s.id === id);
-    if (i < 0) return Promise.resolve(null);
     const now = new Date().toISOString();
+    const i = this.sessions.findIndex(s => s.id === id && (s.expiresAt === null || s.expiresAt > now));
+    if (i < 0) return Promise.resolve(null);
     this.sessions[i] = { ...this.sessions[i], lastSeenAt: now };
     return Promise.resolve({ ...this.sessions[i] });
   }
 
-  create(userId: number): Promise<Session> {
+  create(userId: number, expiresAt: string | null): Promise<Session> {
     const now = new Date().toISOString();
-    const session: Session = { id: generateSessionToken(), userId, createdAt: now, lastSeenAt: now };
+    const session: Session = { id: generateSessionToken(), userId, createdAt: now, lastSeenAt: now, expiresAt };
     this.sessions.push(session);
     return Promise.resolve({ ...session });
+  }
+
+  deleteExpired(now: string): Promise<number> {
+    const before = this.sessions.length;
+    this.sessions = this.sessions.filter(s => s.expiresAt === null || s.expiresAt > now);
+    return Promise.resolve(before - this.sessions.length);
   }
 
   deleteById(id: string): Promise<boolean> {
@@ -1150,7 +1270,7 @@ class MemoryPerformanceRepo implements PerformanceRepo {
 }
 
 class MemorySiteSettingsRepo implements SiteSettingsRepo {
-  private settings: SiteSettings = { siteName: null };
+  private settings: SiteSettings = { siteName: null, publicOrigin: null, offloadLargeRequestFields: null };
 
   get(): Promise<SiteSettings> {
     return Promise.resolve({ ...this.settings });
@@ -1246,6 +1366,165 @@ class MemoryClientSettingsRepo implements ClientSettingsRepo {
         throw error;
       }
     }
+  }
+}
+
+class MemorySingleSignOnRepo implements SingleSignOnRepo {
+  private settings: SingleSignOnSettings = {
+    enabled: false, providerName: 'SSO', issuer: '', clientId: '', clientSecret: '', scopes: 'openid profile email', defaultGroupIds: [], sessionTtlHours: 168,
+  };
+
+  get(): Promise<SingleSignOnSettings> {
+    return Promise.resolve({ ...this.settings, defaultGroupIds: [...this.settings.defaultGroupIds] });
+  }
+
+  save(settings: SingleSignOnSettings): Promise<void> {
+    this.settings = { ...settings, defaultGroupIds: [...settings.defaultGroupIds] };
+    return Promise.resolve();
+  }
+}
+
+class MemoryPasskeysRepo implements PasskeysRepo {
+  private readonly records = new Map<string, Passkey>();
+
+  private clone(passkey: Passkey): Passkey {
+    return { ...passkey, transports: [...passkey.transports] };
+  }
+
+  snapshot(): Passkey[] {
+    return [...this.records.values()].map(passkey => this.clone(passkey));
+  }
+
+  reset(records: readonly Passkey[]): void {
+    this.records.clear();
+    for (const record of records) this.records.set(record.id, this.clone(record));
+  }
+
+  restore(records: readonly Passkey[]): void {
+    for (const record of records) {
+      const existing = this.records.get(record.id);
+      if (existing !== undefined && existing.userId !== record.userId) {
+        throw new Error(`NOT NULL constraint failed: passkeys.user_id (${record.id})`);
+      }
+      this.records.set(record.id, this.clone(record));
+    }
+  }
+
+  listAll(): Promise<Passkey[]> {
+    return Promise.resolve(
+      [...this.records.values()]
+        .toSorted((a, b) => a.userId - b.userId || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+        .map(passkey => this.clone(passkey)),
+    );
+  }
+
+  listByUserId(userId: number): Promise<Passkey[]> {
+    return Promise.resolve(
+      [...this.records.values()]
+        .filter(passkey => passkey.userId === userId)
+        .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+        .map(passkey => this.clone(passkey)),
+    );
+  }
+
+  countByUserIds(userIds: readonly number[]): Promise<Map<number, number>> {
+    const counts = new Map<number, number>(userIds.map(id => [id, 0]));
+    for (const passkey of this.records.values()) {
+      const current = counts.get(passkey.userId);
+      if (current !== undefined) counts.set(passkey.userId, current + 1);
+    }
+    return Promise.resolve(counts);
+  }
+
+  getById(id: string): Promise<Passkey | null> {
+    const record = this.records.get(id);
+    return Promise.resolve(record ? this.clone(record) : null);
+  }
+
+  insert(passkey: Passkey): Promise<void> {
+    if (this.records.has(passkey.id)) {
+      return Promise.reject(new Error(`UNIQUE constraint failed: passkeys.id (${passkey.id})`));
+    }
+    this.records.set(passkey.id, this.clone(passkey));
+    return Promise.resolve();
+  }
+
+  rename(id: string, userId: number, name: string): Promise<Passkey | null> {
+    const existing = this.records.get(id);
+    if (!existing || existing.userId !== userId) return Promise.resolve(null);
+    const updated: Passkey = { ...existing, name };
+    this.records.set(id, updated);
+    return Promise.resolve(this.clone(updated));
+  }
+
+  recordUse(id: string, counter: number, backedUp: boolean, lastUsedAt: string): Promise<void> {
+    const existing = this.records.get(id);
+    if (existing) {
+      this.records.set(id, { ...existing, counter, backedUp, lastUsedAt });
+    }
+    return Promise.resolve();
+  }
+
+  deleteByIdForUser(id: string, userId: number): Promise<boolean> {
+    const existing = this.records.get(id);
+    if (!existing || existing.userId !== userId) return Promise.resolve(false);
+    this.records.delete(id);
+    return Promise.resolve(true);
+  }
+
+  deleteByUserId(userId: number): Promise<number> {
+    let removed = 0;
+    for (const [id, passkey] of this.records) {
+      if (passkey.userId === userId) {
+        this.records.delete(id);
+        removed += 1;
+      }
+    }
+    return Promise.resolve(removed);
+  }
+}
+
+class MemoryPasskeyChallengesRepo implements PasskeyChallengesRepo {
+  private readonly records = new Map<string, PasskeyChallenge>();
+
+  create(record: PasskeyChallenge): Promise<void> {
+    this.records.set(record.id, { ...record });
+    return Promise.resolve();
+  }
+
+  take(id: string, kind: PasskeyChallengeKind, now: string): Promise<PasskeyChallenge | null> {
+    const existing = this.records.get(id);
+    if (!existing || existing.kind !== kind) return Promise.resolve(null);
+    this.records.delete(id);
+    if (existing.expiresAt <= now) return Promise.resolve(null);
+    return Promise.resolve({ ...existing });
+  }
+
+  deleteByUserId(userId: number): Promise<number> {
+    let removed = 0;
+    for (const [id, record] of this.records) {
+      if (record.userId === userId) {
+        this.records.delete(id);
+        removed += 1;
+      }
+    }
+    return Promise.resolve(removed);
+  }
+
+  deleteExpired(now: string): Promise<number> {
+    let removed = 0;
+    for (const [id, record] of this.records) {
+      if (record.expiresAt <= now) {
+        this.records.delete(id);
+        removed += 1;
+      }
+    }
+    return Promise.resolve(removed);
+  }
+
+  deleteAll(): Promise<void> {
+    this.records.clear();
+    return Promise.resolve();
   }
 }
 
@@ -2014,6 +2293,31 @@ class MemorySpilledFilesRepo implements SpilledFilesRepo {
     claimedAt: number | null;
   }>();
 
+  stageInboundPack(
+    fileKey: string,
+    _apiKeyId: string,
+    _requestId: string,
+    collectAfter: number,
+  ): Promise<void> {
+    if (this.files.has(fileKey)) {
+      return Promise.reject(new Error(`Duplicate spilled file key: ${fileKey}`));
+    }
+    this.files.set(fileKey, {
+      collectAfter,
+      claimToken: null,
+      claimedAt: null,
+    });
+    return Promise.resolve();
+  }
+
+  claimStagedInboundPack(token: string, fileKey: string, now: number): Promise<boolean> {
+    const file = this.files.get(fileKey);
+    if (file === undefined || file.claimToken !== null) return Promise.resolve(false);
+    file.claimToken = token;
+    file.claimedAt = now;
+    return Promise.resolve(true);
+  }
+
   claimCollectible(token: string, now: number, staleClaimedBefore: number, limit: number): Promise<string[]> {
     const keys = [...this.files]
       .filter(([, file]) =>
@@ -2038,7 +2342,6 @@ class MemorySpilledFilesRepo implements SpilledFilesRepo {
     }
     return Promise.resolve(changes);
   }
-
 }
 
 interface MemoryExpirationSweepRow extends ExpirationSweepClaim {
@@ -2567,14 +2870,18 @@ export class InMemoryRepo implements Repo {
   userQuotas: MemoryUserQuotasRepo;
   apiKeys: ApiKeyRepo;
   users: MemoryUsersRepo;
+  externalIdentities: MemoryExternalIdentitiesRepo;
+  passkeys: MemoryPasskeysRepo;
+  passkeyChallenges: MemoryPasskeyChallengesRepo;
   userPreferences: UserPreferencesRepo;
   groups: MemoryGroupsRepo;
   accessRecords: AccessRecordsRepo;
-  sessions: SessionsRepo;
+  sessions: MemorySessionsRepo;
   usage: UsageRepo;
   webSearchUsage: WebSearchUsageRepo;
   performance: PerformanceRepo;
   siteSettings: SiteSettingsRepo;
+  singleSignOn: SingleSignOnRepo;
   clientSettings: ClientSettingsRepo;
   webSearchConfig: WebSearchConfigRepo;
   upstreams: UpstreamRepo;
@@ -2599,22 +2906,51 @@ export class InMemoryRepo implements Repo {
     return Promise.resolve({ users, groups, memberships });
   }
 
+  async restoreUsers({ mode, users, externalIdentities, passkeys }: UsersRestoreInput): Promise<void> {
+    const previousUsers = await this.users.listIncludingDeleted();
+    const previousIdentities = this.externalIdentities.snapshot();
+    const previousPasskeys = this.passkeys.snapshot();
+    try {
+      if (mode === 'replace') {
+        this.users.replaceAll([]);
+        this.externalIdentities.reset([]);
+        this.passkeys.reset([]);
+      }
+      for (const user of users) await this.users.save(user);
+      this.externalIdentities.restore(externalIdentities);
+      this.passkeys.restore(passkeys);
+    } catch (error) {
+      this.users.replaceAll(previousUsers);
+      this.externalIdentities.reset(previousIdentities);
+      this.passkeys.reset(previousPasskeys);
+      throw error;
+    }
+    if (mode === 'replace') {
+      await this.sessions.deleteAll();
+      await this.passkeyChallenges.deleteAll();
+    }
+  }
+
   constructor() {
     this.groups = new MemoryGroupsRepo();
+    this.sessions = new MemorySessionsRepo();
     this.users = new MemoryUsersRepo(this.groups);
     this.userQuotas = new MemoryUserQuotasRepo(this.users);
     this.accessRecords = new MemoryAccessRecordsRepo();
     this.userPreferences = new MemoryUserPreferencesRepo();
-    this.sessions = new MemorySessionsRepo();
     this.expirationSweeps = new MemoryExpirationSweepsRepo();
     this.scheduledMaintenance = new MemoryScheduledMaintenanceRepo();
     const backoffRows = new MemoryProxyBackoffRows();
     const upstreamStore = new MemoryUpstreamStore();
     this.apiKeys = new MemoryApiKeyRepo(this.expirationSweeps);
+    this.externalIdentities = new MemoryExternalIdentitiesRepo(this.users, this.apiKeys, this.groups);
+    this.passkeys = new MemoryPasskeysRepo();
+    this.passkeyChallenges = new MemoryPasskeyChallengesRepo();
     this.usage = new MemoryUsageRepo(this.apiKeys);
     this.webSearchUsage = new MemoryWebSearchUsageRepo();
     this.performance = new MemoryPerformanceRepo(this.apiKeys);
     this.siteSettings = new MemorySiteSettingsRepo();
+    this.singleSignOn = new MemorySingleSignOnRepo();
     this.clientSettings = new MemoryClientSettingsRepo(async (scope, scopeId) => {
       const storedKeyIds = new Set([
         ...this.openaiResponsesItems.listStoredApiKeyIds(),

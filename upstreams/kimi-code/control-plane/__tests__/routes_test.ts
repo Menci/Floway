@@ -186,6 +186,27 @@ test('Kimi Code action requires full upstream access and exposes quota failures'
   );
 });
 
+test('quota action accepts monthly ratio pools served alongside top-level usage counters without limit_7d', async () => {
+  const { adminSession, repo } = await setupAppTest({ upstream: null });
+  const app = createApp();
+  const record = kimiRecord();
+  await saveUpstreamForTest(repo.upstreams, record);
+
+  const body = {
+    ...quota,
+    usage: { limit: '100', used: '30', remaining: '70', resetTime: '2026-12-08T00:00:00Z' },
+  };
+  await withMockedFetch(request => Response.json(request.url.endsWith('/usages') ? body : profile), async () => {
+    const response = await app.request('/api/upstreams/kimi-code/usage', authed(adminSession, { record: fullEnvelope(record) }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ observation: { data: body }, accountError: null });
+  });
+
+  const saved = (await repo.upstreams.getById(record.id))!;
+  expect(saved.state).toMatchObject({ usageProbe: { observation: { data: body }, error: null } });
+  expect(await repo.upstreamMetrics.listAll()).toHaveLength(2);
+});
+
 test.each([false, true])('a saved-id draft key returns its own readings without persisting outcomes (failure=%s)', async fail => {
   const { adminSession, repo } = await setupAppTest({ upstream: null });
   const app = createApp();

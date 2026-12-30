@@ -1,5 +1,6 @@
 import { applyRulesToGeminiGenerateContent } from '../../common/index.ts';
 import {
+  applyGeminiGenerateContentRoleCompatibility,
   normalizeGeminiGenerateContentEmptyToolsToolChoice,
 } from '../lib/shape.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
@@ -31,6 +32,7 @@ export const shapeGeminiGenerateContentRequestStage = defineStep({
   execute: async (req, scope) => {
     const options = req.model.options;
     let payload = normalizeGeminiGenerateContentEmptyToolsToolChoice(req.payload, options);
+    payload = applyGeminiGenerateContentRoleCompatibility(payload, options);
     if (req.candidate.rules !== undefined) {
       payload = applyRulesToGeminiGenerateContent(payload, req.candidate.rules);
     }

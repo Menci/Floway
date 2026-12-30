@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, Outlet, RouterProvider, useLoaderData } from 'react-router';
 import { afterEach, expect, test, vi } from 'vitest';
 
-import type { ControlPlaneGroup, ControlPlaneUser } from '../../src/api/types';
+import type { ControlPlaneGroup, ControlPlaneUser, ControlPlaneUserDirectory } from '../../src/api/types';
 import { i18n } from '../../src/i18n';
 import DashboardAdminUsers, { shouldRevalidate } from '../../src/routes/dashboard-admin-users';
 import { defaultUserPreferences } from '@floway-dev/gateway-contracts';
@@ -13,14 +13,18 @@ const groups: ControlPlaneGroup[] = [
   { id: 1, name: 'Platform', hue: 210, createdAt: '2026-10-01T00:00:00Z', deletedAt: null },
   { id: 2, name: 'Research', hue: 150, createdAt: '2026-10-01T00:00:00Z', deletedAt: null },
 ];
-const user: ControlPlaneUser = { id: 1, username: 'frank', isAdmin: true, createdAt: '2026-10-01T00:00:00Z', preferences: { ...defaultUserPreferences } };
+const user: ControlPlaneUser = { id: 1, username: 'frank', email: 'frank@example.com', isAdmin: true, externalIdentity: null, passkeyCount: 0, createdAt: '2026-10-01T00:00:00Z', preferences: { ...defaultUserPreferences } };
 const memberships = [
   { groupId: 1, userId: 1, createdAt: '2026-10-10T09:30:00Z' },
   { groupId: 2, userId: 1, createdAt: '2026-10-12T10:00:00Z' },
 ];
-const loaderData = { directory: { users: [user], groups, memberships }, error: null };
+const directory: ControlPlaneUserDirectory = { users: [user], groups, memberships, removedExternalUsers: [] };
+const loaderData = { directory, error: null };
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  loaderData.directory = directory;
+});
 
 const renderPage = (entry = '/dashboard/admin/users') => {
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
@@ -86,7 +90,9 @@ test('keeps account dates visible and locks every editor during refresh', async 
   vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise(resolve => { finish = resolve; }));
   renderPage();
   const name = await screen.findByRole<HTMLButtonElement>('button', { name: 'frank' });
+  expect(screen.getByRole('columnheader', { name: 'Email' })).toBeTruthy();
   expect(screen.getByRole('columnheader', { name: 'Created' })).toBeTruthy();
+  expect(screen.getByText('frank@example.com')).toBeTruthy();
   expect(screen.queryByRole('columnheader', { name: 'Role' })).toBeNull();
   expect(name.getAttribute('aria-description')).toBe(i18n.t('directory.users.role.admin'));
   const table = screen.getByRole('table');
@@ -104,7 +110,7 @@ test('keeps account dates visible and locks every editor during refresh', async 
 test('keeps an open user editor paired with the group metadata it was opened with', async () => {
   vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
     const path = new URL(String(input), 'http://localhost').pathname;
-    if (path === '/api/user-directory') return Response.json({ users: [user], groups: [], memberships: [] });
+    if (path === '/api/user-directory') return Response.json({ ...directory, groups: [], memberships: [] });
     throw new Error(`Unexpected request: ${path}`);
   });
   renderPage();
@@ -117,4 +123,40 @@ test('keeps an open user editor paired with the group metadata it was opened wit
   await waitFor(() => expect(groupTab.textContent).toMatch(/0$/));
   expect(screen.getByRole('dialog').textContent).toContain('Platform');
   expect(screen.getByRole('dialog').textContent).toContain('Research');
+});
+
+test('names and finds the provider account of a single sign-on user, and withholds the password reset', async () => {
+  loaderData.directory = { ...directory, users: [user, { ...user, id: 2, username: 'grace', email: null, isAdmin: false, externalIdentity: { providerUsername: 'grace@example.com' } }] };
+  renderPage();
+
+  const name = await screen.findByRole('button', { name: 'grace' });
+  expect(name.getAttribute('aria-description')).toBe(i18n.t('directory.users.singleSignOn.description', { username: 'grace@example.com' }));
+  expect(screen.getByRole('button', { name: i18n.t('directory.users.actions.manageCredentialsNamed', { name: 'frank' }) })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: i18n.t('directory.users.actions.manageCredentialsNamed', { name: 'grace' }) })).toBeNull();
+
+  fireEvent.change(screen.getByRole('textbox', { name: i18n.t('directory.users.search') }), { target: { value: 'grace@' } });
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'frank' })).toBeNull());
+  expect(screen.getByRole('button', { name: 'grace' })).toBeTruthy();
+});
+
+test('releases the provider account of a deleted user after a confirmation', async () => {
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async input => Response.json(String(input).endsWith('/api/user-directory') ? directory : { ok: true }));
+  loaderData.directory = { ...directory, removedExternalUsers: [{ id: 7, username: 'heidi', email: 'heidi@example.com', providerUsername: 'heidi-sso', deletedAt: '2026-10-20T00:00:00Z' }] };
+  renderPage();
+
+  expect(await screen.findByText('heidi@example.com')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('directory.users.removed.releaseNamed', { name: 'heidi' }) }));
+  expect(fetch).not.toHaveBeenCalled();
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: i18n.t('directory.users.removed.release') })); });
+  expect(String(fetch.mock.calls[0]![0])).toMatch(/\/api\/users\/7\/external-identity$/);
+  await waitFor(() => expect(screen.queryByText('heidi-sso')).toBeNull());
+});
+
+test('searches users by email as well as username', async () => {
+  renderPage();
+  await screen.findByRole('button', { name: 'frank' });
+  fireEvent.change(screen.getByRole('textbox', { name: i18n.t('directory.users.search') }), { target: { value: 'frank@example' } });
+  expect(screen.getByRole('button', { name: 'frank' })).toBeTruthy();
+  fireEvent.change(screen.getByRole('textbox', { name: i18n.t('directory.users.search') }), { target: { value: 'nobody@example' } });
+  expect(screen.getByText(i18n.t('directory.users.noMatches'))).toBeTruthy();
 });

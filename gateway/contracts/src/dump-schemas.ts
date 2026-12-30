@@ -46,6 +46,10 @@ export const dumpMetadataSchema = z.object({
   // native turns (no translation) and on records written before this field.
   // `.nullish()` so old `meta_json` rows missing the key still parse.
   targetApi: dumpTargetApiSchema.nullish(),
+  // Set to `true` when the client disconnected or hard-interrupted the turn
+  // while the upstream attempt continued in the background for metering;
+  // omitted otherwise.
+  clientDisconnected: z.boolean().exactOptional(),
 }).strict();
 
 export const persistedDumpMetadataSchema = dumpMetadataSchema.omit({ upstream: true });
@@ -55,6 +59,7 @@ export const dumpHeadersSchema = z.array(z.tuple([z.string(), z.string()]));
 export const dumpBodyDescriptorSchema = z.object({
   key: z.string(),
   type: z.enum(['bytes', 'events', 'capture']),
+  encoding: z.enum(['utf8', 'base64']).exactOptional(),
 }).strict();
 
 const dumpProtocolFrameSchema = z.discriminatedUnion('type', [
@@ -74,12 +79,16 @@ const rawBodySchema = z.object({
   data: z.string(),
 }).strict();
 
-// A body persisted inside a capture frame: its bytes follow the frame header,
-// so the header only records how to present them and how many there are.
-const frameBodySchema = z.object({
-  encoding: z.enum(['utf8', 'base64']),
-  byteLength: z.number().int().nonnegative(),
-}).strict();
+// A body stored inside a capture JSON document: small bodies live inline as
+// `DumpBody`, while large bodies spilled during flight reference their own
+// gzipped file key owned via `dump_record_blobs`.
+const storedCaptureBodySchema = z.union([
+  rawBodySchema,
+  z.object({
+    fileKey: z.string().min(1),
+    encoding: z.enum(['utf8', 'base64']),
+  }).strict(),
+]);
 
 const captureSchema = <TBody extends z.ZodType>(bodySchema: TBody) => {
   const rawCaptureSchema = z.object({
@@ -105,20 +114,20 @@ const captureSchema = <TBody extends z.ZodType>(bodySchema: TBody) => {
 
 export const dumpCaptureSchema = captureSchema(rawBodySchema);
 
-// First line of a capture file. The bodies it describes follow in document
-// order: every exchange's request then response body, the final response body,
-// then the upstream view's body.
-export const dumpCaptureFrameSchema = z.object({
-  capture: captureSchema(frameBodySchema),
+// Stored capture JSON persisted inside `response_upstream_body_descriptor`:
+// small bodies live inline while large bodies reference standalone gzipped
+// blobs owned via `dump_record_blobs`.
+export const dumpStoredCaptureSchema = z.object({
+  capture: captureSchema(storedCaptureBodySchema),
   upstream: z.object({
     status: z.number().nullable(),
     headers: dumpHeadersSchema,
     body: z.discriminatedUnion('type', [
-      z.object({ type: z.literal('stream'), byteLength: z.number().int().nonnegative() }).strict(),
-      z.object({ type: z.literal('bytes'), body: frameBodySchema }).strict(),
+      z.object({ type: z.literal('stream'), events: dumpStreamEventsSchema }).strict(),
+      z.object({ type: z.literal('bytes'), body: storedCaptureBodySchema }).strict(),
       z.object({ type: z.literal('none') }).strict(),
     ]),
-  }).exactOptional(),
+  }).strict().exactOptional(),
 }).strict();
 
 export const dumpBrokerFrameSchema = z.object({

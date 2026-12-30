@@ -1,6 +1,7 @@
 // HTTP/1.1 response-head parser + body-framing decoders + the
 // wire-faithful → Web Response bridge.
 
+import { runAbortable } from './abort.ts';
 import { copy } from './bytes.ts';
 import { decodeChunked } from './chunked.ts';
 import { HttpProtocolError } from './errors.ts';
@@ -101,7 +102,10 @@ const decodeContentEncoding = (
  * subsequent bytes are the next response head, which we re-parse on the
  * spot. The returned struct is always a non-1xx final response.
  */
-export const parseHttpResponse = async (readable: ReadableStream<Uint8Array>): Promise<RawHttpResponse> => {
+export const parseHttpResponse = async (
+  readable: ReadableStream<Uint8Array>,
+  signal?: AbortSignal,
+): Promise<RawHttpResponse> => {
   const reader = readable.getReader();
   let buffer: Uint8Array = new Uint8Array(0);
   // Hand-off contract: on the success path the reader is moved into the body
@@ -111,17 +115,19 @@ export const parseHttpResponse = async (readable: ReadableStream<Uint8Array>): P
   // and a swallowed TypeError, leaving the underlying transport dangling
   // until GC.
   try {
-    while (true) {
-      const result = await readResponseHead(reader, buffer);
-      buffer = result.remainder;
-      if (result.status >= 100 && result.status < 200) {
-        // Interim response: no body to frame, no headers to surface. The
-        // remainder bytes belong to the next response; loop back into
-        // head-parsing with them already buffered.
-        continue;
+    return await runAbortable(signal, reason => reader.cancel(reason), async () => {
+      while (true) {
+        const result = await readResponseHead(reader, buffer);
+        buffer = result.remainder;
+        if (result.status >= 100 && result.status < 200) {
+          // Interim response: no body to frame, no headers to surface. The
+          // remainder bytes belong to the next response; loop back into
+          // head-parsing with them already buffered.
+          continue;
+        }
+        return finalizeResponse(reader, result);
       }
-      return finalizeResponse(reader, result);
-    }
+    });
   } catch (err) {
     try { reader.releaseLock(); } catch { /* lock already released */ }
     throw err;

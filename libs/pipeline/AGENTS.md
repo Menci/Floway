@@ -63,27 +63,34 @@ strictly on top of `src/core/`:
   uniform.
 - **Creation-time custody transfer (`moveResources` / `moveCalls`)**: Moving
   unopened `Resource<T>` handles or active child calls (`scope.next`,
-  `scope.to.*`, `scope.run`) into a `Resource`'s child scope is permitted
-  exclusively at creation time of that new `Resource`. Restricting moves to
-  unopened handles at creation time keeps `CancelNode` parent-child topology
-  exact, avoids mid-flight pull aliasing, validates all transfers before
-  mutating custody, and cleans up moved custody via abnormal child-scope
-  cleanup if `setup` throws.
+  `scope.to.*`, `scope.run`) into a new child scope is permitted exclusively at
+  creation time of a `Resource` (`createStream`) or a detached background worker
+  (`scope.detach`). `Resource` child scopes inherit the caller's `CancelNode`
+  while detached workers run with a custody-only `DetachedScope` (`open`,
+  `discard`, `cancel`); moved calls and unopened resources keep the `CancelNode`
+  established at launch/creation. Restricting moves to unopened handles at
+  creation time avoids mid-flight pull aliasing, validates all transfers before
+  mutating custody, and cleans up moved custody via abnormal child-scope cleanup
+  on failure.
 - **Orthogonal custody verbs & explicit call cancellation**: `open`/`discard`
   operate exclusively on `Resource<T>`; `cancel` operates exclusively on child
-  calls (`next`, `to.*`, `run`). Every non-continuation child call — including
-  `scope.run()` calls and calls moved via `createStream(..., { moveCalls })` —
-  requires explicit `cancel(call)` before normal exit, or exit leak checks
-  throw. Abandoning live work always runs `cancel(call)` synchronously before
-  `discard(resource)` so leaf I/O observes `signal.aborted === true` before
-  drain runs.
+  calls (`next`, `to.*`, `run`). Child calls inherit the caller's `CancelNode`
+  by default and may explicitly override their cancellation root via
+  `{ signal }` (and merge downstream service keys declared in
+  `services: { needs, provides }` on `next`/`to.*`), while remaining
+  cancellable via `scope.cancel(call)`. Every non-continuation child call —
+  including `scope.run()` calls and calls moved via `createStream` or
+  `scope.detach` — requires explicit `cancel(call)` before normal exit, or exit
+  leak checks throw. Abandoning live work always runs `cancel(call)`
+  synchronously before `discard(resource)` so leaf I/O observes
+  `signal.aborted === true` before drain runs.
 - **Single cancellation authority & single stream exit path**: `scope.signal`
   (`signal.aborted`) is the sole cancellation authority. `Stream<T, E>` starts
   lazily on the first pull and drains active producers to native
   `{ done: true }` through normal iteration (without calling
   `iterator.return()`); disposing an unpulled stream skips starting the
-  producer while still cancelling moved calls, discarding moved resources, and
-  running any `onDisposeUnopened` hook.
+  producer, runs any `onDisposeUnopened(producer)` hook first, and then cancels
+  remaining active moved calls and discards remaining unopened moved resources.
 - **Three independent panic domains (stage, stream, detached background)**:
   Expected failures and aborts travel as `Result<T, E>` values; `throw`
   unconditionally means panic. Stage and stream panics propagate strictly along

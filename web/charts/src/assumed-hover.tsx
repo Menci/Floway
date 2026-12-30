@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 
 import { ChartCalloutPopover } from './callout-popover';
 import { chartPointerOffset, type ChartHoverPointerStore } from './linked-hover';
@@ -16,7 +16,7 @@ export function AssumedChartHover({ bottom, children, element, pointerStore, top
   top: number;
   x: number;
 }) {
-  const target = {
+  const target = useMemo(() => ({
     getBoundingClientRect: () => {
       const rect = element.getBoundingClientRect();
       const pointer = pointerStore.getSnapshot();
@@ -28,7 +28,7 @@ export function AssumedChartHover({ bottom, children, element, pointerStore, top
         0,
       );
     },
-  };
+  }), [bottom, element, pointerStore, top, x]);
   return <>
     <div
       aria-hidden="true"

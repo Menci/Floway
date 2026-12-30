@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { i18n } from '../../src/i18n';
 import DashboardProvidersSearch, { clientLoader } from '../../src/routes/dashboard-providers-search';
 import { useAuthStore } from '../../src/stores/auth-store';
-import { defaultUserPreferences } from '@floway-dev/gateway-contracts';
+import { testSessionUser } from '../test-session';
 import { stubLocalStorage } from '@floway-dev/web-lib/testing';
 import { OutcomeToastProvider } from '@floway-dev/web-ui';
 import { renderInApp } from '@floway-dev/web-winui/testing';
@@ -19,7 +19,7 @@ afterEach(() => {
 
 describe('who search settings open for', () => {
   it('redirects an operator away before calling an admin endpoint', async () => {
-    const user = { id: 2, username: 'operator', isAdmin: false, canViewPermissions: true, canViewUpstreams: true, preferences: { ...defaultUserPreferences } };
+    const user = testSessionUser({ id: 2, username: 'operator', isAdmin: false });
     useAuthStore.getState().primeFromLogin({ token: 'operator-session', user });
     const fetch = vi.fn();
     vi.stubGlobal('fetch', fetch);

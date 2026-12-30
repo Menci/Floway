@@ -50,7 +50,7 @@ export const modelValidationIssues = (model: UpstreamModelConfig, upstreamKind: 
     }
   }
   const effort = model.generation?.reasoning?.effort;
-  if (effort && (effort.supported.length === 0 || !effort.default || !effort.supported.includes(effort.default))) {
+  if (effort && (effort.supported.length === 0 || !effort.default || !effort.supported.includes(effort.default) || effort.supported.some(item => item.toLowerCase() === 'none'))) {
     issues.push({ field: 'reasoning', message: 'models.editor.invalidEffort' });
   }
   const budget = model.generation?.reasoning?.budget_tokens;

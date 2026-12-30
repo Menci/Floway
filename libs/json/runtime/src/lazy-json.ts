@@ -3,14 +3,14 @@ import {
   emitJsonStringContentBytes,
   encodeBase64,
   isLazyText,
-  isRawNumber,
+  isRawJson,
   jsonEscapedStringUtf8ByteLength,
+  replaceJsonValue,
   sliceEndOutsideSurrogatePair,
   type ExternalBlobRef,
   type LazyText,
   type LazyTextBlobStore,
 } from '@floway-dev/json-shared';
-import { VerifiedBlobError, verifyBlobStream } from '@floway-dev/platform';
 
 const LAZY_JSON_PREFETCH_WINDOW = 4;
 
@@ -36,31 +36,6 @@ interface LazyJsonPlan {
   readonly blobRefs: readonly ExternalBlobRef[];
   readonly contentLength: number;
 }
-
-// Mirrors `jsonByteChunks`'s `replaceJsonValue` so `toJSON`, omitted
-// functions/symbols, and boxed primitives match byte-for-byte.
-const replaceJsonValue = (raw: unknown, key: string): unknown => {
-  let value = raw;
-  if (
-    value !== null
-    && value !== undefined
-    && !isLazyText(value)
-    && !isRawNumber(value)
-    && typeof (value as { toJSON?: unknown }).toJSON === 'function'
-  ) {
-    value = (value as { toJSON: (propertyKey: string) => unknown }).toJSON(key);
-  }
-  if (typeof value === 'function' || typeof value === 'symbol') {
-    return undefined;
-  }
-  if (typeof value === 'object' && value !== null && !isLazyText(value) && !isRawNumber(value)) {
-    const ctor = (value as { constructor?: unknown }).constructor;
-    if (ctor === String || ctor === Number || ctor === Boolean) {
-      return value.valueOf();
-    }
-  }
-  return value;
-};
 
 const validateBlobRefLengths = (blob: ExternalBlobRef): void => {
   if (!Number.isSafeInteger(blob.rawByteLength) || blob.rawByteLength < 0) {
@@ -137,8 +112,8 @@ const compileLazyJsonPlan = (rootValue: unknown): LazyJsonPlan => {
       appendLazyText(value);
       return;
     }
-    if (isRawNumber(value)) {
-      appendLiteral((value as { readonly rawJSON: string }).rawJSON);
+    if (isRawJson(value)) {
+      appendLiteral(value.rawJSON);
       return;
     }
     switch (typeof value) {
@@ -407,7 +382,7 @@ const openJsonStream = (
     return cleanupPromise;
   };
 
-  const emitVerifiedBlobBytes = (blobState: ActiveBlobState, bytes: Uint8Array): void => {
+  const emitBlobBytes = (blobState: ActiveBlobState, bytes: Uint8Array): void => {
     blobState.emittedBytes += bytes.byteLength;
     const { blob } = blobState;
     if (blob.encoding === 'base64-binary') {
@@ -506,7 +481,6 @@ const openJsonStream = (
               step = await blobState.reader.read();
             } catch (cause) {
               if (closed) return;
-              if (cause instanceof VerifiedBlobError) throw cause;
               throw new HttpBodySourceError(
                 `Failed reading external lazy-text blob stream ${blobState.blob.fileKey}`,
                 { cause },
@@ -526,7 +500,7 @@ const openJsonStream = (
             const chunk = step.value;
             if (blobState.blob.encoding === 'base64-binary') {
               emitBase64Chunk(blobState, chunk, bytes => {
-                emitVerifiedBlobBytes(blobState, bytes);
+                emitBlobBytes(blobState, bytes);
               });
             } else {
               let decoded: string;
@@ -540,7 +514,7 @@ const openJsonStream = (
               }
               if (decoded.length > 0) {
                 emitJsonStringContentBytes(decoded, bytes => {
-                  emitVerifiedBlobBytes(blobState, bytes);
+                  emitBlobBytes(blobState, bytes);
                 });
               }
             }
@@ -583,11 +557,7 @@ const openJsonStream = (
 
           let reader: ReadableStreamDefaultReader<Uint8Array>;
           try {
-            reader = verifyBlobStream(outcome.stream, {
-              fileKey: segment.blob.fileKey,
-              byteLength: segment.blob.rawByteLength,
-              sha256: segment.blob.sha256,
-            }).getReader();
+            reader = outcome.stream.getReader();
           } catch (cause) {
             throw new HttpBodySourceError(
               `Failed to acquire reader for external lazy-text blob stream ${segment.blob.fileKey}`,

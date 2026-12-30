@@ -110,8 +110,9 @@ export type ClientResponseResource =
 // sent beyond these ride through.
 // https://github.com/openresponses/openresponses/blob/92c12d96d7b61d6d15e2214daa5e9c6000ab6e1c/public/openapi/openapi.json#L3935-L4008
 export type ClientOpenAIResponsesCompaction =
-  Omit<OpenAIResponsesCompactionResultEx, 'object' | 'created_at' | 'usage'>
-  & { object: 'response.compaction'; created_at: number; usage: ClientOpenAIResponsesUsage; status?: OpenAIResponsesResultEx['status'] };
+  Omit<OpenAIResponsesCompactionResultEx, 'object' | 'usage'>
+  & Required<Pick<OpenAIResponsesCompactionResultEx, 'created_at'>>
+  & { object: 'response.compaction'; usage: ClientOpenAIResponsesUsage; status?: OpenAIResponsesResultEx['status'] };
 
 // Every resource-bearing member of the stream union, re-declared with the
 // completed resource. Distributive so each member keeps its `type` literal.

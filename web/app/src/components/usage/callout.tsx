@@ -5,7 +5,6 @@ import type { CalloutPoint, CalloutRow, UsageChartModel } from './types';
 import { ChartCalloutTable, formatCalloutTitle } from '@floway-dev/web-charts';
 import { useLocale } from '@floway-dev/web-i18n';
 import { formatUsd, formatCount } from '@floway-dev/web-lib';
-import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
 
 // Zero-height bar segments only preserve stack position. A line point at 0% is
 // a measured value and remains visible in its callout.
@@ -29,7 +28,7 @@ export function UsageChartCallout({ chart, labelByTime, point, valueFormatter }:
   const rows = calloutRows(chart, point);
   const title = formatCalloutTitle(point.x, labelByTime, locale);
   return (
-    <ScrollArea axes="horizontal" className="max-w-[min(650px,calc(100vw-48px))] min-w-[220px]" contentClassName="grid gap-1">
+    <div className="grid max-w-[min(650px,calc(100vw-48px))] min-w-[220px] gap-1 overflow-hidden">
       {chart.kind === 'token' && bucketDetails ? (
         <ChartCalloutTable
           columns={(['requests', 'cost', 'total', 'cached', 'cachedRate', 'prefill', 'output'] as const).map(key => ({ key, label: t(`monitoring.usage.callout.${key}`) }))}
@@ -53,6 +52,6 @@ export function UsageChartCallout({ chart, labelByTime, point, valueFormatter }:
           title={title}
         />
       )}
-    </ScrollArea>
+    </div>
   );
 }

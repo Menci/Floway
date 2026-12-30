@@ -40,8 +40,10 @@ const useStyles = makeStyles({
   },
   // Keep descendants laid out at their final height while the frame clips the
   // reveal. Sizing this child to the animated track gives responsive content
-  // transient heights, which left empty bands inside the region.
-  contentBody: { height: 'fit-content', minHeight: 0 },
+  // transient heights, which left empty bands inside the region. `minWidth: 0`
+  // keeps wide nowrap children (such as truncated URLs) from inflating the
+  // implicit grid column past the expander's own width.
+  contentBody: { height: 'fit-content', minHeight: 0, minWidth: 0 },
 });
 
 export function ExpanderRegion({ open, children, onCollapsed, onExpanded }: {

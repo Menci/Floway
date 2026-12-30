@@ -4,6 +4,7 @@ import {
   createEncodeProtocolResponseStage,
   createRecordMeteringStage,
   createResolveCandidatesStage,
+  createRetainOnClientDisconnectStage,
   createRunFailoverStage,
   defineHttpRoute,
   encodeHttpStage,
@@ -72,6 +73,7 @@ const createDecisionRoute = (sourceProtocol: DecisionProtocol) => {
     request: GATEWAY_TARGET_REQUEST,
     response: GATEWAY_CORE_RESPONSE,
     stages: [
+      createRetainOnClientDisconnectStage('decision'),
       createRecordMeteringStage('decision', {
         operation: 'decision',
         usage: {

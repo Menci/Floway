@@ -6,8 +6,10 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { PermissionsData } from '../../src/components/access-control/data';
 import { PermissionsWorkspace } from '../../src/components/access-control/workspace';
 import { i18n } from '../../src/i18n';
+import { resetWebPluginsForTesting } from '../../src/plugins/loader';
 import DashboardAdminPermissions, { clientLoader, shouldRevalidate } from '../../src/routes/dashboard-admin-permissions';
 import { useAuthStore } from '../../src/stores/auth-store';
+import { testSessionUser } from '../test-session';
 import { defaultUserPreferences } from '@floway-dev/gateway-contracts';
 import { OutcomeToastProvider } from '@floway-dev/web-ui';
 import { renderInApp } from '@floway-dev/web-winui/testing';
@@ -17,7 +19,7 @@ vi.mock('@floway-dev/web-ui/json-editor', () => ({ default: () => null, JsonEdit
 const scope = { kind: 'upstream', upstreamId: 'a' } as const;
 const initial: PermissionsData = {
   directory: {
-    users: [{ id: 2, username: 'alice', isAdmin: false, createdAt: '', preferences: { ...defaultUserPreferences }, groupIds: [1] }],
+    users: [{ id: 2, username: 'alice', email: null, isAdmin: false, createdAt: '', preferences: { ...defaultUserPreferences }, groupIds: [1] }],
     groups: [{ id: 1, name: 'Platform', hue: 210, memberIds: [2], createdAt: '', deletedAt: null }],
     principalUserIds: [2],
     principalGroupIds: [1],
@@ -31,14 +33,17 @@ const initial: PermissionsData = {
 };
 
 beforeEach(() => {
+  resetWebPluginsForTesting();
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const path = new URL(String(input), 'http://localhost').pathname;
     if (path === '/api/permissions') return Response.json({ records: initial.records, directory: initial.directory, upstreams: initial.upstreams });
     if (path === '/api/models') return Response.json({ data: initial.models });
+    if (path === '/api/plugins/web-runtime') return Response.json({ plugins: [] });
     throw new Error(`Unexpected request: ${path}`);
   }));
 });
 afterEach(() => {
+  resetWebPluginsForTesting();
   useAuthStore.getState().clear();
   vi.unstubAllGlobals();
 });
@@ -72,7 +77,7 @@ test('an operator sees every authorized principal in a read-only view', async ()
 test('the permissions loader redirects an operator without Permission.View', async () => {
   useAuthStore.getState().primeFromLogin({
     token: 'operator-session',
-    user: { id: 2, username: 'alice', isAdmin: false, canViewPermissions: false, canViewUpstreams: false, preferences: { ...defaultUserPreferences } },
+    user: testSessionUser({ id: 2, username: 'alice', isAdmin: false, canViewPermissions: false, canViewUpstreams: false }),
   });
   await expect(clientLoader()).rejects.toMatchObject({ status: 302 });
 });

@@ -7,10 +7,11 @@ import {
   chatTargetPicker,
   type ChatTargetApi,
 } from '../../common/index.ts';
-import type { TextValue } from '@floway-dev/json-shared';
+import { isTextValueNonEmpty, type TextValue } from '@floway-dev/json-shared';
 import {
   geminiGenerateContentWantsImageOutput,
   hasGeminiGenerateContentInlineInputImages,
+  type GeminiGenerateContentContent,
   type GeminiGenerateContentPayload,
 } from '@floway-dev/protocols/gemini-generate-content';
 import type { UpstreamModel, UpstreamOptionValues } from '@floway-dev/upstream';
@@ -91,5 +92,48 @@ export const normalizeGeminiGenerateContentEmptyToolsToolChoice = <TText extends
       ...payload.toolConfig,
       functionCallingConfig: { mode: 'NONE' },
     },
+  };
+};
+
+const hasNonEmptyGeminiSystemInstruction = <TText extends TextValue>(
+  systemInstruction: GeminiGenerateContentPayload<TText>['systemInstruction'],
+): systemInstruction is GeminiGenerateContentContent<TText> => {
+  const parts = systemInstruction?.parts;
+  if (!parts?.length) return false;
+  return parts.some(part =>
+    part.text !== undefined
+      ? isTextValueNonEmpty(part.text) || Object.keys(part).length > 1
+      : Object.keys(part).length > 0);
+};
+
+export const applyGeminiGenerateContentRoleCompatibility = <TText extends TextValue = string>(
+  payload: GeminiGenerateContentPayload<TText>,
+  options: UpstreamOptionValues,
+): GeminiGenerateContentPayload<TText> => {
+  if (options.instructionRole !== 'user') return payload;
+
+  const { systemInstruction, contents } = payload;
+  const systemMessage = hasNonEmptyGeminiSystemInstruction(systemInstruction)
+    ? { ...systemInstruction, role: 'user' as const }
+    : undefined;
+  const first = contents[0];
+  const startsWithUser = first !== undefined && (first.role === undefined || first.role === 'user');
+  let mutatedContents = systemMessage !== undefined;
+  const rewritten = contents.map(content => {
+    if (content.role === 'system' || content.role === 'developer') {
+      mutatedContents = true;
+      return { ...content, role: 'user' as const };
+    }
+    return content;
+  });
+  const needsEmptySystemInstruction = systemMessage !== undefined || !startsWithUser;
+  if (systemMessage !== undefined) rewritten.unshift(systemMessage);
+  if (!mutatedContents && !needsEmptySystemInstruction) return payload;
+  return {
+    ...payload,
+    contents: rewritten,
+    ...(needsEmptySystemInstruction
+      ? { systemInstruction: { parts: [{ text: '' as TText }] } }
+      : {}),
   };
 };

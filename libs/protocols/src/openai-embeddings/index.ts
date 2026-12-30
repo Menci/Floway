@@ -1,3 +1,5 @@
+import type { MaybeRaw } from '@floway-dev/json-shared';
+
 export interface OpenAIEmbeddingsPayload {
   input?: unknown;
   [key: string]: unknown;
@@ -7,14 +9,14 @@ export interface OpenAIEmbeddingsPayload {
 // https://github.com/openai/openai-openapi/blob/a3276900e58b8b2a92e0cb087cd2e6e005f58458/openapi.yaml
 export interface OpenAIEmbedding {
   object: 'embedding';
-  index: number;
-  embedding: number[] | string;
+  index: MaybeRaw<number>;
+  embedding: MaybeRaw<number>[] | string;
   [key: string]: unknown;
 }
 
 export interface OpenAIEmbeddingsUsage {
-  prompt_tokens: number;
-  total_tokens: number;
+  prompt_tokens: MaybeRaw<number>;
+  total_tokens: MaybeRaw<number>;
   [key: string]: unknown;
 }
 

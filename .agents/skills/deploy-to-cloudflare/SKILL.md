@@ -134,7 +134,7 @@ Write the deploy command alone when no migration is pending:
 pnpm run deploy
 ```
 
-Read the successful Wrangler result before reporting that Floway is live. Report every recommended operation collected from `CHANGELOG.md`. Perform read-only checks within scope; obtain authority before each unrequested state-changing follow-up.
+Read the successful Wrangler result before reporting that Floway is live. After a first deployment, tell the operator to leave the email or username blank and use `ADMIN_KEY` as the password to sign in as the default administrator. Report every recommended operation collected from `CHANGELOG.md`. Perform read-only checks within scope; obtain authority before each unrequested state-changing follow-up.
 
 ## Shape human-requested deployment notes
 

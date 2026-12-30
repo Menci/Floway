@@ -142,6 +142,10 @@ const effectiveGenerationForIntersection = (
   if (ruleReasoning.effort !== undefined) delete reasoning.effort;
   if (ruleReasoning.budget_tokens !== undefined) delete reasoning.budget_tokens;
   if (ruleReasoning.adaptive === true) delete reasoning.adaptive;
+  if (reasoning.effort === undefined && reasoning.budget_tokens === undefined && reasoning.adaptive !== true) {
+    const { reasoning: _dropped, ...rest } = generation;
+    return Object.keys(rest).length > 0 ? rest : undefined;
+  }
 
   return { ...generation, reasoning };
 };
@@ -173,15 +177,20 @@ const intersectReasoning = (
   });
   if (budgetTokens !== undefined) result.budget_tokens = budgetTokens;
 
-  // adaptive / mandatory are `true | undefined` — the intersectField gate
+  // adaptive / can_disable are `true | undefined` — the intersectField gate
   // already drops the field the moment any target leaves it undeclared, so
   // the merge just re-yields `true`.
   const adaptive = intersectField(rs, r => r.adaptive, () => true as const);
   if (adaptive !== undefined) result.adaptive = adaptive;
-  const mandatory = intersectField(rs, r => r.mandatory, () => true as const);
-  if (mandatory !== undefined) result.mandatory = mandatory;
 
-  return Object.keys(result).length > 0 ? result : undefined;
+  if (result.effort === undefined && result.budget_tokens === undefined && result.adaptive === undefined) {
+    return undefined;
+  }
+
+  const canDisable = intersectField(rs, r => r.can_disable, () => true as const);
+  if (canDisable !== undefined) result.can_disable = canDisable;
+
+  return result;
 };
 
 const intersectGeneration = (generations: readonly GenerationModelInfo[]): GenerationModelInfo | undefined => {

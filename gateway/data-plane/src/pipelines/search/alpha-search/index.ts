@@ -1,6 +1,7 @@
 import {
   createDispatchUpstreamStage,
   createEncodeProtocolResponseStage,
+  createRetainOnClientDisconnectStage,
   defineHttpRoute,
   encodeHttpStage,
   GATEWAY_CORE_RESPONSE,
@@ -40,6 +41,7 @@ const alphaSearchPassthroughBranch = compose({
   stages: [
     prepareAlphaSearchPassthroughStage,
     runFailoverStage,
+    createRetainOnClientDisconnectStage('alphaSearch'),
     createDispatchUpstreamStage('alphaSearch', {
       unsupportedUpstreamError: openaiUnsupportedUpstreamError('alphaSearch'),
     }),

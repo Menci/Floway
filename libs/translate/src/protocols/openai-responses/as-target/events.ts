@@ -7,6 +7,7 @@ import { TextCoordinateIndex } from '../../../shared/text-coordinate-index.ts';
 import { toOpenAIResponsesInputAssistantTurn, type OpenAIResponsesItemState, type OpenAIResponsesOutputAssistantTurnState } from './assistant-turn.ts';
 import { openaiResponsesErrorFromEvent, openaiResponsesErrorFromFailed } from './error.ts';
 import { usageToIR } from './usage.ts';
+import { isRawNumber, readSafeJsonInteger, requireNonNegativeSafeJsonInteger } from '@floway-dev/json-shared';
 import type { ProtocolFrame } from '@floway-dev/protocols/common';
 import {
   createOpenAIResponsesEventAccumulator,
@@ -77,6 +78,7 @@ type ResponsesItemState = ResponsesItemStateBase & (
 
 const deepEqual = (left: unknown, right: unknown): boolean => {
   if (Object.is(left, right)) return true;
+  if (isRawNumber(left) || isRawNumber(right)) return isRawNumber(left) && isRawNumber(right) && left.rawJSON === right.rawJSON;
   if (left === null || right === null || typeof left !== 'object' || typeof right !== 'object') return false;
   if (Array.isArray(left) || Array.isArray(right)) {
     return Array.isArray(left) && Array.isArray(right) && left.length === right.length && left.every((value, index) => deepEqual(value, right[index]));
@@ -96,6 +98,9 @@ const closedSnapshotEqual = (left: OpenAIResponsesOutputItemEx, right: OpenAIRes
   return deepEqual(leftSnapshot, rightSnapshot);
 };
 
+const requireNonNegativeIndex = (label: string, value: unknown): number =>
+  requireNonNegativeSafeJsonInteger(value, `Responses ${label}`);
+
 const annotationToIR = (coordinateIndex: () => TextCoordinateIndex, annotation: OpenAIResponsesAnnotation): IROutputSourceCitation | undefined => {
   if (annotation.type === 'url_citation') {
     return {
@@ -103,7 +108,10 @@ const annotationToIR = (coordinateIndex: () => TextCoordinateIndex, annotation: 
       source_kind: 'url',
       source: annotation.url,
       source_label: annotation.title,
-      output_text_range: coordinateIndex().codePointRangeToUTF16(annotation.start_index, annotation.end_index),
+      output_text_range: coordinateIndex().codePointRangeToUTF16(
+        requireNonNegativeIndex('start_index', annotation.start_index),
+        requireNonNegativeIndex('end_index', annotation.end_index),
+      ),
     };
   }
   if (annotation.type === 'file_citation') {
@@ -115,7 +123,10 @@ const annotationToIR = (coordinateIndex: () => TextCoordinateIndex, annotation: 
       source_kind: 'document',
       source: annotation.file_id,
       source_label: annotation.filename,
-      output_text_range: coordinateIndex().codePointRangeToUTF16(annotation.start_index, annotation.end_index),
+      output_text_range: coordinateIndex().codePointRangeToUTF16(
+        requireNonNegativeIndex('start_index', annotation.start_index),
+        requireNonNegativeIndex('end_index', annotation.end_index),
+      ),
     };
   }
   if (annotation.type === 'file_path') return { type: 'source_citation', source_kind: 'document', source: annotation.file_id };
@@ -173,15 +184,7 @@ export const readOpenAIResponsesEvents = async function* (
     if (response.usage != null) ir.usage(usageToIR(response.usage));
   };
 
-  const requireOutputIndex = (value: unknown): number => {
-    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
-      throw new RangeError(`Responses output_index must be a nonnegative safe integer: ${String(value)}`);
-    }
-    return value;
-  };
-
   const openItem = (outputIndex: number, item: OpenAIResponsesOutputItemEx): ResponsesItemState => {
-    outputIndex = requireOutputIndex(outputIndex);
     if (items.has(outputIndex)) throw new Error(`Duplicate Responses output_item.added at index ${outputIndex}`);
     const id = itemId(item);
     if (typeof id !== 'string') throw new TypeError('Responses output items require an id');
@@ -211,7 +214,6 @@ export const readOpenAIResponsesEvents = async function* (
   };
 
   const requireItem = (outputIndex: number): ResponsesItemState => {
-    outputIndex = requireOutputIndex(outputIndex);
     const item = items.get(outputIndex);
     if (item === undefined) throw new Error(`Responses event arrived before its output item at index ${outputIndex}`);
     if (item.closed) throw new Error(`Responses event arrived after output item ${outputIndex} closed`);
@@ -418,7 +420,6 @@ export const readOpenAIResponsesEvents = async function* (
     nativeIndex: number,
     annotation: OpenAIResponsesAnnotation | null,
   ): void => {
-    if (!Number.isSafeInteger(nativeIndex) || nativeIndex < 0) throw new RangeError(`Responses annotation_index must be a nonnegative safe integer: ${nativeIndex}`);
     const converted = annotation === null ? undefined : annotationToIR(() => {
       part.coordinateIndex ??= TextCoordinateIndex.codePointsToUTF16(text);
       part.coordinateIndex.assertUTF16Length(text.length);
@@ -574,7 +575,8 @@ export const readOpenAIResponsesEvents = async function* (
       if (!started) {
         if (responseIdentity === undefined) throw new Error('Responses metadata did not establish response identity');
         ir.choice(0);
-        ir.event({ type: 'start', id: responseIdentity.id, ...(response.created_at === undefined ? {} : { created: response.created_at }) });
+        const created = readSafeJsonInteger(response.created_at);
+        ir.event({ type: 'start', id: responseIdentity.id, ...(created === undefined ? {} : { created }) });
         started = true;
       }
       if (['response.completed', 'response.incomplete', 'response.failed'].includes(e.type)) {
@@ -628,10 +630,10 @@ export const readOpenAIResponsesEvents = async function* (
         finished = true;
       }
     } else if (e.type === 'response.output_item.added') {
-      const state = openItem(e.output_index, e.item);
+      const state = openItem(requireNonNegativeIndex('output_index', e.output_index), e.item);
       reconcileItem(state, e.item);
     } else if (e.type === 'response.output_item.done') {
-      const state = requireItem(e.output_index);
+      const state = requireItem(requireNonNegativeIndex('output_index', e.output_index));
       reconcileItem(state, e.item);
       closeItem(state, e.item);
     } else if (e.type === 'response.audio.delta' || e.type === 'response.audio.transcript.delta') {
@@ -648,38 +650,42 @@ export const readOpenAIResponsesEvents = async function* (
     } else if (e.type === 'response.audio.done' || e.type === 'response.audio.transcript.done') {
       audioDone.add(e.type === 'response.audio.done' ? 'data' : 'transcript');
     } else if ('output_index' in e) {
-      const state = requireItem(e.output_index);
+      const state = requireItem(requireNonNegativeIndex('output_index', e.output_index));
       if (state.item !== undefined || state.type === 'reasoning') {
         if (e.type === 'response.content_part.added' || e.type === 'response.content_part.done') {
-          reconcilePart(state, e.content_index, e.part);
+          const contentIndex = requireNonNegativeIndex('content_index', e.content_index);
+          reconcilePart(state, contentIndex, e.part);
           if (e.type === 'response.content_part.done' && state.type === 'message') {
-            const part = state.parts.get(e.content_index);
+            const part = state.parts.get(contentIndex);
             if (part === undefined) throw new TypeError('Responses content part state is invalid');
             part.handle.end();
           }
         } else if (e.type === 'response.reasoning_summary_part.added' || e.type === 'response.reasoning_summary_part.done') {
-          reconcileAppend(ensureReasoningText(state, 'summary', e.summary_index), e.part.text);
+          reconcileAppend(ensureReasoningText(state, 'summary', requireNonNegativeIndex('summary_index', e.summary_index)), e.part.text);
         } else if (e.type === 'response.output_text.delta') {
-          const part = ensureOutputTextPart(state, e.content_index, []);
+          const contentIndex = requireNonNegativeIndex('content_index', e.content_index);
+          const part = ensureOutputTextPart(state, contentIndex, []);
           if (e.delta !== '') {
             appendTextAtom(part, e.delta);
             part.coordinateIndex?.append(e.delta);
             part.text += e.delta;
           }
-          if (e.logprobs !== undefined) appendLogprobs(state, e.content_index, part, e.logprobs);
+          if (e.logprobs !== undefined) appendLogprobs(state, contentIndex, part, e.logprobs);
         } else if (e.type === 'response.refusal.delta') {
-          const part = ensureRefusalPart(state, e.content_index);
+          const part = ensureRefusalPart(state, requireNonNegativeIndex('content_index', e.content_index));
           if (e.delta !== '') appendTextAtom(part, e.delta);
         } else if (e.type === 'response.output_text.done') {
-          const part = ensureOutputTextPart(state, e.content_index, []);
+          const contentIndex = requireNonNegativeIndex('content_index', e.content_index);
+          const part = ensureOutputTextPart(state, contentIndex, []);
           reconcilePartText(part, e.text);
-          if (e.logprobs !== undefined) reconcileLogprobs(state, e.content_index, part, e.logprobs);
+          if (e.logprobs !== undefined) reconcileLogprobs(state, contentIndex, part, e.logprobs);
         } else if (e.type === 'response.refusal.done') {
-          reconcileAppend(ensureRefusalPart(state, e.content_index), e.refusal);
+          reconcileAppend(ensureRefusalPart(state, requireNonNegativeIndex('content_index', e.content_index)), e.refusal);
         } else if (e.type === 'response.output_text.annotation.added') {
-          const part = state.parts.get(e.content_index);
+          const contentIndex = requireNonNegativeIndex('content_index', e.content_index);
+          const part = state.parts.get(contentIndex);
           if (part?.type !== 'output_text') throw new TypeError('Responses output-text annotation requires an output-text part');
-          reconcileAnnotation(part, part.text, e.annotation_index, e.annotation);
+          reconcileAnnotation(part, part.text, requireNonNegativeIndex('annotation_index', e.annotation_index), e.annotation);
         } else if (e.type === 'response.function_call_arguments.delta' || e.type === 'response.custom_tool_call_input.delta') {
           const target = ensureToolText(state);
           const field = e.type === 'response.function_call_arguments.delta' ? 'arguments' : 'input';
@@ -692,12 +698,18 @@ export const readOpenAIResponsesEvents = async function* (
           reconcileAppend(target, e.type === 'response.function_call_arguments.done' ? e.arguments : e.input);
         } else if (e.type === 'response.reasoning_summary_text.delta' || e.type === 'response.reasoning_text.delta' || e.type === 'response.reasoning.delta') {
           const summary = e.type === 'response.reasoning_summary_text.delta';
-          const index = e.type === 'response.reasoning_summary_text.delta' ? e.summary_index : e.content_index;
+          const index = requireNonNegativeIndex(
+            summary ? 'summary_index' : 'content_index',
+            e.type === 'response.reasoning_summary_text.delta' ? e.summary_index : e.content_index,
+          );
           const target = ensureReasoningText(state, summary ? 'summary' : 'content', index);
           if (e.delta !== '') appendTextAtom(target, e.delta);
         } else if (e.type === 'response.reasoning_summary_text.done' || e.type === 'response.reasoning_text.done' || e.type === 'response.reasoning.done') {
           const summary = e.type === 'response.reasoning_summary_text.done';
-          const index = e.type === 'response.reasoning_summary_text.done' ? e.summary_index : e.content_index;
+          const index = requireNonNegativeIndex(
+            summary ? 'summary_index' : 'content_index',
+            e.type === 'response.reasoning_summary_text.done' ? e.summary_index : e.content_index,
+          );
           reconcileAppend(ensureReasoningText(state, summary ? 'summary' : 'content', index), e.text);
         }
       }

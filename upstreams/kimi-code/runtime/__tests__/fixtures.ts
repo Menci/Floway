@@ -8,13 +8,36 @@ interface KimiCodeUsageData {
 
 export const RESET = '2026-11-20T00:00:00Z';
 export const config = { region: 'china', apiKey: 'sk-kimi-obviously-fake-test-key' } as const;
-export const usage = (legacy = false): KimiCodeUsageData => ({
-  limits: [{ window: { duration: 300, timeUnit: 'TIME_UNIT_MINUTE' }, detail: { limit: '100', remaining: '75', resetTime: RESET } }],
-  usages: legacy
-    ? { limit_5h: { used_ratio: 0.25, reset_time: RESET }, limit_7d: { used_ratio: '0.5', reset_time: RESET } }
-    : { limit_5h: { used_ratio: 0.25, reset_time: RESET }, limit_month_total: { used_ratio: '0.5', reset_time: RESET }, limit_month_code: { used_ratio: 0.2, reset_time: RESET } },
-  ...(legacy ? { usage: { limit: '100', used: '50', remaining: '50', resetTime: RESET }, booster_wallet: { balance: { amount: '10000000000', unit: 'UNIT_CURRENCY' }, monthlyUsed: { currency: 'CNY', priceInCents: '0' } } } : {}),
+
+const limits = [{ window: { duration: 300, timeUnit: 'TIME_UNIT_MINUTE' }, detail: { limit: '100', remaining: '75', resetTime: RESET } }];
+const weeklyCounter = { limit: '100', used: '50', remaining: '50', resetTime: RESET };
+
+export const usage = (): KimiCodeUsageData => ({
+  limits,
+  usages: {
+    limit_5h: { used_ratio: 0.25, reset_time: RESET },
+    limit_month_total: { used_ratio: '0.5', reset_time: RESET },
+    limit_month_code: { used_ratio: 0.2, reset_time: RESET },
+  },
 });
+
+export const weeklyUsage = (): KimiCodeUsageData => ({
+  limits,
+  usage: weeklyCounter,
+  usages: {
+    limit_5h: { used_ratio: 0.25, reset_time: RESET },
+    limit_7d: { used_ratio: '0.5', reset_time: RESET },
+  },
+});
+
+// Top-level `usage` weekly counters coexist with monthly ratio pools on the
+// wire; `usages.limit_7d` is omitted when the plan has no weekly pool.
+// https://github.com/MoonshotAI/kimi-code/issues/4116
+export const monthlyUsageWithWeeklyCounter = (): KimiCodeUsageData => ({
+  ...usage(),
+  usage: weeklyCounter,
+});
+
 export const profile = { user_id: 'fake-user', nickname: 'Test account', user_level_name: 'Ultra', goods_version: 2 };
 export const account: KimiCodeAccount = {
   userId: 'fake-user', globalId: null, nickname: 'Test account',

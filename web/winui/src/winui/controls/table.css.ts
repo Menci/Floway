@@ -118,6 +118,34 @@ export const tableCss = `
   overflow-wrap: anywhere;
 }
 
+/* Fluent's \`truncate\` prop puts \`overflow-x: hidden\` on the root, content and
+   main slots while leaving \`overflow-y\` at \`visible\`, which CSS Overflow 3
+   computes to \`overflow-y: auto\`. Whenever a fallback CJK glyph or a baseline-
+   shifted graphic exceeds the line box by even a pixel, Firefox paints a
+   vertical scroll bar over the trailing text and Chromium silently clips the
+   vertical overhang. Pairing \`overflow-x: clip\` with \`overflow-y: visible\`
+   keeps inline truncation independent of the block axis without establishing a
+   scroll container. Because \`overflow: clip\` does not clear flex automatic
+   minimum sizing the way \`overflow: hidden\` does, zero-specificity \`min-width:
+   0\` restores shrinking while still yielding to any caller-supplied minimum.
+   https://github.com/microsoft/fluentui/blob/4aa1084999a8c1ac7245724ad6c76210fe80acf6/packages/react-components/react-table/library/src/components/TableCellLayout/useTableCellLayoutStyles.styles.ts#L16-L37
+   https://drafts.csswg.org/css-overflow-3/#overflow-properties
+   https://drafts.csswg.org/css-flexbox-1/#min-size-auto */
+:where(
+  .fui-TableCellLayout[data-winui-truncate],
+  .fui-TableCellLayout[data-winui-truncate] > .fui-TableCellLayout__content,
+  .fui-TableCellLayout[data-winui-truncate] > .fui-TableCellLayout__content > .fui-TableCellLayout__main
+) {
+  min-width: 0;
+}
+
+.fui-TableCellLayout.fui-TableCellLayout[data-winui-truncate],
+.fui-TableCellLayout[data-winui-truncate] > .fui-TableCellLayout__content,
+.fui-TableCellLayout[data-winui-truncate] > .fui-TableCellLayout__content > .fui-TableCellLayout__main {
+  overflow-x: clip;
+  overflow-y: visible;
+}
+
 /* WinUI holds one foreground across normal, pointer-over and pressed.
    \`aria-sort\` is written exactly when the cell is sortable, which keeps this
    off the header cells that do not respond to a click.

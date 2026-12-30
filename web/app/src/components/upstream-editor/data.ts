@@ -6,6 +6,7 @@ import type {
   UpstreamRecord,
 } from '../../api/types';
 import { i18n } from '../../i18n';
+import { useBootstrapStore } from '../../stores/bootstrap-store';
 import { upstreamWebRegistry } from '../../upstreams';
 import type { UpstreamEditLevel } from '@floway-dev/gateway-access-control';
 import type { RuntimeInfo } from '@floway-dev/gateway-contracts';
@@ -80,33 +81,41 @@ export const upstreamDefaultNameFor = (kind: UpstreamKind): string => {
 // Proxy names are part of an upstream's readable configuration, so every
 // editor loads them; only changing the fallback list needs Full.
 export const loadEditorAux = async (upstreamId?: string): Promise<EditorAuxData> => {
-  const runtimePromise = callApi(() => api.api['runtime-info'].$get());
+  const bootstrapPromise = useBootstrapStore.getState().load();
   const result = upstreamId === undefined
     ? await callApi(() => api.api.proxies.$get())
     : await callApi(() => api.api['proxy-options'].$get({ query: { upstream_id: upstreamId } }));
   if (result.error) throw new Error(result.error.message);
   const proxies = result.data.map(proxy => ({ id: proxy.id, name: proxy.name }));
-  const runtime = await runtimePromise;
-  if (runtime.error) throw new Error(runtime.error.message);
+  const bootstrap = await bootstrapPromise;
+  if (bootstrap.error) throw new Error(bootstrap.error.message);
   return {
     proxies,
-    runtime: runtime.data,
+    runtime: bootstrap.data.runtime,
   };
 };
 
 export const isPluginConfigReadOnly = (record: UpstreamRecord): boolean =>
   record.pluginUnavailable === true || upstreamWebRegistry.isDegraded(record.kind);
 
-// Kinds whose catalog is exactly the operator's manual models, so there is no
-// upstream listing to fetch or a cache to report on.
-export const hasLocalManualCatalog = (record: UpstreamRecord): boolean =>
-  upstreamWebRegistry.get(record.kind).catalogMode === 'local-manual';
+// Whether this upstream kind and configuration fetches a remote model catalog.
+// Differs from `canFetchModelCatalog`, which also requires a persisted record
+// and filled connection fields (e.g. a non-empty base URL).
+export const fetchesRemoteCatalog = (
+  record: Pick<UpstreamRecord, 'kind' | 'pluginUnavailable'>,
+  config: unknown,
+): boolean => {
+  if (record.pluginUnavailable === true || upstreamWebRegistry.isDegraded(record.kind)) return false;
+  const registration = upstreamWebRegistry.find(record.kind);
+  if (registration === undefined || registration.catalogMode === 'local-manual') return false;
+  return registration.autoFetchEnabled === undefined ? true : registration.autoFetchEnabled(config);
+};
 
 // Whether a saved upstream has what it takes to fetch its model catalog.
 // Reads the edited config so typing a base URL or toggling fetch on a saved
 // upstream activates the Refresh action (which prompts to save first).
 export const canFetchModelCatalog = (record: UpstreamRecord, config: UpstreamEditorValues['config']): boolean => {
-  if (isPluginConfigReadOnly(record) || !isPersisted(record) || hasLocalManualCatalog(record)) return false;
+  if (!isPersisted(record) || !fetchesRemoteCatalog(record, config)) return false;
   const check = upstreamWebRegistry.get(record.kind).canFetchModelCatalog;
   return check === undefined ? true : check(config);
 };
@@ -154,6 +163,33 @@ const listingFailure = (error: { message: string; raw?: unknown }): ModelCatalog
     },
     modelsCache,
   };
+};
+
+// Saving an enabled upstream already schedules discovery. Read the stored
+// catalog until that job finishes, without competing with it for publication.
+export const waitForSavedModelCatalog = async (id: string, signal: AbortSignal): Promise<ModelCatalogFetch> => {
+  const deadline = AbortSignal.timeout(20_000);
+  const pending = AbortSignal.any([signal, deadline]);
+  for (let delay = 250; !pending.aborted; delay = Math.min(delay * 2, 2000)) {
+    await new Promise<void>(resolve => {
+      const finish = () => {
+        clearTimeout(timer);
+        pending.removeEventListener('abort', finish);
+        resolve();
+      };
+      const timer = setTimeout(finish, delay);
+      pending.addEventListener('abort', finish);
+    });
+    if (pending.aborted) break;
+    const result = await callApi(() => api.api.upstreams[':id'].$get({ param: { id } }, { init: { signal: pending } }));
+    if (pending.aborted) break;
+    if (result.error) return listingFailure(result.error);
+    const { cachedModels, modelsCache } = result.data;
+    if (modelsCache.lastError !== null || cachedModels !== null) {
+      return { discovered: cachedModels, modelsError: null, modelsCache };
+    }
+  }
+  return listingFailure({ message: i18n.t('models.editor.cacheWaitTimeout') });
 };
 
 export const fetchSavedModelCatalog = async (

@@ -1,4 +1,4 @@
-import { PersonRibbon24Regular } from '@fluentui/react-icons';
+import { CloudLink24Regular, PersonRibbon24Regular } from '@fluentui/react-icons';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useCallback, useMemo, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
@@ -7,9 +7,8 @@ import { z } from 'zod';
 import { api, callApi } from '../../api/client';
 import type { ControlPlaneUser } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
-import { UserGroupsField } from '../groups/field';
-import type { DirectoryGroupOption } from './directory';
-import { DialogShell, Input, OutcomeMessageBar, useOutcomeToasts, SettingsCard, SettingsSwitch, useDiscardGuard } from '@floway-dev/web-ui';
+import { GroupsCombobox, type GroupOption } from '../groups/field';
+import { DialogShell, Input, OutcomeMessageBar, useOutcomeToasts, SETTINGS_READOUT_MAX_WIDTH_CLASS, SettingsCard, SettingsSwitch, TruncationTooltip, useDiscardGuard } from '@floway-dev/web-ui';
 import {
   Button,
   DialogActions,
@@ -17,18 +16,23 @@ import {
   Field,
   MessageBar,
   MessageBarBody,
+  Text,
 } from '@floway-dev/web-winui';
+
+const EMAIL_MAX_LENGTH = 254;
+const emailFormat = z.email();
 
 interface UserFormValues {
   username: string;
+  email: string;
   password: string;
   isAdmin: boolean;
-  groupIds: string[];
+  groupIds: number[];
 }
 
 interface UserDialogCommonProps {
   actorId: number;
-  groups: readonly DirectoryGroupOption[];
+  groups: readonly GroupOption[];
   onOpenChange: (open: boolean) => void;
   open: boolean;
   onSaved: (userId?: number) => Promise<void>;
@@ -49,9 +53,13 @@ export function UserDialog(props: UserDialogProps) {
   const schema = useMemo(
     () => z.object({
       username: z.string().regex(/^[a-zA-Z0-9_.-]{1,64}$/, 'directory.users.validation.username'),
+      email: z.string().refine(value => {
+        const trimmed = value.trim();
+        return trimmed === '' || (trimmed.length <= EMAIL_MAX_LENGTH && emailFormat.safeParse(trimmed).success);
+      }, 'directory.users.validation.email'),
       password: z.string().max(1024, 'directory.users.validation.passwordMax'),
       isAdmin: z.boolean(),
-      groupIds: z.array(z.string()),
+      groupIds: z.array(z.number()),
     }).superRefine((value, ctx) => {
       if (mode === 'create' && !value.password) {
         ctx.addIssue({ code: 'custom', message: 'directory.users.validation.passwordRequired', path: ['password'] });
@@ -76,21 +84,25 @@ export function UserDialog(props: UserDialogProps) {
     setError(null);
     try {
       const username = form.username.trim();
+      const trimmedEmail = form.email.trim().toLowerCase();
+      const email = trimmedEmail === '' ? null : trimmedEmail;
       const handle = toasts.start(t(`directory.users.toast.${mode}.pending`, { username }));
       const result = props.mode === 'create'
         ? await callApi(() => api.api.users.$post({
             json: {
               username,
+              email,
               password: form.password,
               isAdmin: form.isAdmin,
-              groupIds: form.groupIds.map(Number),
+              groupIds: form.groupIds,
             },
           }))
         : await callApi(() => api.api.users[':id'].$patch({
             param: { id: String(props.user.id) }, json: {
               username,
+              email,
               ...(!adminLocked ? { isAdmin: form.isAdmin } : {}),
-              groupIds: form.groupIds.map(Number),
+              groupIds: form.groupIds,
             },
           }));
       if (result.error) {
@@ -114,7 +126,7 @@ export function UserDialog(props: UserDialogProps) {
         <DialogActions>
           <Button disabled={saving} onClick={requestClose}>{t('ui.cancel')}</Button>
           <Button appearance="primary" disabledFocusable={saving} type="submit">
-            {mode === 'create' ? t('directory.users.actions.create') : t('directory.users.actions.save')}
+            {mode === 'create' ? t('directory.users.actions.create') : t('ui.save')}
           </Button>
         </DialogActions>
       }
@@ -138,7 +150,40 @@ export function UserDialog(props: UserDialogProps) {
           </Field>
         )}
       />
-      <Controller control={control} name="groupIds" render={({ field }) => <UserGroupsField disabled={saving} groups={props.groups} onChange={field.onChange} value={field.value} />} />
+      <Controller
+        control={control}
+        name="email"
+        render={({ field }) => (
+          <Field
+            label={t('directory.users.form.email')}
+            validationMessage={errors.email?.message ? t(errors.email.message) : undefined}
+            validationState={errors.email ? 'error' : 'none'}
+          >
+            <Input {...field} autoComplete="off" disabled={saving} placeholder={t('directory.users.form.emailPlaceholder')} spellCheck={false} type="email" />
+          </Field>
+        )}
+      />
+      <Controller
+        control={control}
+        name="groupIds"
+        render={({ field }) => {
+          const groupsLabel = t('directory.users.table.groups');
+          return (
+            <Field label={groupsLabel}>
+              <GroupsCombobox
+                allSelectedMessage={t('directory.groups.allJoined')}
+                disabled={saving}
+                groups={props.groups}
+                label={groupsLabel}
+                onChange={field.onChange}
+                placeholder={t('directory.groups.searchJoin')}
+                removeLabel={name => t('directory.groups.actions.leave', { name })}
+                value={field.value}
+              />
+            </Field>
+          );
+        }}
+      />
       {mode === 'create' && (
         <Controller
           control={control}
@@ -152,6 +197,16 @@ export function UserDialog(props: UserDialogProps) {
               <Input {...field} autoComplete="new-password" disabled={saving} type="password" />
             </Field>
           )}
+        />
+      )}
+      {props.mode === 'edit' && props.user.externalIdentity !== null && (
+        <SettingsCard
+          action={<TruncationTooltip content={props.user.externalIdentity.providerUsername} relationship="label">
+            {ref => <Text block className={`text-fui-fg2 ${SETTINGS_READOUT_MAX_WIDTH_CLASS}`} font="monospace" ref={ref} size={200} truncate wrap={false}>{props.user.externalIdentity!.providerUsername}</Text>}
+          </TruncationTooltip>}
+          description={t('directory.users.form.singleSignOnDescription')}
+          header={t('directory.users.form.singleSignOn')}
+          icon={<CloudLink24Regular />}
         />
       )}
       <SettingsCard
@@ -180,8 +235,9 @@ export function UserDialog(props: UserDialogProps) {
 const userFormDefaults = (user: ControlPlaneUser | null, groupIds: readonly number[]): UserFormValues => {
   return {
     username: user?.username ?? '',
+    email: user?.email ?? '',
     password: '',
     isAdmin: user?.isAdmin ?? false,
-    groupIds: groupIds.map(String),
+    groupIds: [...groupIds],
   };
 };

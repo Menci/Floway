@@ -43,6 +43,10 @@ const EDITOR_PLUGIN_VERSION = `copilot-chat/${COPILOT_VERSION}`;
 export const USER_AGENT = `GitHubCopilotChat/${COPILOT_VERSION}`;
 const COPILOT_API_VERSION = '2026-06-01';
 const GITHUB_API_VERSION = '2025-04-01';
+// Published GitHub REST API version for public REST endpoints like `GET /user`.
+// https://docs.github.com/en/rest/about-the-rest-api/api-versions
+// https://github.com/caozhiyuan/copilot-api/blob/b16e01909e747b5ad49ce38137a6c1453e0052a6/src/lib/api-config.ts#L197-L211
+const GITHUB_REST_API_VERSION = '2022-11-28';
 
 // User-agent VSCode Copilot Chat sends on its Claude Code SDK proxy path.
 // Bump alongside COPILOT_VERSION when caozhiyuan/copilot-api upgrades it
@@ -427,14 +431,29 @@ export const buildCopilotModelAccessHeaders = (token: string): [string, string][
 // exchange and /copilot_internal/user.
 // VSCode Copilot Chat (and caozhiyuan/copilot-api) deliberately omit editor-*
 // here: those headers belong on the copilot data plane, not on the GitHub
-// management plane. x-github-api-version uses GitHub's REST date, distinct
-// from the Copilot data-plane version above.
+// management plane.
 export function githubHeaders(githubToken: string): Record<string, string> {
   return {
     authorization: `token ${githubToken}`,
     accept: 'application/json',
     'user-agent': USER_AGENT,
     'x-github-api-version': GITHUB_API_VERSION,
+    'x-vscode-user-agent-library-version': 'electron-fetch',
+  };
+}
+
+// Headers for standard GitHub REST API calls (`GET /user`). Public GitHub REST
+// endpoints strictly validate `x-github-api-version` against GitHub's published
+// REST API dates (`2022-11-28` / `2026-03-10`) and reject Copilot's internal
+// `2025-04-01` date with HTTP 400. Mirrors `githubUserHeaders` in
+// caozhiyuan/copilot-api:
+//   https://github.com/caozhiyuan/copilot-api/blob/b16e01909e747b5ad49ce38137a6c1453e0052a6/src/lib/api-config.ts#L197-L211
+export function githubUserHeaders(githubToken: string): Record<string, string> {
+  return {
+    accept: 'application/vnd.github+json',
+    authorization: `token ${githubToken}`,
+    'user-agent': USER_AGENT,
+    'x-github-api-version': GITHUB_REST_API_VERSION,
     'x-vscode-user-agent-library-version': 'electron-fetch',
   };
 }

@@ -25,6 +25,7 @@ import { partitionOpenAIResponsesTurns, type OpenAIResponsesConversationTurn } f
 import { rejectProgramCaller, rejectProgrammaticOpenAIResponsesPayload } from './programmatic-tooling.ts';
 import type { OpenAIResponsesSourceAssistantTurn } from './round-trip.ts';
 import {
+  isJsonObject,
   isLazyText,
   isTextValue,
   isTextValueNonEmpty,
@@ -53,6 +54,12 @@ const fileMedia = (part: Extract<OpenAIResponsesInputContent<TextValue>, { type:
   throw new TranslateInputException('An OpenAI Responses input_file requires file_id, file_url, or file_data.');
 };
 
+const audioMedia = (part: Extract<OpenAIResponsesInputContent<TextValue>, { type: 'input_audio' }>): IRInputMedia => {
+  if (isTextValue(part.audio_url) && part.file_id === undefined) return { source_kind: 'url', url: part.audio_url };
+  if (typeof part.file_id === 'string' && part.audio_url === undefined) return { source_kind: 'file', file_id: part.file_id };
+  throw new TranslateInputException('An OpenAI Responses input_audio requires audio_url or file_id.');
+};
+
 const userContentPart = (part: OpenAIResponsesInputContent<TextValue>): IRInputUserContentPart => {
   switch (part.type) {
   case 'input_text':
@@ -65,7 +72,7 @@ const userContentPart = (part: OpenAIResponsesInputContent<TextValue>): IRInputU
   case 'input_file':
     return { type: 'file', file: fileMedia(part), ...(typeof part.filename === 'string' ? { filename: part.filename } : {}) };
   case 'input_audio':
-    throw new TranslateInputException('Codex input_audio references require a native OpenAI Responses upstream.');
+    return { type: 'audio', audio: audioMedia(part) };
   }
 };
 
@@ -97,14 +104,25 @@ const assistantContent = (message: Extract<OpenAIResponsesInputMessage<TextValue
 const toolResultContent = (output: TextValue | readonly OpenAIResponsesInputContent<TextValue>[]): TextValue | readonly IRInputToolResultContentPart[] => isTextValue(output)
   ? output
   : output.map(part => {
-      if (part.type === 'input_audio') throw new TranslateInputException('Codex input_audio tool outputs require a native OpenAI Responses upstream.');
+      if (part.type === 'input_audio') return { type: 'audio' as const, audio: audioMedia(part) };
       if (part.type === 'input_image') return { type: 'image' as const, image: imageMedia(part), ...(part.detail == null ? {} : { detail: part.detail }) };
       if (part.type === 'input_file') return { type: 'file' as const, file: fileMedia(part), ...(typeof part.filename === 'string' ? { filename: part.filename } : {}) };
       return { type: 'text' as const, text: part.text };
     });
 
+const redactLazyTextForDisplay = (value: unknown): unknown => {
+  if (isLazyText(value)) return '<lazy-text>';
+  if (Array.isArray(value)) return value.map(redactLazyTextForDisplay);
+  if (!isJsonObject(value)) return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    out[key] = redactLazyTextForDisplay(entry);
+  }
+  return out;
+};
+
 const unsupportedItem = (item: CanonicalOpenAIResponsesInputItem<TextValue>): never => {
-  const rendered = JSON.stringify(item, (_key, value: unknown) => (isLazyText(value) ? '<lazy-text>' : value));
+  const rendered = JSON.stringify(redactLazyTextForDisplay(item));
   throw new TranslateInputException(`Invalid input item: ${rendered}`);
 };
 

@@ -6,13 +6,13 @@ import { appendEmittedField, appendReadField, collectEmittedFieldPlacements, cre
 import { referenceAssistantTurn } from '../../../src/round-trip/reference/reference-selection.ts';
 import { restoreAssistantTurn } from '../../../src/round-trip/reference/restore.ts';
 import { ContentReference } from '../../../src/round-trip/reference/types.ts';
-import { rawJSON } from '../../../src/shared/json/raw-json.ts';
+import { rawJsonNumber } from '@floway-dev/json-shared';
 
 it.each<{ input: IRJSONObject; referenced: boolean }>([
   { input: { x: 1 }, referenced: false },
   { input: { text: 'Native tool arguments. '.repeat(8) }, referenced: true },
-  { input: { amount: rawJSON.rawJSON('1.2300e+400') }, referenced: false },
-  { input: { amount: rawJSON.rawJSON(`1e${'9'.repeat(80)}`) }, referenced: true },
+  { input: { amount: rawJsonNumber('1.2300e+400') }, referenced: false },
+  { input: { amount: rawJsonNumber(`1e${'9'.repeat(80)}`) }, referenced: true },
 ])('selects JSON references with a codec-independent semantic budget: %j', async ({ input, referenced }) => {
   const builder = createReferenceBuilder();
   const field = createReadFieldState('json');

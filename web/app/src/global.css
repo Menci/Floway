@@ -119,23 +119,47 @@
 
 @unocss;
 
-/* The 28 and its 16 at the narrow step transcribe nothing and are ours. The
-   panel inset is the 16 both of WinUI's nearest surfaces state: SettingsCard's
-   padding
-   (https://github.com/CommunityToolkit/Windows/blob/c076d3dd722e43204ffbeb16057090f8498c8166/components/SettingsControls/src/SettingsCard/SettingsCard.xaml#L99)
-   and Expander's ContentPadding
-   (https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/Expander/Expander_themeresources.xaml#L86).
-   Neither scales its inset to what it holds, so a panel takes the same measure
-   whatever is inside it, and it does not step down with the page inset: 16 is
-   already the tightest measure WinUI states. */
+/* Frameless Windows 11 Settings canvas margins on the 4px grid:
+   - Right inset & pane gap (`--floway-page-inset`): 24px (matching Windows 11
+     Settings' 24px right margin on L1/L2 pages and stepping to 16px <= 680px).
+   - Leading inset beside the desktop sidebar (`--floway-page-inset-start`):
+     16px. Because a frameless Mica canvas merges the sidebar's 16px trailing
+     padding with the content's leading inset, 16 + 16 = 32px matches Windows 11
+     Settings' ~30px total visual gap between nav pills and content cards in
+     both expanded and collapsed rail states (stepping back to symmetric 24px
+     once the sidebar hides at <= 900px, and 16px <= 680px).
+   - Panel inset (`--floway-panel-inset`): 16px from SettingsCard's padding
+     (https://github.com/CommunityToolkit/Windows/blob/c076d3dd722e43204ffbeb16057090f8498c8166/components/SettingsControls/src/SettingsCard/SettingsCard.xaml#L99)
+     and Expander's ContentPadding
+     (https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/Expander/Expander_themeresources.xaml#L86). */
 :root {
-  --floway-page-inset: 28px;
+  --floway-page-inset: 24px;
+  --floway-page-inset-start: 16px;
   --floway-panel-inset: 16px;
+}
+
+@media (max-width: 900px) {
+  :root {
+    --floway-page-inset-start: var(--floway-page-inset);
+  }
 }
 
 @media (max-width: 680px) {
   :root {
     --floway-page-inset: 16px;
+  }
+}
+
+/* Routes that omit PageHeader leave the pinned header host empty and hidden;
+   restore full top breathing room so scroll content never sits 3px below the
+   viewport top edge. */
+[data-dashboard-content]:has(> [data-dashboard-header]:empty) [data-dashboard-scroll-inner] {
+  padding-top: 24px;
+}
+
+@media (max-width: 680px) {
+  [data-dashboard-content]:has(> [data-dashboard-header]:empty) [data-dashboard-scroll-inner] {
+    padding-top: 16px;
   }
 }
 

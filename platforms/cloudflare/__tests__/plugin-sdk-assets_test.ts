@@ -21,7 +21,7 @@ const trackedResponse = (
 };
 
 describe('createCloudflarePluginSdkAssetStore', () => {
-  test('reads bundled SDK assets from ASSETS binding, cancels unread streams on 404/5xx/HTML fallback, and blocks unsafe paths', async () => {
+  test('reads bundled SDK assets from ASSETS binding, cancels unread streams on 404/5xx, and blocks unsafe paths', async () => {
     const requestedUrls: string[] = [];
     const canceledPaths: string[] = [];
     const assets: AssetsFetcher = {
@@ -45,13 +45,6 @@ describe('createCloudflarePluginSdkAssetStore', () => {
             status: 200,
             headers: { 'content-type': 'application/gzip' },
           });
-        }
-        if (url === 'https://assets.internal/api/plugins/sdk/missing.json') {
-          return trackedResponse(
-            '<!doctype html><html><body>SPA</body></html>',
-            { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } },
-            () => canceledPaths.push('html-fallback'),
-          );
         }
         if (url === 'https://assets.internal/api/plugins/sdk/broken.json') {
           return trackedResponse(
@@ -79,7 +72,6 @@ describe('createCloudflarePluginSdkAssetStore', () => {
     const dotted = await store.readAsset('tarballs/foo..bar.tgz');
     expect(dotted).toEqual(new Uint8Array([0x01, 0x02]));
 
-    expect(await store.readAsset('missing.json')).toBeNull();
     expect(await store.readAsset('gone.json')).toBeNull();
     await expect(store.readAsset('broken.json')).rejects.toThrow(/HTTP 503/);
 
@@ -92,12 +84,11 @@ describe('createCloudflarePluginSdkAssetStore', () => {
     expect(await store.readAsset('meta.json#frag')).toBeNull();
     expect(await store.readAsset('meta.json\0.txt')).toBeNull();
 
-    expect(canceledPaths).toEqual(['html-fallback', 'http-404', 'http-503']);
+    expect(canceledPaths).toEqual(['http-404', 'http-503']);
     expect(requestedUrls).toEqual([
       'https://assets.internal/api/plugins/sdk/meta.json',
       'https://assets.internal/api/plugins/sdk/tarballs/floway-plugin-sdk-abcd1234-00112233.tgz',
       'https://assets.internal/api/plugins/sdk/tarballs/foo..bar.tgz',
-      'https://assets.internal/api/plugins/sdk/missing.json',
       'https://assets.internal/api/plugins/sdk/gone.json',
       'https://assets.internal/api/plugins/sdk/broken.json',
     ]);
