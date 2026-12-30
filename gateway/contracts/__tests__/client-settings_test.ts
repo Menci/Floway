@@ -7,13 +7,13 @@ import {
   OPENAI_RESPONSES_RETENTION_STEP_SECONDS,
   STREAMING_HTTP_PROTOCOLS,
   isOpenAIResponsesRetentionSeconds,
-  isValidCodexAutoApprovalPattern,
-  matchCodexAutoApprovalModel,
+  isValidModelPattern,
+  matchModelPattern,
+  matchModelPatterns,
   normalizeClientSettingsOverrides,
   parseClientSettingsOverrides,
   parseStoredClientSettingsOverrides,
   resolveClientSettings,
-  selectCodexAutoApprovalModel,
   serializeClientSettingsOverrides,
 } from '../src/client-settings.ts';
 
@@ -38,6 +38,10 @@ describe('client settings resolution', () => {
     });
     expect(resolved.anthropicMessagesCacheTtl).toEqual({
       value: 'off',
+      source: 'default',
+    });
+    expect(resolved.anthropicMessagesSafeguardsModels).toEqual({
+      value: [],
       source: 'default',
     });
     expect(resolved.codexAutoApprovalModels).toEqual({
@@ -129,18 +133,21 @@ describe('client settings resolution', () => {
         streamItemSerialization: 'always',
         openaiResponsesPingKeepAlive: true,
         anthropicMessagesCacheTtl: '1h',
+        anthropicMessagesSafeguardsModels: ['claude-haiku-.*', 'decision-guard'],
         codexAutoApprovalModels: ['gpt-.*-luna', 'codex-auto-review'],
       },
       user: {
         openaiResponsesRetentionSeconds: 0,
         streamItemSerialization: 'auto',
         anthropicMessagesCacheTtl: 'off',
+        anthropicMessagesSafeguardsModels: ['decision-guard'],
         codexAutoApprovalModels: [],
       },
       key: {
         streamItemSerialization: 'always',
         openaiResponsesPingKeepAlive: false,
         anthropicMessagesCacheTtl: '5m',
+        anthropicMessagesSafeguardsModels: [],
       },
     });
     expect(resolved.randomizeUpstreams).toEqual({ value: true, source: 'global' });
@@ -148,6 +155,7 @@ describe('client settings resolution', () => {
     expect(resolved.streamItemSerialization).toEqual({ value: 'always', source: 'key' });
     expect(resolved.openaiResponsesPingKeepAlive).toEqual({ value: false, source: 'key' });
     expect(resolved.anthropicMessagesCacheTtl).toEqual({ value: '5m', source: 'key' });
+    expect(resolved.anthropicMessagesSafeguardsModels).toEqual({ value: [], source: 'key' });
     expect(resolved.codexAutoApprovalModels).toEqual({ value: [], source: 'user' });
   });
 });
@@ -210,9 +218,12 @@ describe('client settings parsing and serialization', () => {
     expect(() => parseClientSettingsOverrides({ anthropicMessagesCacheTtl: '30m' })).toThrow(TypeError);
     expect(() => parseClientSettingsOverrides({ codexAutoApprovalModels: 'codex-auto-review' })).toThrow(TypeError);
     for (const invalid of ['[', '', '   ', 'a)|(?:b']) {
-      expect(isValidCodexAutoApprovalPattern(invalid)).toBe(false);
+      expect(isValidModelPattern(invalid)).toBe(false);
       expect(() => parseClientSettingsOverrides({ codexAutoApprovalModels: ['valid', invalid] })).toThrow(TypeError);
     }
+    expect(() => parseClientSettingsOverrides({ anthropicMessagesSafeguardsModels: ['valid', '['] })).toThrow(TypeError);
+    expect(parseClientSettingsOverrides({ anthropicMessagesSafeguardsModels: [] })).toEqual({ anthropicMessagesSafeguardsModels: [] });
+    expect(serializeClientSettingsOverrides({ anthropicMessagesSafeguardsModels: [] })).toBe('{"anthropicMessagesSafeguardsModels":[]}');
     expect(parseClientSettingsOverrides({ codexAutoApprovalModels: [] })).toEqual({ codexAutoApprovalModels: [] });
     expect(serializeClientSettingsOverrides({ codexAutoApprovalModels: [] })).toBe('{"codexAutoApprovalModels":[]}');
     expect(() => parseClientSettingsOverrides({ earlyStreamResponse: { mode: 'all', value: 'yes' } })).toThrow(TypeError);
@@ -228,24 +239,34 @@ describe('client settings parsing and serialization', () => {
   });
 });
 
-describe('selectCodexAutoApprovalModel', () => {
+describe('matchModelPattern and matchModelPatterns', () => {
   test('uses pattern order first and catalog order to break ties', () => {
-    const slugs = ['general', 'approval-9', 'approval-2'];
-    expect(matchCodexAutoApprovalModel(slugs, ['missing', 'approval-\\d+', 'general'])).toEqual({
+    const modelIds = ['general', 'approval-9', 'approval-2'];
+    expect(matchModelPattern(modelIds, ['missing', 'approval-\\d+', 'general'])).toEqual({
       patternIndex: 1,
-      slug: 'approval-9',
+      modelId: 'approval-9',
     });
-    expect(selectCodexAutoApprovalModel(slugs, ['missing', 'approval-\\d+', 'general'])).toBe('approval-9');
-    expect(selectCodexAutoApprovalModel(['general', 'approval-2', 'approval-9'], ['approval-\\d+', 'general'])).toBe('approval-2');
-    expect(selectCodexAutoApprovalModel(slugs, ['general', 'approval-\\d+'])).toBe('general');
+    expect(matchModelPattern(['general', 'approval-2', 'approval-9'], ['approval-\\d+', 'general'])?.modelId).toBe('approval-2');
+    expect(matchModelPattern(modelIds, ['general', 'approval-\\d+'])?.modelId).toBe('general');
   });
 
-  test('matches the entire case-sensitive slug, including alternatives', () => {
-    const slugs = ['approval-v2', 'vendor/approver', 'Approver', 'approver'];
-    expect(selectCodexAutoApprovalModel(slugs, ['approval|approver'])).toBe('approver');
-    expect(selectCodexAutoApprovalModel(['vendor/codex-auto-review'], [DEFAULT_CODEX_AUTO_APPROVAL_PATTERN])).toBeNull();
-    expect(selectCodexAutoApprovalModel(['codex-auto-review'], [DEFAULT_CODEX_AUTO_APPROVAL_PATTERN])).toBe('codex-auto-review');
-    expect(selectCodexAutoApprovalModel([], ['.*'])).toBeNull();
-    expect(selectCodexAutoApprovalModel(slugs, [])).toBeNull();
+  test('matches the entire case-sensitive model ID, including alternatives', () => {
+    const modelIds = ['approval-v2', 'vendor/approver', 'Approver', 'approver'];
+    expect(matchModelPattern(modelIds, ['approval|approver'])?.modelId).toBe('approver');
+    expect(matchModelPattern(['vendor/codex-auto-review'], [DEFAULT_CODEX_AUTO_APPROVAL_PATTERN])).toBeNull();
+    expect(matchModelPattern(['codex-auto-review'], [DEFAULT_CODEX_AUTO_APPROVAL_PATTERN])?.modelId).toBe('codex-auto-review');
+    expect(matchModelPattern([], ['.*'])).toBeNull();
+    expect(matchModelPattern(modelIds, [])).toBeNull();
+  });
+
+  test('matchModelPatterns preserves pattern order, catalog order within each pattern, and deduplicates model IDs', () => {
+    const modelIds = ['claude-sonnet-4-6', 'claude-haiku-4-5', 'claude-haiku-3-5', 'decision-guard'];
+    expect(matchModelPatterns(modelIds, ['decision-.*', 'claude-haiku-.*', 'claude-.*'])).toEqual([
+      { patternIndex: 0, modelId: 'decision-guard' },
+      { patternIndex: 1, modelId: 'claude-haiku-4-5' },
+      { patternIndex: 1, modelId: 'claude-haiku-3-5' },
+      { patternIndex: 2, modelId: 'claude-sonnet-4-6' },
+    ]);
+    expect(matchModelPatterns(modelIds, [])).toEqual([]);
   });
 });

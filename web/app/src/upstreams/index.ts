@@ -37,6 +37,7 @@ import {
   upstreamVendorLocaleNamespace,
   upstreamWebRegistry,
   type AnyUpstreamWebRegistration,
+  type UpstreamTranslator,
 } from '@floway-dev/upstream-web';
 
 type ConfigSectionComponent = AnyUpstreamWebRegistration['ConfigSection'];
@@ -265,6 +266,34 @@ export const localizedUpstreamKindDescription = (
   kind: UpstreamKind,
   t: TFunction,
 ): string => localizedUpstreamKindField(kind, 'description', t, '');
+
+export const translateUpstreamKey = (
+  kind: UpstreamKind,
+  key: string,
+  options?: {
+    readonly t?: TFunction | undefined;
+    readonly values?: Readonly<Record<string, unknown>> | undefined;
+  },
+): string => {
+  const values = options?.values;
+  if (isNamespacedUpstreamKind(kind)) {
+    const nsOptions = { ...values, ns: upstreamVendorLocaleNamespace(kind) };
+    if (i18n.exists(key, nsOptions)) {
+      return i18n.t(key, nsOptions);
+    }
+  }
+  const translate = options?.t;
+  if (translate !== undefined) {
+    return values !== undefined ? translate(key, values) : translate(key);
+  }
+  return values !== undefined ? i18n.t(key, values) : i18n.t(key);
+};
+
+export const createUpstreamTranslator = (
+  kind: UpstreamKind,
+  t?: TFunction,
+): UpstreamTranslator =>
+  (key, values) => translateUpstreamKey(kind, key, { t, values });
 
 export const useUpstreamWebRegistrations = (): readonly AnyUpstreamWebRegistration[] =>
   useSyncExternalStore(subscribeRegistry, getRegistrationsSnapshot, getRegistrationsSnapshot);
