@@ -937,7 +937,7 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       markdownUrlTransform: '0fc3a3617f',
     },
     '@floway-dev/web-winui': {
-      '*': '9256bf5813',
+      '*': 'bfcb48291c',
       Accordion: 'b3bf1f3dea',
       AccordionHeader: 'd5a8c26a54',
       AccordionItem: '701845dcfb',
@@ -981,6 +981,7 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       List: '14b041102f',
       ListItem: '72f1d9d8b1',
       Menu: 'aba0250c9e',
+      MenuDivider: 'bd5ca3be7f',
       MenuItem: '09b22b9fac',
       MenuItemCheckbox: '794cd9ea89',
       MenuItemRadio: '705b1d254c',

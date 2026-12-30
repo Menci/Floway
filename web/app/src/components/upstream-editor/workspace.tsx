@@ -22,7 +22,12 @@ import { shapeForKind } from './endpoints';
 import { ModelDetail } from './model-detail';
 import { modelValidationIssues } from './model-validation';
 import { UpstreamOptionsEditor } from './options';
-import type { UpstreamModelConfig } from '@floway-dev/upstream-shared';
+import type { ModelOptionProfile } from './options-visibility';
+import {
+  kindForEndpoints,
+  type ModelEndpoints,
+  type UpstreamModelConfig,
+} from '@floway-dev/upstream-shared';
 import { useLocale } from '@floway-dev/web-i18n';
 import { dateTime, useEntryRewrite, useMediaQuery } from '@floway-dev/web-lib';
 import {
@@ -173,7 +178,31 @@ export function UpstreamWorkspace({
   const dangerText = useDangerTextClass();
   const { control, formState: { errors, submitCount }, getValues } = useFormContext<UpstreamEditorValues>();
   const editedConfig = useWatch({ control, name: 'config' });
+  const watchedManualModels = useWatch({ control, name: 'manualModels' });
   const optionDefaults = record.option_defaults === null ? null : (registration.optionDefaultsForConfig?.(editedConfig, record.option_defaults) ?? record.option_defaults);
+  const autoFetchCheck = registration.autoFetchEnabled;
+  const autoFetchEnabled = isPluginConfigReadOnly(record) || autoFetchCheck === undefined ? true : autoFetchCheck(editedConfig);
+  const upstreamModelProfiles = useMemo<readonly ModelOptionProfile[]>(() => {
+    const visibleDiscovered = autoFetchEnabled ? discovered : [];
+    const manualIds = new Set(watchedManualModels.map(m => m.upstreamModelId));
+    const effectiveModels = [
+      ...watchedManualModels,
+      ...visibleDiscovered.filter(m => !manualIds.has(m.upstreamModelId)),
+    ];
+    if (effectiveModels.length > 0) {
+      return effectiveModels.map(model => ({
+        kind: model.kind,
+        endpoints: model.endpoints,
+        ...(model.generation !== undefined ? { generation: model.generation } : {}),
+      }));
+    }
+    const rawConfig = editedConfig as { endpoints?: ModelEndpoints } | undefined;
+    if (rawConfig?.endpoints === undefined) return [];
+    return [{
+      kind: kindForEndpoints(rawConfig.endpoints),
+      endpoints: rawConfig.endpoints,
+    }];
+  }, [autoFetchEnabled, discovered, editedConfig, watchedManualModels]);
   const [params, setParams] = useSearchParams();
   const rewrite = useEntryRewrite();
   // The YAML text is a projection of the manual models — serialized on the way
@@ -292,7 +321,7 @@ export function UpstreamWorkspace({
                 {tab === 'models' ? <div className="grid gap-4">
                   {errors.manualModels?.message && <Text className={dangerText} role="alert" size={200}>{t(errors.manualModels.message)}</Text>}
                   {modelsWorkspace}
-                </div> : <Controller name="optionOverrides" render={({ field }) => <UpstreamOptionsEditor defaults={optionDefaults} readOnly={editLevel !== 'full'} value={field.value} onChange={field.onChange} />} />}
+                </div> : <Controller name="optionOverrides" render={({ field }) => <UpstreamOptionsEditor defaults={optionDefaults} modelProfiles={upstreamModelProfiles} readOnly={editLevel !== 'full'} value={field.value} onChange={field.onChange} />} />}
               </div>}
         </ScrollArea>}
   </section>;

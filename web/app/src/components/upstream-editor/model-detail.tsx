@@ -12,6 +12,7 @@ import { DecisionTargetEditor } from './decision-target-editor';
 import { endpointOptionsFor, generationEndpointKeysFor, modelKindsFor, shapeForKind } from './endpoints';
 import { type ModelValidationField, modelValidationIssues } from './model-validation';
 import { UpstreamOptionsEditor } from './options';
+import type { ModelOptionProfile } from './options-visibility';
 import { PricingEditor } from './pricing-editor';
 import { RerankTargetEditor } from './rerank-target-editor';
 import {
@@ -179,6 +180,11 @@ export function ModelDetail({
         defaults={optionDefaults ?? record.option_defaults}
         inherited={upstreamOptions}
         modelEfforts={row.config.generation?.reasoning?.effort?.supported}
+        modelProfiles={[{
+          kind: row.config.kind,
+          endpoints: row.config.endpoints,
+          ...(row.config.generation !== undefined ? { generation: row.config.generation } : {}),
+        }] satisfies readonly ModelOptionProfile[]}
         readOnly={fieldsReadOnly}
         value={row.config.optionOverrides ?? {}}
         onChange={optionOverrides => patch({ optionOverrides: Object.keys(optionOverrides).length === 0 ? undefined : optionOverrides })}

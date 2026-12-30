@@ -15,7 +15,6 @@ import {
   Divider as FluentDivider,
   EmptySwatch as FluentEmptySwatch,
   InlineDrawer as FluentInlineDrawer,
-  MenuDivider as FluentMenuDivider,
   MenuGroup as FluentMenuGroup,
   MenuGroupHeader as FluentMenuGroupHeader,
   NavCategory as FluentNavCategory,
@@ -67,7 +66,6 @@ export const DialogTrigger = FluentDialogTrigger;
 export const Divider = FluentDivider;
 export const EmptySwatch = FluentEmptySwatch;
 export const InlineDrawer = FluentInlineDrawer;
-export const MenuDivider = FluentMenuDivider;
 export const MenuGroup = FluentMenuGroup;
 export const MenuGroupHeader = FluentMenuGroupHeader;
 export const NavCategory = FluentNavCategory;

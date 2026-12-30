@@ -23,6 +23,7 @@ export {
   Label,
   List,
   ListItem,
+  MenuDivider,
   MenuList,
   MenuPopover,
   MenuTrigger,
