@@ -1,6 +1,6 @@
 # `@floway-dev/plugin-sdk`
 
-SDK, host ABI fingerprint generator, offline archive verifier, scaffolder, self-hosted SDK packager, and Vite 8 / Rolldown `.flwplg` bundler for Floway plugins (upstream integrations, models catalog transforms/formatters, scheduled jobs, control-plane extension routes, and detail-page panels).
+SDK, host ABI fingerprint generator, offline archive verifier, scaffolder, self-hosted SDK packager, and Vite 8 / Rolldown `.flwplg` bundler for Floway plugins (upstream integrations, custom model metadata enrichers, models catalog transforms/formatters, scheduled jobs, control-plane extension routes, and detail-page panels).
 
 ## Core Architectural Invariant
 
@@ -16,7 +16,7 @@ Every plugin entry (`src/server/index.ts`, `src/web/index.tsx`) must export a na
 
 - **`src/sdk/`** — plugin SDK core (independent of monorepo layout):
   - `config.ts`: `defineFlowayPlugin` and `floway.plugin.ts` validation composed from `pluginMetadataFields`.
-  - `context.ts`: `ServerPluginContext` (extending `UpstreamPluginContext` and `ModelsCatalogPluginContext`, both extending `PluginServerContext`, plus `registerScheduledJob` and `registerControlRoutes`) and `WebPluginContext` (extending `UpstreamWebPluginContext`, which extends `PluginBaseContext`, plus `registerPanel({ component, load? })`). Scheduled job handlers receive `ScheduledJobRunContext` (extending `PluginServerContext` with `signal` and `runtimeLocation`).
+  - `context.ts`: `ServerPluginContext` (extending `UpstreamPluginContext` and `ModelsCatalogPluginContext`, both extending `PluginServerContext`, plus `registerCustomModelMetadata`, `registerScheduledJob`, and `registerControlRoutes`) and `WebPluginContext` (extending `UpstreamWebPluginContext`, which extends `PluginBaseContext`, plus `registerPanel({ component, load? })`). Scheduled job handlers receive `ScheduledJobRunContext` (extending `PluginServerContext` with `signal` and `runtimeLocation`).
   - `factory-bundle-plugin.ts`: internal Vite 8 / Rolldown plugin (`createPluginFactoryBundler`) that bundles a plugin side (`server` or `web`) into a self-contained ES2022 factory module (`export default (__flowayImport) => ({ setup });`), externalizes only whitelisted host specifiers, rejects platform builtins (`node:*`, `cloudflare:*`, `bun:*`, `deno:*`, `workerd:*`) and non-whitelisted host packages/subpaths, captures exported names for `setup` validation, and audits emitted JS with `auditFactoryModuleSource`.
   - `builder.ts`: `buildPluginArchive` (`floway.plugin.ts` config builder), named `setup` export verification, UnoCSS scoped styling (omitting empty `web/style.css`), base64 SVG inlining, locale JSON compilation, manifest-ID-based stale `.flwplg` cleanup, and timezone-deterministic `fflate` ZIP packaging.
   - `checker.ts`: `checkPluginArchive` delegating archive unpacking and structural audit to `unpackAndAuditPluginArchive`, evaluating host ABI compatibility with disjoint `archiveError` and `diagnostics`, and `./dist/*.flwplg` auto-discovery.
@@ -144,6 +144,10 @@ import {
   updatePluginSdk,
   uploadPluginArchive,
   type CatalogUpstreamMeta,
+  type CustomAuthStyle,
+  type CustomModelMetadataContext,
+  type CustomModelMetadataEnricher,
+  type CustomModelMetadataEntry,
   type ModelsCatalogApiKey,
   type ModelsCatalogContribution,
   type ModelsCatalogEntry,
@@ -162,6 +166,7 @@ import {
   type PluginControlRoutesContributionInput,
   type PluginControlRoutesUser,
   type PluginControlRoutesVars,
+  type PluginCustomModelMetadataContribution,
   type PluginFileByteRange,
   type PluginFileEntry,
   type PluginFileMetadata,

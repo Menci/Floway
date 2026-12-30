@@ -11,6 +11,7 @@ import {
   type SetupOptions,
 } from '@floway-dev/gateway-runtime/testing';
 import { upstreamRegistry, type UpstreamRecord } from '@floway-dev/upstream';
+import { customModelMetadataRegistry } from '@floway-dev/upstream-custom';
 
 export * from '@floway-dev/gateway-runtime/testing';
 
@@ -40,6 +41,7 @@ const harness = createAppTestHarness({
   installDefaultMocks: false,
   onReset: () => {
     pluginManager.resetForTesting();
+    customModelMetadataRegistry.resetForTesting();
     upstreamRegistry.replaceAllForTesting(BUILTIN_UPSTREAM_REGISTRATIONS.map(registration => registration.runtime));
     resetCompiledDataPlaneForTesting();
     resetModelsCatalogRegistryForTesting();

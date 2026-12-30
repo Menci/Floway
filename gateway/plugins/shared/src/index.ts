@@ -4,6 +4,7 @@ export {
   collectRequiredHostContractTypes,
   computeServerCompatFingerprint,
   evaluateHostCompatSide,
+  hasDeclaredContribution,
   type HostCompatTable,
   type PluginCompatInput,
 } from './compat.ts';
@@ -51,6 +52,7 @@ export {
   type PluginControlRoutesAuthPolicy,
   type PluginControlRoutesContribution,
   type PluginControlRoutesContributionInput,
+  type PluginCustomModelMetadataContribution,
   type PluginHostCompat,
   type PluginInternalHostModules,
   type PluginManifest,

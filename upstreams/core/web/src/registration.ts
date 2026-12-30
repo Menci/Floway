@@ -91,6 +91,7 @@ export interface UpstreamWebRegistration<
     options: UpstreamMetricDisplayOptions,
   ) => UpstreamMetricDisplaySeries[];
   readonly metricLabelKeys?: readonly string[];
+  readonly preloadEditor?: (ctx: { readonly signal?: AbortSignal | undefined }) => Promise<void>;
   readonly ConfigSection: ComponentType<UpstreamConfigSectionProps<TRecord>>;
   readonly ApiPathsSection?: ComponentType<{ readonly readOnly: boolean }>;
 }

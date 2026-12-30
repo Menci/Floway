@@ -96,6 +96,7 @@ export {
   type PluginControlRoutesContributionInput,
   type PluginControlRoutesUser,
   type PluginControlRoutesVars,
+  type PluginCustomModelMetadataContribution,
   type PluginDiagnosticCode,
   type PluginDiagnosticItem,
   type PluginDiagnosticSeverity,
@@ -141,3 +142,9 @@ export {
   type PluginWebStatus,
   type ScheduledJobRunContext,
 } from '@floway-dev/gateway-plugins-shared';
+export type {
+  CustomAuthStyle,
+  CustomModelMetadataContext,
+  CustomModelMetadataEnricher,
+  CustomModelMetadataEntry,
+} from '@floway-dev/upstream-custom-shared';

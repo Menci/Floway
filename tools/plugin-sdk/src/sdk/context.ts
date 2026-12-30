@@ -9,6 +9,7 @@ import type {
   PluginScheduledJobHandler,
   PluginServerContext,
 } from '@floway-dev/gateway-plugins-shared';
+import type { CustomModelMetadataEnricher } from '@floway-dev/upstream-custom-shared';
 
 export interface PluginControlRoutesAppLike {
   readonly fetch: (request: Request) => Response | Promise<Response>;
@@ -26,6 +27,7 @@ export interface ModelsCatalogPluginContext extends PluginServerContext {
 
 export interface ServerPluginContext<TUpstreamRegistration = unknown>
   extends UpstreamPluginContext<TUpstreamRegistration>, ModelsCatalogPluginContext {
+  readonly registerCustomModelMetadata: (enricher: CustomModelMetadataEnricher) => void;
   readonly registerScheduledJob: (id: string, handler: PluginScheduledJobHandler) => void;
   readonly registerControlRoutes: (app: PluginControlRoutesAppLike) => void;
 }

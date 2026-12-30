@@ -347,9 +347,15 @@ importers:
       '@floway-dev/upstream-copilot-control-plane':
         specifier: workspace:*
         version: link:../../upstreams/copilot/control-plane
+      '@floway-dev/upstream-custom':
+        specifier: workspace:*
+        version: link:../../upstreams/custom/runtime
       '@floway-dev/upstream-custom-control-plane':
         specifier: workspace:*
         version: link:../../upstreams/custom/control-plane
+      '@floway-dev/upstream-custom-shared':
+        specifier: workspace:*
+        version: link:../../upstreams/custom/shared
       '@floway-dev/upstream-kimi-code-control-plane':
         specifier: workspace:*
         version: link:../../upstreams/kimi-code/control-plane
@@ -1158,6 +1164,9 @@ importers:
       '@floway-dev/gateway-data-plane':
         specifier: workspace:*
         version: link:../../gateway/data-plane
+      '@floway-dev/upstream-custom-shared':
+        specifier: workspace:*
+        version: link:../../upstreams/custom/shared
       '@types/node':
         specifier: ^26
         version: 26.6.12
@@ -1671,6 +1680,9 @@ importers:
       '@floway-dev/platform':
         specifier: workspace:*
         version: link:../../../libs/platform
+      '@floway-dev/plugin-contracts':
+        specifier: workspace:*
+        version: link:../../../libs/plugin-contracts
       '@floway-dev/pricing':
         specifier: workspace:*
         version: link:../../../libs/pricing
@@ -1790,6 +1802,9 @@ importers:
 
   upstreams/custom/control-plane:
     dependencies:
+      '@floway-dev/gateway-runtime':
+        specifier: workspace:*
+        version: link:../../../gateway/runtime
       '@floway-dev/upstream':
         specifier: workspace:*
         version: link:../../core/runtime
@@ -1802,6 +1817,9 @@ importers:
       '@floway-dev/upstream-shared':
         specifier: workspace:*
         version: link:../../core/shared
+      hono:
+        specifier: ^5.0.3
+        version: 5.0.3
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -1817,6 +1835,9 @@ importers:
       '@floway-dev/pipeline':
         specifier: workspace:*
         version: link:../../../libs/pipeline
+      '@floway-dev/plugin-contracts':
+        specifier: workspace:*
+        version: link:../../../libs/plugin-contracts
       '@floway-dev/pricing':
         specifier: workspace:*
         version: link:../../../libs/pricing
@@ -1842,12 +1863,18 @@ importers:
 
   upstreams/custom/shared:
     dependencies:
+      '@floway-dev/plugin-contracts':
+        specifier: workspace:*
+        version: link:../../../libs/plugin-contracts
       '@floway-dev/upstream-shared':
         specifier: workspace:*
         version: link:../../core/shared
 
   upstreams/custom/web:
     dependencies:
+      '@floway-dev/plugin-contracts':
+        specifier: workspace:*
+        version: link:../../../libs/plugin-contracts
       '@floway-dev/upstream-custom-shared':
         specifier: workspace:*
         version: link:../shared
@@ -1860,6 +1887,9 @@ importers:
       '@floway-dev/web-i18n':
         specifier: workspace:*
         version: link:../../../web/i18n
+      '@floway-dev/web-lib':
+        specifier: workspace:*
+        version: link:../../../web/lib
       '@floway-dev/web-ui':
         specifier: workspace:*
         version: link:../../../web/ui

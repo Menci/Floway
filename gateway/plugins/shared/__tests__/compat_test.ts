@@ -267,6 +267,24 @@ describe('host contract type registry & compatibility evaluation', () => {
     ]);
     expect(withUpstreamsWeb['@floway-dev/upstream-web']?.has('UpstreamWebRegistration')).toBe(true);
 
+    const withMetaServer = collectRequiredHostContractTypes('server', {
+      customModelMetadata: {},
+    });
+    expect(Object.keys(withMetaServer).sort()).toEqual([
+      '@floway-dev/gateway-plugins-shared',
+      '@floway-dev/upstream-custom-shared',
+    ]);
+    expect([...withMetaServer['@floway-dev/upstream-custom-shared']!].sort()).toEqual([
+      'CustomModelMetadataContext',
+      'CustomModelMetadataEnricher',
+      'CustomModelMetadataEntry',
+    ]);
+
+    const withMetaWeb = collectRequiredHostContractTypes('web', {
+      customModelMetadata: {},
+    });
+    expect(Object.keys(withMetaWeb)).toEqual(['@floway-dev/gateway-plugins-shared']);
+
     const withControlRoutesServer = collectRequiredHostContractTypes('server', {
       controlRoutes: { auth: 'admin' },
     });

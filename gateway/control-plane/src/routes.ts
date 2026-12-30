@@ -203,6 +203,8 @@ export const createControlPlaneRoutes = <const Registrations extends readonly An
       ),
     ),
     fullUpstreamActionError,
+    listPluginsWithContribution: contributionType =>
+      pluginManager.listServerPluginsWithContribution(getRepo(), contributionType),
   });
 
   return new Hono<{ Variables: AuthVars }>()

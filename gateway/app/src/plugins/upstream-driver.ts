@@ -44,6 +44,7 @@ const VALID_CATALOG_MODES: ReadonlySet<UpstreamCatalogMode> = new Set([
 
 const SMOKE_ROUTE_DEPS: UpstreamControlPlaneRouteDeps = {
   fullUpstreamActionError: () => Promise.reject(new Error('Route smoke test must not invoke fullUpstreamActionError during setup')),
+  listPluginsWithContribution: () => Promise.reject(new Error('Route smoke test must not invoke listPluginsWithContribution during setup')),
   saveUpstream: () => Promise.reject(new Error('Route smoke test must not invoke saveUpstream during setup')),
 };
 

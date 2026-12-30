@@ -320,9 +320,14 @@ export const ensureUpstreamKindsResolved = (kinds: readonly string[]): Promise<v
 export const ensureAllUpstreamPluginsLoaded = (): Promise<void> =>
   ensureAllContributionsLoaded('upstreams');
 
-export const preloadUpstreamKindEditor = (kind: string): Promise<void> => {
-  const preload = BUILTIN_EDITOR_PRELOADERS[kind];
-  return preload ? preload() : Promise.resolve();
+export const preloadUpstreamKindEditor = async (
+  kind: string,
+  signal?: AbortSignal,
+): Promise<void> => {
+  await Promise.all([
+    BUILTIN_EDITOR_PRELOADERS[kind]?.(),
+    upstreamWebRegistry.find(kind)?.preloadEditor?.({ signal }),
+  ]);
 };
 
 export const ensureUpstreamKindCreatable = async (kind: string): Promise<boolean> => {

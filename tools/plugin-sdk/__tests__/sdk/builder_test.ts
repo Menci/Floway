@@ -309,6 +309,30 @@ describe('buildPluginArchive & checkPluginArchive', () => {
     }
   }, 30_000);
 
+  test('parseFlowayPluginConfig rejects web-only customModelMetadata', () => {
+    let error: unknown;
+    try {
+      parseFlowayPluginConfig({
+        id: 'acme.meta',
+        name: 'Acme Meta',
+        version: '0.1.0',
+        contributions: {
+          customModelMetadata: {},
+        },
+        web: { entry: './src/web/index.tsx' },
+      });
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toMatchObject({
+      issues: [
+        expect.objectContaining({
+          path: ['contributions', 'customModelMetadata'],
+        }),
+      ],
+    });
+  });
+
   test('rejects missing named setup export (export default { setup }) offline', async () => {
     const root = mkdtempSync(join(tmpdir(), 'floway-builder-setup-check-'));
     try {

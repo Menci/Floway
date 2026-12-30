@@ -1935,7 +1935,7 @@ const zhHansCN = {
         version: '版本',
         author: '作者',
         description: '简介',
-        provides: '提供上游',
+        provides: '提供功能',
         usedBy: '引用上游',
         usedByNone: '无',
         issues: '问题',
@@ -1945,6 +1945,9 @@ const zhHansCN = {
         sectionActions: '操作',
         downloadDescription: '保存已安装的 `.flwplg` 插件包',
         uninstallUsedBy: '正被 {{upstreams}} 使用',
+      },
+      provides: {
+        customModelMetadata: '自定义上游模型元数据',
       },
       diagnostics: {
         errorCount_other: '{{count, number}} 个错误',

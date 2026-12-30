@@ -72,6 +72,8 @@ export const pluginUpstreamContributionSchema = z.object({
   overridesBuiltin: z.boolean().exactOptional(),
 }).strict();
 
+const pluginCustomModelMetadataContributionSchema = z.object({}).strict();
+
 const pluginControlRoutesAuthPolicySchema = z.enum(['admin', 'authenticated']);
 
 const pluginControlRoutesContributionSchema = z.object({
@@ -121,6 +123,7 @@ const pluginScheduledJobContributionSchema = z.object({
 
 const pluginContributionsSchema = z.object({
   upstreams: z.array(pluginUpstreamContributionSchema).exactOptional(),
+  customModelMetadata: pluginCustomModelMetadataContributionSchema.exactOptional(),
   modelsCatalog: pluginModelsCatalogContributionsSchema.exactOptional(),
   scheduledJobs: z.array(pluginScheduledJobContributionSchema)
     .min(1, 'contributions.scheduledJobs must contain at least one job when provided')
@@ -178,6 +181,7 @@ export const validatePluginContributions = (
     });
   }
   for (const [index, upstream] of (contributions.upstreams ?? []).entries()) {
+    if (!PLUGIN_CONTRIBUTION_ID_PATTERN.test(upstream.kind)) continue;
     if (upstream.overridesBuiltin === true) {
       if (!PLUGIN_CONTRIBUTION_SLUG_PATTERN.test(upstream.kind)) {
         ctx.addIssue({
@@ -208,6 +212,14 @@ export const validatePluginContributions = (
         });
       }
     }
+  }
+
+  if (contributions.customModelMetadata !== undefined && !entries.hasServer) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['contributions', 'customModelMetadata'],
+      message: 'contributions.customModelMetadata requires a server entry',
+    });
   }
 
   const scheduledJobs = contributions.scheduledJobs ?? [];
@@ -271,6 +283,7 @@ export interface PluginUpstreamContribution {
   readonly displayName: PluginLocalizedText;
   readonly overridesBuiltin?: boolean;
 }
+export type PluginCustomModelMetadataContribution = Readonly<Record<string, never>>;
 export type PluginControlRoutesAuthPolicy = 'admin' | 'authenticated';
 export interface PluginControlRoutesContribution {
   readonly auth: PluginControlRoutesAuthPolicy;
@@ -297,6 +310,7 @@ export interface PluginScheduledJobContribution {
 }
 export interface PluginContributions {
   readonly upstreams?: readonly PluginUpstreamContribution[];
+  readonly customModelMetadata?: PluginCustomModelMetadataContribution;
   readonly modelsCatalog?: PluginModelsCatalogContributions;
   readonly scheduledJobs?: readonly PluginScheduledJobContribution[];
   readonly controlRoutes?: PluginControlRoutesContribution;
@@ -304,6 +318,7 @@ export interface PluginContributions {
 }
 export interface PluginContributionsInput {
   readonly upstreams?: readonly PluginUpstreamContribution[];
+  readonly customModelMetadata?: PluginCustomModelMetadataContribution;
   readonly modelsCatalog?: PluginModelsCatalogContributions;
   readonly scheduledJobs?: readonly PluginScheduledJobContribution[];
   readonly controlRoutes?: PluginControlRoutesContributionInput;

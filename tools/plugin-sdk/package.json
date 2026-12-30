@@ -41,6 +41,7 @@
   },
   "devDependencies": {
     "@floway-dev/gateway-data-plane": "workspace:*",
+    "@floway-dev/upstream-custom-shared": "workspace:*",
     "@types/node": "^26"
   }
 }

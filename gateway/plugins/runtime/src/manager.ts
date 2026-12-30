@@ -26,6 +26,7 @@ import {
   computeServerCompatFingerprint,
   evaluateHostCompatSide,
   formatPluginArchiveFilename,
+  hasDeclaredContribution,
   HOST_COMPAT_TABLE,
   isValidPluginArchivePath,
   PLUGIN_ARCHIVE_EXTENSION,
@@ -33,6 +34,7 @@ import {
   type HostImportFn,
   type PluginDiagnosticItem,
   type PluginLeaseRequirements,
+  type PluginLocalizedText,
   type PluginManifest,
   type PluginRuntimeReport,
   type PluginServerContext,
@@ -84,6 +86,11 @@ export interface PluginManagerOptions {
 export interface InstallOrUpdatePluginResult {
   readonly report: PluginRuntimeReport;
   readonly created: boolean;
+}
+
+export interface PluginContributionSummary {
+  readonly id: string;
+  readonly name: PluginLocalizedText;
 }
 
 export type PluginWebAssetUrlBuilder = (
@@ -636,6 +643,41 @@ export class PluginManager {
     }
 
     return { plugins };
+  }
+
+  // Resolves enabled, server-compatible plugins declaring `contributionType`
+  // from cached or stored reports without activating standby plugins, while
+  // enforcing live manifest-schema, host-compatibility, and server-failure
+  // filtering.
+  async listServerPluginsWithContribution(
+    repo: Pick<Repo, 'plugins'>,
+    contributionType: string,
+  ): Promise<readonly PluginContributionSummary[]> {
+    const records = await repo.plugins.list();
+    this.reconcileStoredCachesAgainstRecords(records);
+
+    const plugins: PluginContributionSummary[] = [];
+    for (const record of records) {
+      if (!record.enabled) continue;
+      const cached = this.reports.get(record.id);
+      const report = cached !== undefined && cached.sha256 === record.sha256 && cached.enabled === record.enabled
+        ? cached
+        : buildStoredReport(record, this.hostCompatTable, [], this.getParsedStoredManifest(record));
+      const { manifest } = report;
+      if (
+        manifest?.server === undefined
+        || report.serverStatus === 'incompatible'
+        || report.serverStatus === 'failed'
+        || !hasDeclaredContribution(manifest.contributions, contributionType)
+      ) {
+        continue;
+      }
+      plugins.push({
+        id: report.id,
+        name: manifest.name,
+      });
+    }
+    return plugins;
   }
 
   async getEnabledManifest(

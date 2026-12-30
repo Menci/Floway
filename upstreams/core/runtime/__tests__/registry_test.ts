@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'vitest';
 
 import {
+  getUpstreamContributionRegistry,
   upstreamRegistry,
   type UpstreamOptionDefaults,
   type UpstreamRegistration,
@@ -134,5 +135,35 @@ describe('upstreamRegistry', () => {
     expect(upstreamRegistry.has('acme-ai')).toBe(false);
     expect(upstreamRegistry.getPluginOwner('acme-ai')).toBeNull();
     expect(upstreamRegistry.setPluginOverlay('plugin-b', [pluginAcme])).toBe(true);
+  });
+});
+
+describe('getUpstreamContributionRegistry', () => {
+  test('returns a shared singleton per namespace, isolates distinct namespaces, and rejects conflicts', () => {
+    expect(() => getUpstreamContributionRegistry('   ')).toThrow();
+
+    const nsA1 = getUpstreamContributionRegistry<{ tag: string }>('test-contrib-ns-a');
+    const nsA2 = getUpstreamContributionRegistry<{ tag: string }>('test-contrib-ns-a');
+    const nsB = getUpstreamContributionRegistry<{ tag: string }>('test-contrib-ns-b');
+    expect(nsA1).toBe(nsA2);
+    expect(nsA1).not.toBe(nsB);
+
+    try {
+      const valueOne = { tag: 'one' };
+      expect(nsA1.setPluginOverlay('plugin.a', [{ id: 'plugin.a:one', value: valueOne }])).toBe(true);
+      expect(nsA1.setPluginOverlay('plugin.a', [{ id: 'plugin.a:one', value: valueOne }])).toBe(false);
+      expect(nsA2.find('plugin.a:one')).toEqual({
+        pluginId: 'plugin.a',
+        id: 'plugin.a:one',
+        value: valueOne,
+      });
+      expect(nsB.find('plugin.a:one')).toBeUndefined();
+      expect(() => nsA2.setPluginOverlay('plugin.b', [{ id: 'plugin.a:one', value: { tag: 'hijack' } }])).toThrow();
+      expect(nsA2.clearPluginOverlay('plugin.a')).toBe(true);
+      expect(nsA1.find('plugin.a:one')).toBeUndefined();
+    } finally {
+      nsA1.resetForTesting();
+      nsB.resetForTesting();
+    }
   });
 });

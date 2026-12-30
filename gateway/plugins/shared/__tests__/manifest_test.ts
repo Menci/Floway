@@ -145,10 +145,15 @@ describe('parsePluginManifest', () => {
     expect(() => parsePluginManifest({ ...validManifest(), id: '-leading-dash' })).toThrow();
     expect(() => parsePluginManifest({ ...validManifest(), homepage: 'javascript:alert(1)' })).toThrow();
 
-    expect(() => parsePluginManifest({
+    const badKindResult = pluginManifestSchema.safeParse({
       ...validManifest(),
       contributions: { upstreams: [{ kind: 'Bad_Kind', displayName: 'Bad' }] },
-    })).toThrow();
+    });
+    expect(badKindResult.success).toBe(false);
+    if (!badKindResult.success) {
+      expect(badKindResult.error.issues).toHaveLength(1);
+      expect(badKindResult.error.issues[0]?.path).toEqual(['contributions', 'upstreams', 0, 'kind']);
+    }
 
     expect(() => parsePluginManifest({
       ...validManifest(),
@@ -194,6 +199,38 @@ describe('parsePluginManifest', () => {
       ...validManifest(),
       server: { entry: 'web/locales/en.json' },
     })).toThrow();
+  });
+
+  test('validates contributions.customModelMetadata strict object shape and server entry requirement', () => {
+    const parsed = parsePluginManifest({
+      ...validManifest(),
+      contributions: {
+        customModelMetadata: {},
+      },
+    });
+    expect(parsed.contributions.customModelMetadata).toEqual({});
+
+    const { server: _omitServer, ...webOnlyBase } = validManifest();
+    const webOnlyMetaResult = pluginManifestSchema.safeParse({
+      ...webOnlyBase,
+      contributions: {
+        customModelMetadata: {},
+      },
+    });
+    expect(webOnlyMetaResult.success).toBe(false);
+    if (!webOnlyMetaResult.success) {
+      expect(webOnlyMetaResult.error.issues).toHaveLength(1);
+      expect(webOnlyMetaResult.error.issues[0]?.path).toEqual(['contributions', 'customModelMetadata']);
+    }
+
+    for (const invalid of [[], true, 'yes', { extra: true }]) {
+      expect(() => parsePluginManifest({
+        ...validManifest(),
+        contributions: {
+          customModelMetadata: invalid,
+        },
+      })).toThrow();
+    }
   });
 
   test('validates contributions.controlRoutes and contributions.panel schemas (including PluginLocalizedText title) and side-entry invariants', () => {

@@ -1,3 +1,4 @@
+import { CustomModelMetadataPluginDriver } from './plugins/custom-model-metadata-driver.ts';
 import { HOST_SERVER_IMPORT } from './plugins/host-modules.ts';
 import { ModelsCatalogPluginDriver } from './plugins/models-catalog-driver.ts';
 import { UpstreamPluginDriver } from './plugins/upstream-driver.ts';
@@ -40,6 +41,7 @@ export const createApp = (options?: CreateAppOptions) => {
   const pluginManager = new PluginManager(
     [
       new UpstreamPluginDriver(registry),
+      new CustomModelMetadataPluginDriver(),
       new ModelsCatalogPluginDriver(),
       scheduledJobsDriver,
       controlRoutesDriver,

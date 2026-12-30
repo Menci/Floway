@@ -403,6 +403,96 @@ describe('packSdkDistribution end-to-end workflow', () => {
       );
       await run('pnpm', ['exec', 'floway-plugin', 'upload', '--dry-run']);
 
+      mkdirSync(join(pluginDir, 'src/meta-server'), { recursive: true });
+      writeFileSync(
+        join(pluginDir, 'floway.plugin.meta.ts'),
+        [
+          "import { defineFlowayPlugin } from '@floway-dev/plugin-sdk';",
+          '',
+          'export default defineFlowayPlugin({',
+          "  id: 'acme.vendor-enricher',",
+          "  name: { en: 'Acme Vendor Enricher', 'zh-Hans': 'Acme 供应商元数据' },",
+          "  version: '0.1.0',",
+          "  description: 'Enriches Acme custom upstream model metadata and pricing',",
+          '  contributions: {',
+          '    customModelMetadata: {},',
+          '  },',
+          "  server: { entry: './src/meta-server/index.ts' },",
+          '});',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+      writeFileSync(
+        join(pluginDir, 'src/meta-server/index.ts'),
+        [
+          'import type {',
+          '  CustomModelMetadataContext,',
+          '  CustomModelMetadataEnricher,',
+          '  CustomModelMetadataEntry,',
+          '  ServerPluginContext,',
+          "} from '@floway-dev/plugin-sdk';",
+          "import { parseNonNegativeDecimalString, tokenBasePricing } from '@floway-dev/pricing';",
+          "import { isRecord, reconcileGenerationForEndpoints } from '@floway-dev/upstream-shared';",
+          '',
+          'const enrichCatalog: CustomModelMetadataEnricher = async (',
+          '  entries: readonly CustomModelMetadataEntry[],',
+          '  ctx: CustomModelMetadataContext,',
+          ') => {',
+          '  const _signal: AbortSignal = ctx.signal;',
+          '  void _signal;',
+          '  const cached = await ctx.kv.get<Record<string, string>>(`names:${ctx.upstreamId}`);',
+          '  if (cached === null) {',
+          '    await ctx.kv.set(`names:${ctx.upstreamId}`, {}, { ttlMs: 60_000 });',
+          '  }',
+          '  return entries.map(({ model, rawItem }) => {',
+          "    const promptPer1m = isRecord(rawItem) && typeof rawItem.prompt_per_1m === 'string'",
+          "      ? parseNonNegativeDecimalString(rawItem.prompt_per_1m, 'prompt_per_1m')",
+          '      : undefined;',
+          "    const generation = model.kind === 'generation'",
+          '      ? reconcileGenerationForEndpoints(',
+          "          { ...model.generation, modalities: { input: ['text', 'image'], output: ['text'] } },",
+          '          model.endpoints,',
+          '        )',
+          '      : undefined;',
+          '    const cachedName = cached?.value[model.upstreamModelId];',
+          '    return {',
+          '      ...model,',
+          '      ...(cachedName !== undefined ? { display_name: cachedName } : {}),',
+          '      ...(promptPer1m !== undefined ? { pricing: tokenBasePricing({ input_tokens: promptPer1m }) } : {}),',
+          '      ...(generation !== undefined ? { generation } : {}),',
+          '    };',
+          '  });',
+          '};',
+          '',
+          'export const setup = (ctx: ServerPluginContext): void => {',
+          '  ctx.registerCustomModelMetadata(enrichCatalog);',
+          '};',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+      writeFileSync(
+        join(pluginDir, 'tsconfig.meta.json'),
+        JSON.stringify({
+          extends: '@floway-dev/plugin-sdk/tsconfig.json',
+          include: ['floway.plugin.meta.ts', 'src/meta-server/**/*.ts'],
+        }, null, 2),
+        'utf8',
+      );
+      await run('pnpm', ['exec', 'tsc', '-p', 'tsconfig.meta.json', '--noEmit']);
+      await run('pnpm', ['exec', 'floway-plugin', 'build', '--config', './floway.plugin.meta.ts', '--out', './dist-meta']);
+      await run('pnpm', ['exec', 'floway-plugin', 'check', './dist-meta/acme.vendor-enricher-0.1.0.flwplg']);
+      const checkedMetaArchive = await checkPluginArchive(
+        new Uint8Array(readFileSync(join(pluginDir, 'dist-meta/acme.vendor-enricher-0.1.0.flwplg'))),
+      );
+      expect(checkedMetaArchive.ok).toBe(true);
+      expect(checkedMetaArchive.manifest?.hostCompat.server?.['@floway-dev/upstream-custom-shared']).toEqual({
+        CustomModelMetadataContext: HOST_COMPAT_TABLE.packages['@floway-dev/upstream-custom-shared']!.CustomModelMetadataContext,
+        CustomModelMetadataEnricher: HOST_COMPAT_TABLE.packages['@floway-dev/upstream-custom-shared']!.CustomModelMetadataEnricher,
+        CustomModelMetadataEntry: HOST_COMPAT_TABLE.packages['@floway-dev/upstream-custom-shared']!.CustomModelMetadataEntry,
+      });
+
       const opsDir = join(pluginDir, 'ops-console');
       mkdirSync(join(opsDir, 'src/server'), { recursive: true });
       mkdirSync(join(opsDir, 'src/web/locales'), { recursive: true });
