@@ -6,6 +6,7 @@ import {
   UpstreamOptionControl,
   UpstreamOptionsEditor,
 } from '../../../src/components/upstream-editor/options';
+import type { ModelOptionProfile } from '../../../src/components/upstream-editor/options-visibility';
 import { i18n } from '../../../src/i18n';
 import {
   UPSTREAM_OPTION_GROUPS,
@@ -14,7 +15,18 @@ import {
   type UpstreamOptionDefaults,
   type UpstreamOptionOverrides,
 } from '@floway-dev/upstream-shared';
+import { OutcomeToastProvider } from '@floway-dev/web-ui';
 import { renderInApp } from '@floway-dev/web-winui/testing';
+
+const ALL_CHAT_PROFILES: readonly ModelOptionProfile[] = [{
+  kind: 'generation',
+  endpoints: {
+    openaiChatCompletions: {},
+    openaiResponses: {},
+    anthropicMessages: {},
+    geminiGenerateContent: {},
+  },
+}];
 
 const BASE_DEFAULTS: UpstreamOptionDefaults = {
   usageCachedTokensAccounting: 'auto',
@@ -52,6 +64,7 @@ function StatefulOptionsEditor({
   inherited,
   initialValue = {},
   modelEfforts,
+  modelProfiles = ALL_CHAT_PROFILES,
   onChangeSpy,
   readOnly = false,
 }: {
@@ -59,22 +72,26 @@ function StatefulOptionsEditor({
   inherited?: UpstreamOptionOverrides;
   initialValue?: UpstreamOptionOverrides;
   modelEfforts?: readonly string[];
+  modelProfiles?: readonly ModelOptionProfile[];
   onChangeSpy?: (next: UpstreamOptionOverrides) => void;
   readOnly?: boolean;
 }) {
   const [value, setValue] = useState<UpstreamOptionOverrides>(initialValue);
   return (
-    <UpstreamOptionsEditor
-      defaults={defaults}
-      inherited={inherited}
-      modelEfforts={modelEfforts}
-      onChange={next => {
-        setValue(next);
-        onChangeSpy?.(next);
-      }}
-      readOnly={readOnly}
-      value={value}
-    />
+    <OutcomeToastProvider>
+      <UpstreamOptionsEditor
+        defaults={defaults}
+        inherited={inherited}
+        modelEfforts={modelEfforts}
+        modelProfiles={modelProfiles}
+        onChange={next => {
+          setValue(next);
+          onChangeSpy?.(next);
+        }}
+        readOnly={readOnly}
+        value={value}
+      />
+    </OutcomeToastProvider>
   );
 }
 
@@ -189,6 +206,71 @@ describe('UpstreamOptionsEditor', () => {
     fireEvent.click(cacheKeyControl);
     fireEvent.click(screen.getByRole('option', { name: unavailableLabel }));
     expect(onChangeSpy).toHaveBeenLastCalledWith({});
+  });
+
+  it('filters options by search query and override state, showing an empty state with reset action', () => {
+    renderInApp(
+      <StatefulOptionsEditor
+        initialValue={{ stripPromptCacheKey: true }}
+      />,
+    );
+
+    const search = screen.getByRole('textbox', { name: 'Search options' }) as HTMLInputElement;
+    fireEvent.change(search, { target: { value: 'billing' } });
+    expect(screen.getAllByRole('combobox')).toHaveLength(1);
+    expect(screen.getByRole('combobox', {
+      name: 'Anthropic Messages: Remove Claude Code billing attribution',
+    })).toBeTruthy();
+
+    fireEvent.change(search, { target: { value: '' } });
+
+    const onlyOverridden = screen.getByRole('button', { name: 'Only overridden (1)' });
+    fireEvent.click(onlyOverridden);
+    expect(screen.getAllByRole('combobox')).toHaveLength(1);
+    expect(screen.getByRole('combobox', { name: 'General: Remove prompt cache key' })).toBeTruthy();
+
+    fireEvent.change(search, { target: { value: 'nonexistent-option-xyz' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(search.value).toBe('');
+    expect(screen.getAllByRole('combobox')).toHaveLength(UPSTREAM_OPTION_IDS.length);
+  });
+
+  it('applies and clears OpenAI Chat Completions vendor presets via the section header menu', () => {
+    const onChangeSpy = vi.fn();
+    renderInApp(<StatefulOptionsEditor onChangeSpy={onChangeSpy} />);
+
+    const trigger = screen.getByRole('button', { name: 'Apply preset' });
+    fireEvent.click(trigger);
+
+    expect(screen.getByRole('menuitemradio', { name: 'Standard OpenAI' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.queryByRole('menuitem', { name: 'Clear these 5 overrides' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'DeepSeek' }));
+    expect(onChangeSpy).toHaveBeenLastCalledWith({
+      openaiChatCompletionsMaxTokensParam: 'max_tokens',
+      openaiChatCompletionsDisableThinkingStyle: 'deepseek-thinking-disabled',
+      openaiChatCompletionsContinuousUsageStats: false,
+      openaiChatCompletionsJsonSchemaFallback: 'downgrade-json-object',
+      openaiChatCompletionsStrictFieldWhitelist: 'none',
+    });
+
+    fireEvent.click(trigger);
+    expect(screen.getByRole('menuitemradio', { name: 'DeepSeek' }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Clear these 5 overrides' }));
+    expect(onChangeSpy).toHaveBeenLastCalledWith({});
+  });
+
+  it('hides inapplicable sections on non-chat models such as embeddings', () => {
+    renderInApp(
+      <StatefulOptionsEditor
+        modelProfiles={[{ kind: 'embedding', endpoints: { openaiEmbeddings: {} } }]}
+      />,
+    );
+
+    expect(screen.getAllByRole('combobox')).toHaveLength(1);
+    expect(screen.getByRole('combobox', { name: 'General: On client disconnect' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Apply preset' })).toBeNull();
   });
 });
 

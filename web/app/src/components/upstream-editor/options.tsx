@@ -18,6 +18,7 @@ import {
   PersonSwap24Regular,
   PlugDisconnected24Regular,
   Receipt24Regular,
+  SearchRegular,
   ShieldTask24Regular,
   Timer24Regular,
   WrenchScrewdriver24Regular,
@@ -25,6 +26,11 @@ import {
 import { type ComponentType, type CSSProperties, Fragment, useId, useMemo, useState } from 'react';
 
 import { type TFunction, useTranslation } from '../../i18n/translation';
+import { ChatCompletionsPresetLink } from './options-presets';
+import {
+  computeOptionVisibility,
+  type ModelOptionProfile,
+} from './options-visibility';
 import {
   describeOptionValueError,
   resolveUpstreamOptionsWithSource,
@@ -43,7 +49,9 @@ import {
 } from '@floway-dev/upstream-shared';
 import {
   Combobox,
+  CONTROL_ROW_CLASS,
   Dropdown,
+  EmptyState,
   Input,
   LISTBOX_POSITIONING,
   SectionHeader,
@@ -54,7 +62,7 @@ import {
   useDangerTextClass,
 } from '@floway-dev/web-ui';
 import { InlineMarkdown } from '@floway-dev/web-ui/markdown';
-import { InfoButton, mergeClasses, Option, Text } from '@floway-dev/web-winui';
+import { Button, InfoButton, makeStyles, mergeClasses, Option, Text, ToggleButton } from '@floway-dev/web-winui';
 
 const DROPDOWN_POSITIONING = { ...LISTBOX_POSITIONING, align: 'end' } as const;
 const INHERIT_OPTION_VALUE = '__inherit__';
@@ -558,10 +566,30 @@ const OPTIONS_BY_GROUP: Record<UpstreamOptionGroupId, readonly UpstreamOptionId[
   geminiGenerateContent: UPSTREAM_OPTION_IDS.filter(id => UPSTREAM_OPTION_SPECS[id].group === 'geminiGenerateContent'),
 };
 
+const useEditorStyles = makeStyles({
+  root: {
+    display: 'grid',
+    rowGap: '12px',
+    minWidth: 0,
+  },
+  filterBar: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: '8px',
+  },
+  searchWrap: {
+    flexGrow: 1,
+    flexBasis: '200px',
+    minWidth: '160px',
+  },
+});
+
 export function UpstreamOptionsEditor({
   defaults,
   inherited,
   modelEfforts,
+  modelProfiles,
   onChange,
   readOnly = false,
   value,
@@ -569,11 +597,19 @@ export function UpstreamOptionsEditor({
   defaults: UpstreamOptionDefaults | null;
   inherited?: UpstreamOptionOverrides | undefined;
   modelEfforts?: readonly string[] | undefined;
+  modelProfiles: readonly ModelOptionProfile[];
   onChange: (value: UpstreamOptionOverrides) => void;
   readOnly?: boolean | undefined;
   value: UpstreamOptionOverrides;
 }) {
   const { t } = useTranslation();
+  const styles = useEditorStyles();
+  const [searchQuery, setSearchQuery] = useState('');
+  const [onlyOverridden, setOnlyOverridden] = useState(false);
+
+  const trimmedQuery = searchQuery.trim().toLowerCase();
+  const isFiltering = trimmedQuery !== '' || onlyOverridden;
+
   const parentOptions = useMemo<Record<UpstreamOptionId, ResolvedUpstreamOptionValue<UpstreamOptionValue> | null>>(() => {
     if (defaults !== null) {
       return resolveUpstreamOptionsWithSource(
@@ -589,6 +625,16 @@ export function UpstreamOptionsEditor({
     return resolved;
   }, [defaults, inherited]);
 
+  const visibility = useMemo(() => computeOptionVisibility(modelProfiles), [modelProfiles]);
+
+  const visibleOverrideCount = useMemo(() => {
+    let count = 0;
+    for (const id of visibility.visibleOptionIds) {
+      if (value[id] !== undefined) count += 1;
+    }
+    return count;
+  }, [value, visibility.visibleOptionIds]);
+
   const setOption = <K extends UpstreamOptionId>(
     id: K,
     nextValue: UpstreamOptionValues[K] | undefined,
@@ -599,61 +645,131 @@ export function UpstreamOptionsEditor({
     onChange(next as UpstreamOptionOverrides);
   };
 
-  return (
-    <div className={SETTINGS_PAGE_CLASS}>
-      {UPSTREAM_OPTION_GROUPS.map(groupId => {
-        const groupLabel = t(`upstreams.editor.options.groups.${groupId}`);
-        return (
-          <Fragment key={groupId}>
-            <div className={SETTINGS_SECTION_HEADER_CLASS}>
-              <SectionHeader level={4} title={groupLabel} />
-            </div>
-            {OPTIONS_BY_GROUP[groupId].map(optionId => {
-              const OptionIcon = OPTION_ICONS[optionId];
-              const spec = UPSTREAM_OPTION_SPECS[optionId];
-              const label = t(`upstreams.editor.options.entries.${optionId}.label`);
-              const description = t(`upstreams.editor.options.entries.${optionId}.description`);
-              const details = t(`upstreams.editor.options.entries.${optionId}.details`);
-              const ariaLabel = t('upstreams.editor.options.controlAriaLabel', {
-                group: groupLabel,
-                option: label,
-              });
-              const presetValues = spec.kind === 'enum'
-                ? spec.values
-                : spec.kind === 'presetOrString'
-                  ? spec.presets
-                  : undefined;
-              const enumLabels = presetValues !== undefined
-                ? Object.fromEntries(presetValues.map(choice => [
-                    choice,
-                    t(`upstreams.editor.options.entries.${optionId}.values.${choice}` as Parameters<TFunction>[0]),
-                  ]))
-                : undefined;
+  const sections = UPSTREAM_OPTION_GROUPS.map(groupId => {
+    const groupLabel = t(`upstreams.editor.options.groups.${groupId}`);
+    const groupOptions = OPTIONS_BY_GROUP[groupId].filter(optionId => {
+      if (!visibility.visibleOptionIds.has(optionId)) return false;
+      if (onlyOverridden && value[optionId] === undefined) return false;
+      if (trimmedQuery === '') return true;
+      const label = t(`upstreams.editor.options.entries.${optionId}.label`).toLowerCase();
+      const description = t(`upstreams.editor.options.entries.${optionId}.description`).toLowerCase();
+      return label.includes(trimmedQuery)
+        || description.includes(trimmedQuery)
+        || optionId.toLowerCase().includes(trimmedQuery);
+    });
 
-              return (
-                <SettingsCard
-                  key={optionId}
-                  action={
-                    <UpstreamOptionControl
-                      ariaLabel={ariaLabel}
-                      enumLabels={enumLabels}
-                      onChange={next => setOption(optionId, next as UpstreamOptionValues[typeof optionId] | undefined)}
-                      parent={parentOptions[optionId]}
-                      readOnly={readOnly}
-                      spec={spec}
-                      suggestions={optionId === 'openaiResponsesPersistentEffort' ? modelEfforts : undefined}
-                      value={value[optionId]}
-                    />
-                  }
-                  description={<InlineMarkdown>{description}</InlineMarkdown>}
-                  header={<OptionHeader details={details} label={label} />}
-                  icon={<OptionIcon />}
+    if (groupOptions.length === 0) return null;
+
+    const headerActions = groupId === 'openaiChatCompletions'
+      && visibility.showChatCompletionsPresets
+      && !isFiltering
+      ? (
+          <ChatCompletionsPresetLink
+            onChange={onChange}
+            overrides={value}
+            parentOptions={parentOptions}
+            readOnly={readOnly}
+          />
+        )
+      : undefined;
+
+    return (
+      <Fragment key={groupId}>
+        <div className={SETTINGS_SECTION_HEADER_CLASS}>
+          <SectionHeader actions={headerActions} level={4} title={groupLabel} />
+        </div>
+        {groupOptions.map(optionId => {
+          const OptionIcon = OPTION_ICONS[optionId];
+          const spec = UPSTREAM_OPTION_SPECS[optionId];
+          const label = t(`upstreams.editor.options.entries.${optionId}.label`);
+          const description = t(`upstreams.editor.options.entries.${optionId}.description`);
+          const details = t(`upstreams.editor.options.entries.${optionId}.details`);
+          const ariaLabel = t('upstreams.editor.options.controlAriaLabel', {
+            group: groupLabel,
+            option: label,
+          });
+          const presetValues = spec.kind === 'enum'
+            ? spec.values
+            : spec.kind === 'presetOrString'
+              ? spec.presets
+              : undefined;
+          const enumLabels = presetValues !== undefined
+            ? Object.fromEntries(presetValues.map(choice => [
+                choice,
+                t(`upstreams.editor.options.entries.${optionId}.values.${choice}` as Parameters<TFunction>[0]),
+              ]))
+            : undefined;
+
+          return (
+            <SettingsCard
+              key={optionId}
+              action={
+                <UpstreamOptionControl
+                  ariaLabel={ariaLabel}
+                  enumLabels={enumLabels}
+                  onChange={next => setOption(optionId, next as UpstreamOptionValues[typeof optionId] | undefined)}
+                  parent={parentOptions[optionId]}
+                  readOnly={readOnly}
+                  spec={spec}
+                  suggestions={optionId === 'openaiResponsesPersistentEffort' ? modelEfforts : undefined}
+                  value={value[optionId]}
                 />
-              );
-            })}
-          </Fragment>
-        );
-      })}
+              }
+              description={<InlineMarkdown>{description}</InlineMarkdown>}
+              header={<OptionHeader details={details} label={label} />}
+              icon={<OptionIcon />}
+            />
+          );
+        })}
+      </Fragment>
+    );
+  }).filter(Boolean);
+
+  return (
+    <div className={styles.root}>
+      <div className={styles.filterBar}>
+        <div className={styles.searchWrap}>
+          <Input
+            aria-label={t('upstreams.editor.options.searchAriaLabel')}
+            autoComplete="off"
+            className="w-full"
+            contentBefore={<SearchRegular />}
+            onChange={(_, data) => setSearchQuery(data.value)}
+            placeholder={t('upstreams.editor.options.searchPlaceholder')}
+            spellCheck={false}
+            value={searchQuery}
+          />
+        </div>
+        <ToggleButton
+          checked={onlyOverridden}
+          className={CONTROL_ROW_CLASS}
+          onClick={() => setOnlyOverridden(prev => !prev)}
+        >
+          {visibleOverrideCount > 0
+            ? t('upstreams.editor.options.onlyOverriddenCount', { count: visibleOverrideCount })
+            : t('upstreams.editor.options.onlyOverridden')}
+        </ToggleButton>
+      </div>
+
+      {sections.length === 0
+        ? (
+            <EmptyState
+              action={
+                <Button
+                  appearance="secondary"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setOnlyOverridden(false);
+                  }}
+                  type="button"
+                >
+                  {t('upstreams.editor.options.clearFilters')}
+                </Button>
+              }
+              title={t('upstreams.editor.options.emptyTitle')}
+            />
+          )
+        : <div className={SETTINGS_PAGE_CLASS}>{sections}</div>}
     </div>
   );
 }

@@ -47,7 +47,12 @@ export function SectionHeader({ actions, description, info, level, title, titleI
       </div>;
 
   if (actions === undefined) return block;
-  return <div className={mergeClasses(HEADER_ROW_CLASS, 'gap-3')}>
+  // Title-only level-4 headers carry compact trailing actions, so skip
+  // `HEADER_ROW_CLASS`'s responsive stack breakpoint and wrap only when the row overflows.
+  const rowClass = level === 4 && description === undefined
+    ? 'flex flex-wrap items-center justify-between min-w-0 gap-x-3 gap-y-2'
+    : mergeClasses(HEADER_ROW_CLASS, 'gap-3');
+  return <div className={rowClass}>
     {block}
     {/* Wraps rather than shrinks: once HEADER_ROW_CLASS stacks the row, a
         narrow card squeezes each action below its label instead. */}
