@@ -634,8 +634,8 @@ export function UpstreamOptionsEditor({
   }, [defaults, inherited]);
 
   const visibility = useMemo(
-    () => computeOptionVisibility(modelProfiles, inherited),
-    [inherited, modelProfiles],
+    () => computeOptionVisibility(modelProfiles, scope, inherited),
+    [inherited, modelProfiles, scope],
   );
 
   const visibleOverrideCount = useMemo(() => {
