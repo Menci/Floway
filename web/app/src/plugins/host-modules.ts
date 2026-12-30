@@ -11,6 +11,7 @@ import {
   type HostImportFn,
   type HostWebModuleSpecifier,
 } from '@floway-dev/gateway-plugins-shared';
+import * as pluginContracts from '@floway-dev/plugin-contracts';
 import * as pricing from '@floway-dev/pricing';
 import * as upstreamShared from '@floway-dev/upstream-shared';
 import * as upstreamWeb from '@floway-dev/upstream-web';
@@ -21,6 +22,7 @@ import * as webUiMarkdown from '@floway-dev/web-ui/markdown';
 import * as webWinui from '@floway-dev/web-winui';
 
 const HOST_WEB_MODULES = freezeHostModules<HostWebModuleSpecifier>({
+  '@floway-dev/plugin-contracts': pluginContracts,
   '@floway-dev/pricing': pricing,
   '@floway-dev/upstream-shared': upstreamShared,
   '@floway-dev/upstream-web': upstreamWeb,

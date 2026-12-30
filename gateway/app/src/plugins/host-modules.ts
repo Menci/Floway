@@ -14,6 +14,7 @@ import * as http from '@floway-dev/http';
 import * as jsonShared from '@floway-dev/json-shared';
 import * as pipeline from '@floway-dev/pipeline';
 import * as platform from '@floway-dev/platform';
+import * as pluginContracts from '@floway-dev/plugin-contracts';
 import * as pricing from '@floway-dev/pricing';
 import * as protocolsAnthropicMessages from '@floway-dev/protocols/anthropic-messages';
 import * as protocolsCommon from '@floway-dev/protocols/common';
@@ -44,6 +45,7 @@ const HOST_SERVER_MODULES = freezeHostModules<HostServerModuleSpecifier>({
   '@floway-dev/json-shared': jsonShared,
   '@floway-dev/pipeline': pipeline,
   '@floway-dev/platform': platform,
+  '@floway-dev/plugin-contracts': pluginContracts,
   '@floway-dev/pricing': pricing,
   '@floway-dev/protocols/anthropic-messages': protocolsAnthropicMessages,
   '@floway-dev/protocols/common': protocolsCommon,
