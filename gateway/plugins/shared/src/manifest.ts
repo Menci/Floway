@@ -5,6 +5,11 @@
 import { z } from 'zod';
 
 import { pluginArchivePathSchema } from './archive-path.ts';
+import {
+  UPSTREAM_KIND_NAMESPACE_PATTERN,
+  UPSTREAM_KIND_PATTERN,
+  UPSTREAM_KIND_SLUG_PATTERN,
+} from '@floway-dev/upstream-shared';
 
 export const PLUGIN_ARCHIVE_EXTENSION = '.flwplg' as const;
 export const formatPluginArchiveFilename = (pluginId: string, version: string): string => {
@@ -13,9 +18,8 @@ export const formatPluginArchiveFilename = (pluginId: string, version: string): 
 };
 export const PLUGIN_MANIFEST_SCHEMA_VERSION = 2 as const;
 export const HOST_CONTRACT_EPOCH = 2 as const;
-export const PLUGIN_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
-export const PLUGIN_CONTRIBUTION_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
-const PLUGIN_UPSTREAM_KIND_PATTERN = /^(?:[a-z0-9][a-z0-9._-]{0,63}:)?[a-z0-9][a-z0-9-]*$/;
+export const PLUGIN_ID_PATTERN = UPSTREAM_KIND_NAMESPACE_PATTERN;
+export const PLUGIN_CONTRIBUTION_SLUG_PATTERN = UPSTREAM_KIND_SLUG_PATTERN;
 
 export const formatNamespacedContributionId = (pluginId: string, slug: string): string =>
   `${pluginId}:${slug}`;
@@ -52,7 +56,7 @@ const pluginInternalHostModulesSchema = z.object({
 
 export const pluginUpstreamContributionSchema = z.object({
   kind: z.string().regex(
-    PLUGIN_UPSTREAM_KIND_PATTERN,
+    UPSTREAM_KIND_PATTERN,
     'Upstream kind must be "<pluginId>:<slug>" or a bare built-in slug',
   ),
   displayName: z.string().min(1),
@@ -115,7 +119,7 @@ const pluginWebEntrySchema = z.object({
 }).strict();
 
 export const pluginMetadataFields = {
-  id: z.string().regex(PLUGIN_ID_PATTERN, 'Plugin id must match /^[a-z0-9][a-z0-9._-]{0,63}$/'),
+  id: z.string().regex(PLUGIN_ID_PATTERN, `Plugin id must match ${PLUGIN_ID_PATTERN}`),
   name: z.string().min(1),
   version: z.string().min(1),
   description: z.string().exactOptional(),

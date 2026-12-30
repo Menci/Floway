@@ -13,8 +13,17 @@ export type UpstreamKind = string;
 // - `'hybrid'`: operator manual models overlay remote discovery.
 export type UpstreamCatalogMode = 'remote' | 'local-manual' | 'hybrid';
 
-const NAMESPACED_UPSTREAM_KIND_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}:[a-z0-9][a-z0-9-]*$/;
-export const UPSTREAM_KIND_PATTERN = /^(?:[a-z0-9][a-z0-9._-]{0,63}:)?[a-z0-9][a-z0-9-]*$/;
+const UPSTREAM_KIND_NAMESPACE_SOURCE = '[a-z0-9][a-z0-9._-]{0,63}';
+const UPSTREAM_KIND_SLUG_SOURCE = '[a-z0-9][a-z0-9-]*';
+
+export const UPSTREAM_KIND_NAMESPACE_PATTERN = new RegExp(`^${UPSTREAM_KIND_NAMESPACE_SOURCE}$`);
+export const UPSTREAM_KIND_SLUG_PATTERN = new RegExp(`^${UPSTREAM_KIND_SLUG_SOURCE}$`);
+const NAMESPACED_UPSTREAM_KIND_PATTERN = new RegExp(
+  `^${UPSTREAM_KIND_NAMESPACE_SOURCE}:${UPSTREAM_KIND_SLUG_SOURCE}$`,
+);
+export const UPSTREAM_KIND_PATTERN = new RegExp(
+  `^(?:${UPSTREAM_KIND_NAMESPACE_SOURCE}:)?${UPSTREAM_KIND_SLUG_SOURCE}$`,
+);
 
 export const isNamespacedUpstreamKind = (kind: string): boolean =>
   NAMESPACED_UPSTREAM_KIND_PATTERN.test(kind);
