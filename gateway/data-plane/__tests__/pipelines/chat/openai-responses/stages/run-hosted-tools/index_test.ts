@@ -2,7 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { createGatewayServices } from '../../../../../../src/pipelines/common/services.ts';
 import { getCompiledDataPlane } from '../../../../../../src/pipelines/compiled.ts';
-import { createTestPipelineEnv, makeTestApiKey } from '../../../../common/test-fixtures.ts';
+import {
+  createTestPipelineEnv,
+  makeTestApiKey,
+  rawHttpBodyFromInboundBody,
+} from '../../../../common/test-fixtures.ts';
 import {
   invokeHttpEntry,
   makeSimpleResponseEvents,
@@ -1041,6 +1045,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       bindings: env.bindings,
       dump: null,
       clientSignal: env.services.clientSignal,
+      onAfterDrain: env.services.onAfterDrain,
       localWebSearch: {
         ...baseLocalWebSearch,
         createSession: opts => ({
@@ -1092,7 +1097,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
           'inbound.http.url': 'https://gateway.test/v1/responses',
           'inbound.http.method': 'POST',
           'inbound.http.headers': [['content-type', 'application/json']],
-          'inbound.http.body': {
+          'inbound.http.raw': rawHttpBodyFromInboundBody(host, {
             kind: 'json',
             value: {
               model: 'gpt-local-ws-throw',
@@ -1100,7 +1105,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
               tools: [{ type: 'web_search' }],
               input: 'Run local search with backend crash',
             },
-          },
+          }),
         }, failingServices);
         try {
           return await call;

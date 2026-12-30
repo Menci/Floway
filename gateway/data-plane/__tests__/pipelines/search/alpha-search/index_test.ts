@@ -8,6 +8,7 @@ import {
   makeTestApiKey,
   makeTestUpstreamModel,
   makeTestUser,
+  rawHttpBodyFromInboundBody,
   withUpstreamHandlers,
 } from '../../common/test-fixtures.ts';
 import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-catalog';
@@ -422,10 +423,10 @@ describe('pipelines/search/alpha-search', () => {
         'inbound.http.url': 'http://localhost/alpha/search',
         'inbound.http.method': 'POST',
         'inbound.http.headers': [['content-type', 'application/json']],
-        'inbound.http.body': {
+        'inbound.http.raw': rawHttpBodyFromInboundBody(entryHost, {
           kind: 'json',
           value: { commands: { search_query: [{ q: 'dial timing' }] } },
-        },
+        }),
       }, env.services);
       const entryRes = await entryCall;
       entryHost.cancel(entryCall);

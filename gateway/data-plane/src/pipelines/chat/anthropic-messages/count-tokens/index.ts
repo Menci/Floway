@@ -1,6 +1,7 @@
 import {
   applyTranslationDumpStage,
   createEncodeProtocolResponseStage,
+  createReadHttpRequestStage,
   createResolveCandidatesStage,
   defineHttpRoute,
   encodeHttpStage,
@@ -94,6 +95,7 @@ export const anthropicMessagesCountTokensRoute = defineHttpRoute(
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
+      createReadHttpRequestStage(ANTHROPIC_MESSAGES_PAYLOAD_SPILL_SCHEMA),
       parseAnthropicMessagesCountTokensHttpStage,
       encodeHttpStage,
       encodeAnthropicMessagesCountTokensResponseStage,
@@ -121,5 +123,4 @@ export const anthropicMessagesCountTokensRoute = defineHttpRoute(
     ],
   }),
   renderAnthropicMessagesHostError,
-  ANTHROPIC_MESSAGES_PAYLOAD_SPILL_SCHEMA,
 );

@@ -5,7 +5,7 @@ import {
   extractMultipartBoundary,
   MultipartParseError,
   parseMultipartBytes,
-} from '../../../src/hosts/lib/multipart.ts';
+} from '../../../../src/pipelines/common/lib/multipart.ts';
 import { isLazyText, unspillLazyText } from '@floway-dev/json-shared';
 import { PackFileStore } from '@floway-dev/platform';
 import { isLazyUploadedFile, type HttpMultipartPart } from '@floway-dev/protocols/common';
