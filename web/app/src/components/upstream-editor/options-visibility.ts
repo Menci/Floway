@@ -221,6 +221,7 @@ const isProtocolGroup = (group: UpstreamOptionGroupId): group is ProtocolOptionG
 
 export const computeOptionVisibility = (
   profiles: readonly ModelOptionProfile[],
+  scope: 'upstream' | 'model',
   parentOverrides?: UpstreamOptionOverrides,
   localOverrides?: UpstreamOptionOverrides,
 ): UpstreamOptionVisibility => {
@@ -342,7 +343,12 @@ export const computeOptionVisibility = (
     const acc = routeAccumulators.get(optionId);
     if (!acc) continue;
     visibleOptionIds.add(optionId);
-    const inheritedTarget = acc.inherited.size === 1 ? acc.inherited.values().next().value! : null;
+    // Upstream-level settings apply across a dynamic catalog of models, so
+    // their built-in default stays `auto`; only single-model scope resolves
+    // `auto` to the concrete protocol selected for that model's endpoints.
+    const inheritedTarget = scope === 'model' && acc.inherited.size === 1
+      ? acc.inherited.values().next().value!
+      : null;
     targetRoutes[optionId] = {
       selectableTargets: CHAT_ENDPOINTS.filter(ep => acc.selectable.has(ep)),
       inheritedTarget,
