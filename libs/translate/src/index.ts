@@ -11,6 +11,7 @@ export {
   routeGeminiGenerateContentViaOpenAIResponses,
   routeOpenAIChatCompletionsViaAnthropicMessages,
   routeOpenAIChatCompletionsViaGeminiGenerateContent,
+  routeOpenAIChatCompletionsViaOpenAIChatCompletions,
   routeOpenAIChatCompletionsViaOpenAIResponses,
   routeOpenAIResponsesViaAnthropicMessages,
   routeOpenAIResponsesViaGeminiGenerateContent,

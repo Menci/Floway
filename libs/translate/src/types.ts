@@ -26,6 +26,13 @@ export interface TranslateOptions {
   // lacking a native `thoughtSignature` (defaults to `'skip-sentinel'`,
   // attaching `SKIP_THOUGHT_SIGNATURE_VALIDATOR` to the first call in the turn).
   readonly geminiGenerateContentMissingThoughtSignature?: 'skip-sentinel' | 'omit' | undefined;
+  // Reasoning text field emitted on translated OpenAI Chat Completions deltas
+  // (defaults to `'reasoning_text'`).
+  readonly openaiChatCompletionsReasoningTextField?: 'reasoning_text' | 'reasoning_content' | 'reasoning' | undefined;
+  // Round-trip sidecar carrier emitted on translated OpenAI Chat Completions
+  // responses (defaults to `'reasoning_details'`; `'off'` suppresses sidecars
+  // and `reasoning_details` summary entries).
+  readonly openaiChatCompletionsRoundTripSidecar?: 'reasoning_details' | 'reasoning_opaque' | 'thinking_blocks' | 'off' | undefined;
 }
 
 export type ApiErrorTranslator = (status: number, body: unknown) => {

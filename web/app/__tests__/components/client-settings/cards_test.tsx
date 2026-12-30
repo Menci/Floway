@@ -20,6 +20,7 @@ import {
   type ClientSettingsOverrideScope,
   type ClientSettingsOverrides,
 } from '@floway-dev/gateway-contracts';
+import { OutcomeToastProvider } from '@floway-dev/web-ui';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
 beforeEach(async () => {
@@ -59,7 +60,11 @@ const renderCards = ({
     );
   }
 
-  const view = renderInApp(<Host />);
+  const view = renderInApp(
+    <OutcomeToastProvider>
+      <Host />
+    </OutcomeToastProvider>,
+  );
   return { view, getDraft: () => latestDraft };
 };
 
@@ -95,6 +100,9 @@ describe('ClientSettingsCards', () => {
       i18n.t('settings.client.anthropicMessagesCacheTtl.title'),
       i18n.t('settings.client.anthropicMessagesSafeguards.title'),
       i18n.t('settings.client.codexAutoApproval.title'),
+      i18n.t('settings.client.openaiChatCompletionsReasoningTextField.title'),
+      i18n.t('settings.client.openaiChatCompletionsRoundTripSidecar.title'),
+      i18n.t('settings.client.openaiChatCompletionsNormalizeSameProtocolReasoning.title'),
     ]);
 
     expect(comboboxes[0]!.textContent).toContain('On (Global)');
@@ -106,6 +114,9 @@ describe('ClientSettingsCards', () => {
     expect(comboboxes[5]!.textContent).toContain('Off (Default)');
     expect(comboboxes[6]!.textContent).toContain('Off (Default)');
     expect(comboboxes[7]!.textContent).toContain('Auto (Default)');
+    expect(comboboxes[8]!.textContent).toContain('reasoning_text (Default)');
+    expect(comboboxes[9]!.textContent).toContain('reasoning_details (Default)');
+    expect(comboboxes[10]!.textContent).toContain('Off (Default)');
 
     fireEvent.click(comboboxes[4]!);
     fireEvent.click(await screen.findByRole('option', { name: 'Off' }));
@@ -428,5 +439,32 @@ describe('ClientSettingsCards', () => {
     const statuses = screen.getAllByRole('status').map(node => node.textContent);
     expect(statuses[0]).toBe('Fallback order: guard-decision, unlisted-decision, unlisted-chat (+1 more)');
     expect(statuses[1]).toBe('Matched: gpt-5.6-luna');
+  });
+
+  it('applies and clears OpenAI Chat Completions client presets across all three settings', async () => {
+    const { getDraft } = renderCards({
+      parentLayers: {
+        global: { openaiChatCompletionsReasoningTextField: 'reasoning' },
+      },
+      scope: 'key',
+    });
+
+    const presetTrigger = screen.getByRole('button', {
+      name: i18n.t('settings.client.openaiChatCompletionsPresets.trigger'),
+    });
+    fireEvent.click(presetTrigger);
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: 'DeepSeek / Cherry Studio' }));
+
+    expect(toClientSettingsOverrides(getDraft())).toEqual({
+      openaiChatCompletionsReasoningTextField: 'reasoning_content',
+      openaiChatCompletionsRoundTripSidecar: 'reasoning_details',
+      openaiChatCompletionsNormalizeSameProtocolReasoning: true,
+    });
+
+    fireEvent.click(presetTrigger);
+    fireEvent.click(await screen.findByRole('menuitem', {
+      name: i18n.t('settings.client.openaiChatCompletionsPresets.clear'),
+    }));
+    expect(toClientSettingsOverrides(getDraft())).toEqual({});
   });
 });

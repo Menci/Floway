@@ -23,9 +23,10 @@ const chatCompletionsTextGroup = <TText extends TextValue = string>(
 
 export type OpenAIChatCompletionsSourceAssistantTurn<TText extends TextValue = string> =
   (OpenAIChatCompletionsAssistantMessage<TText> | OpenAIChatCompletionsAssistantOutputMessage)
-  & Pick<OpenAIChatCompletionsAssistantExtensions<TText>, 'reasoning' | 'reasoning_text' | 'reasoning_content' | 'reasoning_details'>;
+  & Pick<OpenAIChatCompletionsAssistantExtensions<TText>, 'reasoning' | 'reasoning_text' | 'reasoning_content' | 'reasoning_details' | 'reasoning_opaque' | 'thinking_blocks'>;
 
 export type OpenAIChatCompletionsSidecarDetail = { type: 'reasoning.encrypted'; data: string; format: 'unknown'; index: 1 };
+export type OpenAIChatCompletionsSidecarThinkingBlock = { type: 'redacted_thinking'; data: string };
 
 const reasoningFields = ['reasoning', 'reasoning_text', 'reasoning_content'] as const;
 
@@ -93,11 +94,44 @@ const chatTurnDigestMaterialV2 = (turn: OpenAIChatCompletionsSourceAssistantTurn
 export const findOpenAIChatCompletionsSidecarOccurrences = <TText extends TextValue = string>(
   turn: OpenAIChatCompletionsSourceAssistantTurn<TText>,
 ): SidecarOccurrence<OpenAIChatCompletionsSourceAssistantTurn<TText>>[] => {
+  const occurrences: SidecarOccurrence<OpenAIChatCompletionsSourceAssistantTurn<TText>>[] = [];
   const details = reasoningDetails(turn);
-  return details.flatMap((detail, detailIndex) => !isJsonObject(detail) || detail.type !== 'reasoning.encrypted' || typeof detail.data !== 'string' ? [] : [{
-    data: detail.data,
-    withoutSidecar: () => ({ ...turn, reasoning_details: details.filter((_, index) => index !== detailIndex) }),
-  }]);
+  for (let detailIndex = 0; detailIndex < details.length; detailIndex++) {
+    const detail = details[detailIndex];
+    if (!isJsonObject(detail) || detail.type !== 'reasoning.encrypted' || typeof detail.data !== 'string') continue;
+    occurrences.push({
+      data: detail.data,
+      withoutSidecar: () => ({ ...turn, reasoning_details: details.filter((_, index) => index !== detailIndex) }),
+    });
+  }
+  if (typeof turn.reasoning_opaque === 'string' && turn.reasoning_opaque !== '') {
+    occurrences.push({
+      data: turn.reasoning_opaque,
+      withoutSidecar: () => {
+        const { reasoning_opaque: _removed, ...rest } = turn;
+        return rest;
+      },
+    });
+  }
+  if (Array.isArray(turn.thinking_blocks)) {
+    const blocks = turn.thinking_blocks;
+    for (let blockIndex = 0; blockIndex < blocks.length; blockIndex++) {
+      const block = blocks[blockIndex];
+      if (!isJsonObject(block) || block.type !== 'redacted_thinking' || typeof block.data !== 'string') continue;
+      occurrences.push({
+        data: block.data,
+        withoutSidecar: () => {
+          const remaining = blocks.filter((_, index) => index !== blockIndex);
+          if (remaining.length === 0) {
+            const { thinking_blocks: _removed, ...rest } = turn;
+            return rest;
+          }
+          return { ...turn, thinking_blocks: remaining };
+        },
+      });
+    }
+  }
+  return occurrences;
 };
 
 export const computeOpenAIChatCompletionsTurnDigest = createTurnDigestComputer(chatTurnDigestMaterialV2);
@@ -124,10 +158,14 @@ export const collectOpenAIChatCompletionsReplayContents = (turn: OpenAIChatCompl
 export const verifyOpenAIChatCompletionsTurnDigest = createTurnDigestVerifier((turn: OpenAIChatCompletionsSourceAssistantTurn, version) =>
   version === 1 ? chatTurnDigestMaterialV1(turn) : chatTurnDigestMaterialV2(turn));
 
-// Our carrier uses indexed OpenRouter reasoning_details.
+// Our carriers match OpenRouter `reasoning_details` and LiteLLM/Anthropic `thinking_blocks`.
 // https://openrouter.ai/docs/guides/best-practices/reasoning-tokens#reasoning-details-api-shape
+// https://github.com/BerriAI/litellm/blob/cad87a900fbe8b99eba258e6ebb23f58225a8002/litellm/types/llms/openai.py#L646-L651
 export const createOpenAIChatCompletionsSidecarDetails = (data: string): OpenAIChatCompletionsSidecarDetail[] =>
   [{ type: 'reasoning.encrypted', data, format: 'unknown', index: 1 }];
+
+export const createOpenAIChatCompletionsSidecarThinkingBlocks = (data: string): OpenAIChatCompletionsSidecarThinkingBlock[] =>
+  [{ type: 'redacted_thinking', data }];
 
 export const collectOpenAIChatCompletionsTextPlacements = (turn: OpenAIChatCompletionsSourceAssistantTurn): TextPlacementIndex => {
   const views: TextPlacementIndex = new Map();

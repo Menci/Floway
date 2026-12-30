@@ -18,6 +18,7 @@ import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/open
 import {
   routeOpenAIChatCompletionsViaAnthropicMessages,
   routeOpenAIChatCompletionsViaGeminiGenerateContent,
+  routeOpenAIChatCompletionsViaOpenAIChatCompletions,
   routeOpenAIChatCompletionsViaOpenAIResponses,
 } from '@floway-dev/translate';
 import type {
@@ -37,7 +38,14 @@ export const routeOpenAIChatCompletionsTargetStage = defineBranch({
     response: required<ProtocolOperationResult<'openaiChatCompletions'>>(),
   },
   to: {
-    self: {},
+    self: {
+      request: {
+        provides: {
+          payload: required<OpenAIChatCompletionsPayloadEx<TextValue>>(),
+        },
+      },
+      response: translatedResponseEdge<'openaiChatCompletions', 'openaiChatCompletions'>(),
+    },
     anthropicMessages: {
       request: {
         provides: {
@@ -68,7 +76,22 @@ export const routeOpenAIChatCompletionsTargetStage = defineBranch({
   execute: async (req, scope) => {
     const targetApi = openaiChatCompletionsTargetPicker.pick(req.model);
     if (targetApi === 'openaiChatCompletions') {
-      return await scope.to.self(req);
+      if (!scope.services.auth.clientSettings.openaiChatCompletionsNormalizeSameProtocolReasoning.value) {
+        return await scope.to.self(req);
+      }
+      return await executePairwiseTranslation({
+        sourceApi: 'openaiChatCompletions',
+        targetApi: 'openaiChatCompletions',
+        model: req.model,
+        payload: req.payload,
+        scope,
+        translate: (payload, options) => routeOpenAIChatCompletionsViaOpenAIChatCompletions(
+          { ...payload, stream: true },
+          options,
+        ),
+        renderInputError: openaiChatCompletionsInputError,
+        callTarget: targetPayload => scope.to.self({ ...req, payload: targetPayload }),
+      });
     }
 
     if (targetApi === 'anthropicMessages') {

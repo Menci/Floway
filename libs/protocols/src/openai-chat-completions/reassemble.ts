@@ -26,7 +26,7 @@ export const isOpenAIChatCompletionsTerminalFinishReason = (
 // Field-fidelity contract: every field an upstream emits must reach the
 // non-streaming result. Known streaming fields use their protocol semantics;
 // unknown fields fall through to captureExtras so future extensions survive.
-const KNOWN_DELTA_KEYS = new Set(['audio', 'function_call', 'content', 'role', 'reasoning_text', 'reasoning_opaque', 'reasoning_items', 'reasoning_details', 'refusal', 'tool_calls']);
+const KNOWN_DELTA_KEYS = new Set(['audio', 'function_call', 'content', 'role', 'reasoning_text', 'reasoning_content', 'reasoning', 'reasoning_opaque', 'reasoning_items', 'reasoning_details', 'thinking_blocks', 'refusal', 'tool_calls']);
 const KNOWN_TOOL_CALL_KEYS = new Set(['index', 'id', 'type', 'function', 'custom']);
 const KNOWN_CHOICE_KEYS = new Set(['index', 'delta', 'finish_reason', 'logprobs']);
 const KNOWN_CHUNK_KEYS = new Set(['id', 'object', 'created', 'model', 'choices', 'usage', 'system_fingerprint', 'service_tier']);
@@ -44,6 +44,8 @@ interface ChoiceAccumulator {
   readonly index: number;
   content: string;
   reasoningText: string;
+  reasoningContent: string;
+  reasoning: string;
   audio?: Partial<OpenAIChatCompletionsAudio>;
   functionCall?: { name: string; arguments: string };
   logprobs?: OpenAIChatCompletionsLogprobs;
@@ -51,6 +53,7 @@ interface ChoiceAccumulator {
   refusal?: string;
   readonly reasoningItems: unknown[];
   reasoningDetails?: unknown;
+  thinkingBlocks?: unknown;
   finishReason: OpenAIChatCompletionsChoiceNonStreaming['finish_reason'];
   readonly toolCalls: Map<number, ToolCallAccumulator>;
   readonly choiceExtras: Record<string, unknown>;
@@ -61,6 +64,8 @@ const createChoiceAccumulator = (index: number): ChoiceAccumulator => ({
   index,
   content: '',
   reasoningText: '',
+  reasoningContent: '',
+  reasoning: '',
   reasoningItems: [],
   finishReason: 'stop',
   toolCalls: new Map(),
@@ -142,6 +147,39 @@ const accumulateReasoningDetails = (current: unknown, incoming: unknown): unknow
   return details;
 };
 
+// LiteLLM/Anthropic `thinking_blocks` stream text deltas in `thinking` blocks
+// while `redacted_thinking` entries are opaque blocks that must stay separate.
+// https://github.com/BerriAI/litellm/blob/cad87a900fbe8b99eba258e6ebb23f58225a8002/litellm/types/llms/openai.py#L646-L651
+const accumulateThinkingBlocks = (current: unknown, incoming: unknown): unknown => {
+  if (!Array.isArray(incoming)) return incoming;
+  const blocks: unknown[] = Array.isArray(current) ? current : [];
+  for (const block of incoming) {
+    const previous = blocks.at(-1);
+    if (
+      !isJsonObject(previous)
+      || !isJsonObject(block)
+      || previous.type !== 'thinking'
+      || block.type !== 'thinking'
+      || (previous.index != null && block.index != null && !sameReasoningDetailKey('index', previous.index, block.index))
+    ) {
+      blocks.push(block);
+      continue;
+    }
+    const previousText = previous.thinking;
+    const text = block.thinking;
+    if ((previousText != null && typeof previousText !== 'string') || (text != null && typeof text !== 'string')) {
+      blocks.push(block);
+      continue;
+    }
+    const merged = { ...previous, ...block };
+    if (typeof previousText === 'string') merged.thinking = typeof text === 'string' ? previousText + text : previousText;
+    if (previous.index != null && block.index == null) merged.index = previous.index;
+    if (typeof previous.signature === 'string' && previous.signature !== '') merged.signature = previous.signature;
+    blocks[blocks.length - 1] = merged;
+  }
+  return blocks;
+};
+
 const finalizedToolCalls = (choice: ChoiceAccumulator): OpenAIChatCompletionsToolCall[] =>
   [...choice.toolCalls.entries()]
     .toSorted(([left], [right]) => left - right)
@@ -188,9 +226,12 @@ const finalizeChoice = (choice: ChoiceAccumulator): OpenAIChatCompletionsChoiceN
     ...(choice.functionCall === undefined ? {} : { function_call: choice.functionCall }),
     ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
     ...(choice.reasoningText ? { reasoning_text: choice.reasoningText } : {}),
+    ...(choice.reasoningContent ? { reasoning_content: choice.reasoningContent } : {}),
+    ...(choice.reasoning ? { reasoning: choice.reasoning } : {}),
     ...(choice.reasoningOpaque !== undefined ? { reasoning_opaque: choice.reasoningOpaque } : {}),
     ...(choice.reasoningItems.length > 0 ? { reasoning_items: choice.reasoningItems } : {}),
     ...(choice.reasoningDetails === undefined ? {} : { reasoning_details: choice.reasoningDetails }),
+    ...(choice.thinkingBlocks === undefined ? {} : { thinking_blocks: choice.thinkingBlocks }),
     ...choice.messageExtras,
   };
   return {
@@ -254,10 +295,13 @@ export const createOpenAIChatCompletionsEventAccumulator = (): OpenAIChatComplet
       captureExtras(delta, KNOWN_DELTA_KEYS, choice.messageExtras);
       if (typeof delta.content === 'string') choice.content += delta.content;
       if (typeof delta.reasoning_text === 'string') choice.reasoningText += delta.reasoning_text;
+      if (typeof delta.reasoning_content === 'string') choice.reasoningContent += delta.reasoning_content;
+      if (typeof delta.reasoning === 'string') choice.reasoning += delta.reasoning;
       if (typeof delta.reasoning_opaque === 'string') choice.reasoningOpaque = delta.reasoning_opaque;
       if (typeof delta.refusal === 'string') choice.refusal = (choice.refusal ?? '') + delta.refusal;
       if (Array.isArray(delta.reasoning_items)) choice.reasoningItems.push(...delta.reasoning_items);
       if (delta.reasoning_details != null) choice.reasoningDetails = accumulateReasoningDetails(choice.reasoningDetails, delta.reasoning_details);
+      if (delta.thinking_blocks != null) choice.thinkingBlocks = accumulateThinkingBlocks(choice.thinkingBlocks, delta.thinking_blocks);
       if (delta.function_call !== undefined) {
         const call = choice.functionCall ??= { name: '', arguments: '' };
         if (delta.function_call.name !== undefined) call.name = delta.function_call.name;

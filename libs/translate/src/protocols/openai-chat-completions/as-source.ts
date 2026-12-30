@@ -18,8 +18,10 @@ export const openaiChatCompletionsSourceProtocol: SourceProtocol<
     collectCandidates: collectOpenAIChatCompletionsReplayContents,
   },
   writeError: error => ({ body: { error: openaiChatCompletionsErrorFromIR(error) } }),
-  writeEvents: (payload, records, roundTrip) => writeOpenAIChatCompletionsEvents(records, {
+  writeEvents: (payload, records, roundTrip, options) => writeOpenAIChatCompletionsEvents(records, {
     continuousUsageStats: payload.stream_options?.include_usage === true && payload.stream_options?.continuous_usage_stats === true,
+    reasoningTextField: options.openaiChatCompletionsReasoningTextField,
+    roundTripSidecar: options.openaiChatCompletionsRoundTripSidecar,
     roundTrip,
   }),
 };

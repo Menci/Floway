@@ -28,6 +28,16 @@ export const isEncryptedReasoningDetail = (value: unknown): value is OpenAIChatC
   return 'type' in value && value.type === 'reasoning.encrypted' && 'data' in value && typeof value.data === 'string';
 };
 
+export interface OpenAIChatCompletionsRedactedThinkingBlock extends Record<string, unknown> {
+  type: 'redacted_thinking';
+  data: string;
+}
+
+export const isRedactedThinkingBlock = (value: unknown): value is OpenAIChatCompletionsRedactedThinkingBlock => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  return 'type' in value && value.type === 'redacted_thinking' && 'data' in value && typeof value.data === 'string';
+};
+
 const REASONING_FIELDS = [
   'reasoning_text',
   'reasoning_content',
@@ -40,9 +50,15 @@ const REASONING_FIELDS = [
 const hasAssistantAffinityAnnotation = (message: OpenAIChatCompletionsMessageEx<TextValue>): boolean => {
   if (message.role !== 'assistant') return false;
   if (hasOpaqueBlobAffinity(message)) return true;
-  if (!Array.isArray(message.reasoning_details)) return false;
-  return message.reasoning_details.some(detail =>
-    isEncryptedReasoningDetail(detail) && hasOpaqueBlobAffinity(detail));
+  if (Array.isArray(message.reasoning_details) && message.reasoning_details.some(detail =>
+    isEncryptedReasoningDetail(detail) && hasOpaqueBlobAffinity(detail))) {
+    return true;
+  }
+  if (Array.isArray(message.thinking_blocks) && message.thinking_blocks.some(block =>
+    isRedactedThinkingBlock(block) && hasOpaqueBlobAffinity(block))) {
+    return true;
+  }
+  return false;
 };
 
 export const unwrapOpenAIChatCompletionsAffinity = async <TText extends TextValue = string>(
@@ -53,6 +69,7 @@ export const unwrapOpenAIChatCompletionsAffinity = async <TText extends TextValu
     readonly index: number;
     readonly opaque: DecodedAffinityBlob | undefined;
     readonly details: Map<number, DecodedAffinityBlob>;
+    readonly thinkingBlocks: Map<number, DecodedAffinityBlob>;
   }> = [];
   let hasOwned = false;
 
@@ -74,7 +91,21 @@ export const unwrapOpenAIChatCompletionsAffinity = async <TText extends TextValu
         details.set(detailIndex, decoded);
       }
     }
-    if (opaque !== undefined || details.size > 0) locations.push({ index, opaque, details });
+    const thinkingBlocks = new Map<number, DecodedAffinityBlob>();
+    if (Array.isArray(message.thinking_blocks)) {
+      for (const [blockIndex, block] of message.thinking_blocks.entries()) {
+        if (!isRedactedThinkingBlock(block)) continue;
+        const decoded = await codec.unwrap(
+          block.data,
+          'openai-chat-completions.thinking_blocks.redacted_thinking.data',
+        );
+        if (decoded.kind === 'owned') hasOwned = true;
+        thinkingBlocks.set(blockIndex, decoded);
+      }
+    }
+    if (opaque !== undefined || details.size > 0 || thinkingBlocks.size > 0) {
+      locations.push({ index, opaque, details, thinkingBlocks });
+    }
   }
 
   if (!hasOwned) {
@@ -90,7 +121,8 @@ export const unwrapOpenAIChatCompletionsAffinity = async <TText extends TextValu
     if (location === undefined || message.role !== 'assistant') return message;
     const ownedOpaque = location.opaque?.kind === 'owned' ? location.opaque : undefined;
     const hasOwnedDetails = [...location.details.values()].some(blob => blob.kind === 'owned');
-    if (ownedOpaque === undefined && !hasOwnedDetails) return message;
+    const hasOwnedThinkingBlocks = [...location.thinkingBlocks.values()].some(blob => blob.kind === 'owned');
+    if (ownedOpaque === undefined && !hasOwnedDetails && !hasOwnedThinkingBlocks) return message;
 
     const next: OpenAIChatCompletionsAssistantMessageEx<TText> = ownedOpaque !== undefined
       ? withOpaqueBlobAffinity(message, { reasoning_opaque: toOpaqueBlobAffinity(ownedOpaque) })
@@ -104,16 +136,28 @@ export const unwrapOpenAIChatCompletionsAffinity = async <TText extends TextValu
         return withOpaqueBlobAffinity(detail, { data: toOpaqueBlobAffinity(decoded) });
       });
     }
+    if (hasOwnedThinkingBlocks && Array.isArray(message.thinking_blocks)) {
+      next.thinking_blocks = message.thinking_blocks.map((block, blockIndex) => {
+        const decoded = location.thinkingBlocks.get(blockIndex);
+        if (decoded?.kind !== 'owned' || !isRedactedThinkingBlock(block)) {
+          return block;
+        }
+        return withOpaqueBlobAffinity(block, { data: toOpaqueBlobAffinity(decoded) });
+      });
+    }
     return next;
   });
 
   const analysis = defineAffinityAnalysis([], candidate => {
-    const messages = locations.map(({ index, opaque, details }) => {
+    const messages = locations.map(({ index, opaque, details, thinkingBlocks }) => {
       const opaqueProjection = opaque === undefined ? undefined : projectOptionalAffinityBlob(opaque, candidate);
       const detailProjections = new Map(
         [...details].map(([detailIndex, blob]) => [detailIndex, projectOptionalAffinityBlob(blob, candidate)]),
       );
-      const projections = [...detailProjections.values()];
+      const thinkingBlockProjections = new Map(
+        [...thinkingBlocks].map(([blockIndex, blob]) => [blockIndex, projectOptionalAffinityBlob(blob, candidate)]),
+      );
+      const projections = [...detailProjections.values(), ...thinkingBlockProjections.values()];
       if (opaqueProjection !== undefined) projections.push(opaqueProjection);
       const dropsReasoning = projections.some(isIncompatibleAffinityProjection);
       const message = payload.messages[index];
@@ -167,7 +211,18 @@ export const projectOpenAIChatCompletionsAffinityIngress = <TText extends TextVa
       }
     }
 
-    const actions: OpaqueBlobIngressAction[] = [...detailActions.values()];
+    const thinkingBlockActions = new Map<number, OpaqueBlobIngressAction>();
+    if (Array.isArray(message.thinking_blocks)) {
+      for (const [blockIndex, block] of message.thinking_blocks.entries()) {
+        if (!isRedactedThinkingBlock(block)) continue;
+        const blockAffinity = readOpaqueBlobAffinitySlots(block)?.data;
+        if (blockAffinity !== undefined) {
+          thinkingBlockActions.set(blockIndex, projectOpaqueBlobForTarget(blockAffinity, target));
+        }
+      }
+    }
+
+    const actions: OpaqueBlobIngressAction[] = [...detailActions.values(), ...thinkingBlockActions.values()];
     if (opaqueAction !== undefined) actions.push(opaqueAction);
     const cleanAssistant = stripOpaqueBlobAffinity(message);
 
@@ -200,6 +255,24 @@ export const projectOpenAIChatCompletionsAffinityIngress = <TText extends TextVa
         delete next.reasoning_details;
       } else {
         next.reasoning_details = reasoningDetails;
+      }
+    }
+
+    if (thinkingBlockActions.size > 0 && Array.isArray(message.thinking_blocks)) {
+      const thinkingBlocks = message.thinking_blocks.flatMap((block, blockIndex) => {
+        const action = thinkingBlockActions.get(blockIndex);
+        if (action === undefined) return [block];
+        if (!isRedactedThinkingBlock(block)) {
+          throw new Error(`Recorded redacted thinking block is missing at index ${blockIndex}`);
+        }
+        const cleanBlock = stripOpaqueBlobAffinity(block);
+        if (action.kind === 'remove') return [];
+        return [{ ...cleanBlock, data: action.value }];
+      });
+      if (thinkingBlocks.length === 0) {
+        delete next.thinking_blocks;
+      } else {
+        next.thinking_blocks = thinkingBlocks;
       }
     }
 

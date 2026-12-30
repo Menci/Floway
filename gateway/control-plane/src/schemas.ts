@@ -28,6 +28,8 @@ import {
   isValidModelPattern,
   KEY_SOURCES,
   normalizeClientSettingsOverrides,
+  OPENAI_CHAT_COMPLETIONS_REASONING_TEXT_FIELD_VALUES,
+  OPENAI_CHAT_COMPLETIONS_ROUND_TRIP_SIDECAR_VALUES,
   OPENAI_RESPONSES_RETENTION_MAX_SECONDS,
   OPENAI_RESPONSES_RETENTION_MIN_SECONDS,
   OPENAI_RESPONSES_RETENTION_STEP_SECONDS,
@@ -287,6 +289,9 @@ export const clientSettingsOverridesBody = z.object({
   anthropicMessagesCacheTtl: z.enum(ANTHROPIC_MESSAGES_CACHE_TTL_VALUES).exactOptional(),
   anthropicMessagesSafeguardsModels: modelPatternListSchema.exactOptional(),
   codexAutoApprovalModels: modelPatternListSchema.exactOptional(),
+  openaiChatCompletionsReasoningTextField: z.enum(OPENAI_CHAT_COMPLETIONS_REASONING_TEXT_FIELD_VALUES).exactOptional(),
+  openaiChatCompletionsRoundTripSidecar: z.enum(OPENAI_CHAT_COMPLETIONS_ROUND_TRIP_SIDECAR_VALUES).exactOptional(),
+  openaiChatCompletionsNormalizeSameProtocolReasoning: z.boolean().exactOptional(),
 }).strict().transform(normalizeClientSettingsOverrides);
 
 export const createKeyBody = z.object({

@@ -20,6 +20,7 @@ import {
   withUpstreamHandlers,
 } from '../../common/test-fixtures.ts';
 import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-catalog';
+import { resolveClientSettings } from '@floway-dev/gateway-contracts';
 import type { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
 import { saveUpstreamForTest, tokenCountsFromUsage } from '@floway-dev/gateway-repo/testing';
 import { HttpTransportError } from '@floway-dev/http';
@@ -726,5 +727,128 @@ describe('chat/openai-chat-completions pipeline', () => {
       { role: 'user', parts: [{ text: 'Be concise.' }] },
       { role: 'user', parts: [{ text: 'Say hello' }] },
     ]);
+  });
+
+  it('normalizes same-protocol Chat Completions reasoning fields, round-trips thinking_blocks affinity, and suppresses sidecars when off', async () => {
+    const normalizeEnv = createTestPipelineEnv({
+      auth: {
+        clientSettings: resolveClientSettings({
+          key: {
+            openaiChatCompletionsReasoningTextField: 'reasoning_text',
+            openaiChatCompletionsRoundTripSidecar: 'thinking_blocks',
+            openaiChatCompletionsNormalizeSameProtocolReasoning: true,
+          },
+        }),
+      },
+    });
+    await seedUpstream(normalizeEnv.repo, makeUpstreamRecord({ id: 'up_norm_chat' }), [
+      makeTestUpstreamModel({
+        id: 'deepseek-r1',
+        endpoints: { openaiChatCompletions: {} },
+      }),
+    ]);
+
+    const seenPayloads: OpenAIChatCompletionsPayloadEx<TextValue>[] = [];
+    await withUpstreamHandlers({
+      custom: {
+        openaiChatCompletions: async (req, scope) => {
+          seenPayloads.push(req.payload);
+          const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
+            yield ok({
+              id: 'chatcmpl_up_norm',
+              object: 'chat.completion.chunk' as const,
+              created: 1,
+              model: 'deepseek-r1',
+              choices: [{ index: 0, delta: { role: 'assistant', reasoning_content: 'step 1 ' }, finish_reason: null }],
+            });
+            yield ok({
+              id: 'chatcmpl_up_norm',
+              object: 'chat.completion.chunk' as const,
+              created: 1,
+              model: 'deepseek-r1',
+              choices: [{ index: 0, delta: { reasoning_content: 'step 2', content: 'done' }, finish_reason: 'stop' }],
+            });
+          })());
+          return { response: operationOk({ status: 200, headers: [] }, stream) };
+        },
+      },
+    }, async () => {
+      const turn1 = await runHttpEntry(getCompiledDataPlane().httpRoutes.openaiChatCompletions, normalizeEnv.services, {
+        body: jsonBody({ model: 'deepseek-r1', stream: false, messages: [{ role: 'user', content: 'hi' }] }),
+      });
+      expect(turn1.status).toBe(200);
+      const turn1Json = JSON.parse(turn1.bodyText) as { choices: Array<{ message: Record<string, unknown> }> };
+      const msg1 = turn1Json.choices[0]!.message;
+      expect(msg1.content).toBe('done');
+      expect(msg1.reasoning_text).toBe('step 1 step 2');
+      expect(msg1.reasoning_content).toBeUndefined();
+      expect(msg1.reasoning_opaque).toBeUndefined();
+      expect(msg1.reasoning_details).toBeUndefined();
+      expect(Array.isArray(msg1.thinking_blocks)).toBe(true);
+
+      const turn2 = await runHttpEntry(getCompiledDataPlane().httpRoutes.openaiChatCompletions, normalizeEnv.services, {
+        body: jsonBody({
+          model: 'deepseek-r1',
+          stream: false,
+          messages: [
+            { role: 'user', content: 'hi' },
+            msg1,
+            { role: 'user', content: 'next' },
+          ],
+        }),
+      });
+      expect(turn2.status).toBe(200);
+      expect(seenPayloads[1]?.messages[1]).toMatchObject({
+        role: 'assistant',
+        content: 'done',
+        reasoning_content: 'step 1 step 2',
+      });
+    });
+
+    const offEnv = createTestPipelineEnv({
+      auth: {
+        clientSettings: resolveClientSettings({
+          key: {
+            openaiChatCompletionsReasoningTextField: 'reasoning',
+            openaiChatCompletionsRoundTripSidecar: 'off',
+            openaiChatCompletionsNormalizeSameProtocolReasoning: true,
+          },
+        }),
+      },
+    });
+    await seedUpstream(offEnv.repo, makeUpstreamRecord({ id: 'up_off_chat' }), [
+      makeTestUpstreamModel({
+        id: 'deepseek-r1',
+        endpoints: { openaiChatCompletions: {} },
+      }),
+    ]);
+
+    await withUpstreamHandlers({
+      custom: {
+        openaiChatCompletions: async (_req, scope) => {
+          const stream = createStream<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>>(scope, () => (async function* () {
+            yield ok({
+              id: 'chatcmpl_up_off',
+              object: 'chat.completion.chunk' as const,
+              created: 1,
+              model: 'deepseek-r1',
+              choices: [{ index: 0, delta: { role: 'assistant', reasoning_content: 'thought', content: 'ok' }, finish_reason: 'stop' }],
+            });
+          })());
+          return { response: operationOk({ status: 200, headers: [] }, stream) };
+        },
+      },
+    }, async () => {
+      const res = await runHttpEntry(getCompiledDataPlane().httpRoutes.openaiChatCompletions, offEnv.services, {
+        body: jsonBody({ model: 'deepseek-r1', stream: false, messages: [{ role: 'user', content: 'hi' }] }),
+      });
+      expect(res.status).toBe(200);
+      const json = JSON.parse(res.bodyText) as { choices: Array<{ message: Record<string, unknown> }> };
+      const msg = json.choices[0]!.message;
+      expect(msg.reasoning).toBe('thought');
+      expect(msg.reasoning_opaque).toBeUndefined();
+      expect(msg.reasoning_details).toBeUndefined();
+      expect(msg.thinking_blocks).toBeUndefined();
+    });
   });
 });

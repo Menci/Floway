@@ -32,6 +32,9 @@ export const routeOpenAIChatCompletionsViaAnthropicMessages =
 export const routeOpenAIChatCompletionsViaGeminiGenerateContent =
   composeTranslation(openaiChatCompletionsSourceProtocol, geminiGenerateContentTargetProtocol);
 
+export const routeOpenAIChatCompletionsViaOpenAIChatCompletions =
+  composeTranslation(openaiChatCompletionsSourceProtocol, openaiChatCompletionsTargetProtocol);
+
 export const routeOpenAIChatCompletionsViaOpenAIResponses =
   composeTranslation(openaiChatCompletionsSourceProtocol, openaiResponsesTargetProtocol);
 

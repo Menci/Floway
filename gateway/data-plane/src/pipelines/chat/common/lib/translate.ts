@@ -34,6 +34,7 @@ export const buildChatTranslateOptions = (
     ? Number(fallbackMaxTokensOption.value)
     : model.limits.max_output_tokens;
 
+  const clientSettings = scope.services.auth.clientSettings;
   return {
     sidecarCodec: sidecarCodecFactoryFor(scope.services.auth).codecFor(SidecarDomain.TranslatedAssistantTurn),
     fileStore: scope.services.fileStore,
@@ -41,6 +42,8 @@ export const buildChatTranslateOptions = (
     budgetToEffortThresholds: model.options.budgetToEffortThresholds,
     openaiChatCompletionsToolResultMedia: model.options.openaiChatCompletionsToolResultMedia,
     geminiGenerateContentMissingThoughtSignature: model.options.geminiGenerateContentMissingThoughtSignature,
+    openaiChatCompletionsReasoningTextField: clientSettings.openaiChatCompletionsReasoningTextField.value,
+    openaiChatCompletionsRoundTripSidecar: clientSettings.openaiChatCompletionsRoundTripSidecar.value,
     fallbackMaxOutputTokens,
   };
 };

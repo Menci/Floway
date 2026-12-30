@@ -425,7 +425,7 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       RERANK_PROTOCOLS: 'f524909f13',
     },
     '@floway-dev/translate': {
-      '*': 'ae119e02b0',
+      '*': 'd383d68605',
       SidecarTaggedValue: '6bfc407b64',
       routeAnthropicMessagesViaGeminiGenerateContent: '2d48c93d47',
       routeAnthropicMessagesViaOpenAIChatCompletions: '8af250cd17',
@@ -435,6 +435,7 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       routeGeminiGenerateContentViaOpenAIResponses: '3e9055db58',
       routeOpenAIChatCompletionsViaAnthropicMessages: '33c62e0f21',
       routeOpenAIChatCompletionsViaGeminiGenerateContent: '2109146103',
+      routeOpenAIChatCompletionsViaOpenAIChatCompletions: 'a1fdbd4ae6',
       routeOpenAIChatCompletionsViaOpenAIResponses: '6eb76844e3',
       routeOpenAIResponsesViaAnthropicMessages: '9c3b61c4b4',
       routeOpenAIResponsesViaGeminiGenerateContent: '18aa46c8e1',

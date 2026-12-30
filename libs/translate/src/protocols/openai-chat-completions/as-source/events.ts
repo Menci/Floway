@@ -8,9 +8,15 @@ import { provenanceSpanForAppend, replayTextProvenance, type TextProvenanceSpan 
 import { appendEmittedField, createEmittedFieldState, type EmittedFieldStates, type EmittedFieldState } from '../../../round-trip/reference/reference-builder.ts';
 import type { SourceEventWriterOptions } from '../../../shared/event-writer-options.ts';
 import { TextCoordinateIndex } from '../../../shared/text-coordinate-index.ts';
+import type { TranslateOptions } from '../../../types.ts';
 import { toOpenAIChatCompletionsInputAssistantTurn, type OpenAIChatCompletionsOutputAssistantTurnState } from '../as-target/assistant-turn.ts';
 import { openaiChatCompletionsErrorFromIR } from './error.ts';
-import { collectOpenAIChatCompletionsTextPlacements, computeOpenAIChatCompletionsTurnDigest, createOpenAIChatCompletionsSidecarDetails } from './round-trip.ts';
+import {
+  collectOpenAIChatCompletionsTextPlacements,
+  computeOpenAIChatCompletionsTurnDigest,
+  createOpenAIChatCompletionsSidecarDetails,
+  createOpenAIChatCompletionsSidecarThinkingBlocks,
+} from './round-trip.ts';
 import { usageFromIR } from './usage.ts';
 import { isJsonNumber, isJsonObject } from '@floway-dev/json-shared';
 import { doneFrame, eventFrame, type ProtocolFrame } from '@floway-dev/protocols/common';
@@ -28,6 +34,8 @@ interface OpenAIChatCompletionsEventWriterOptions extends SourceEventWriterOptio
   // Replay identity belongs to the newly emitted target audio, not the source IR content.
   audioMetadata?: (choice: number) => { id: string; expires_at: number };
   continuousUsageStats?: boolean;
+  reasoningTextField?: TranslateOptions['openaiChatCompletionsReasoningTextField'];
+  roundTripSidecar?: TranslateOptions['openaiChatCompletionsRoundTripSidecar'];
 }
 
 const tierFields = (tier?: string): { service_tier?: string } => tier === undefined ? {} : { service_tier: tier };
@@ -71,12 +79,14 @@ const isIRTokenLogprob = (value: unknown): value is IROutputTokenLogprob =>
 // Emitted deltas carry the assistant extension fields (reasoning, annotations) beside the standard ones.
 type ChatChoiceChunk = Omit<OpenAIChatCompletionsStreamEvent['choices'][number], 'delta' | 'index'> & { index: number; delta: OpenAIChatCompletionsAssistantDeltaEx };
 type ChatChunkFields = Partial<Pick<OpenAIChatCompletionsStreamEvent, 'service_tier' | 'usage'>>;
-type ChatTextField = 'content' | 'refusal' | 'reasoning_text';
+type ChatTextField = 'content' | 'refusal' | 'reasoning_text' | 'reasoning_content' | 'reasoning';
 
 export const writeOpenAIChatCompletionsEvents = async function* (
   records: AsyncIterable<IRRecord>,
   options: OpenAIChatCompletionsEventWriterOptions,
 ): AsyncGenerator<ProtocolFrame<OpenAIChatCompletionsStreamEventEx>> {
+  const reasoningTextField = options.reasoningTextField ?? 'reasoning_text';
+  const roundTripSidecar = options.roundTripSidecar ?? 'reasoning_details';
   let metadata = { id: '', model: '', created: 0 };
   let started = false;
   const startedChoices = new Set<number>();
@@ -280,8 +290,8 @@ export const writeOpenAIChatCompletionsEvents = async function* (
           continue;
         }
         if (path.length === 6 && path[2] === 'items' && (path[4] === 'summary' || path[4] === 'content')) {
-          appendEmittedField(options.roundTrip.builder, textState(choice, 'reasoning_text'), record.value, record.referencePieceIds);
-          yield deltaFrame(choice, { reasoning_text: record.value }, tier);
+          appendEmittedField(options.roundTrip.builder, textState(choice, reasoningTextField), record.value, record.referencePieceIds);
+          yield deltaFrame(choice, { [reasoningTextField]: record.value }, tier);
           continue;
         }
         if (path.length === 5 && path[2] === 'items' && (path[4] === 'arguments' || path[4] === 'input')) {
@@ -384,16 +394,26 @@ export const writeOpenAIChatCompletionsEvents = async function* (
         appendEmittedField(options.roundTrip.builder, textState(record.choice, 'refusal'), choice.refusal_details.explanation);
         yield deltaFrame(record.choice, { refusal: choice.refusal_details.explanation }, tier);
       }
-      const summary = nativeAccumulator(record.choice).result().choices.find(choice => choice.index === record.choice)?.message.reasoning_text;
-      if (typeof summary === 'string' && summary !== '') {
-        yield deltaFrame(record.choice, { reasoning_details: [{ type: 'reasoning.summary', summary, format: 'unknown', index: 0 }] }, tier);
+      if (roundTripSidecar !== 'off') {
+        if (roundTripSidecar === 'reasoning_details') {
+          const summary = nativeAccumulator(record.choice).result().choices.find(choice => choice.index === record.choice)?.message[reasoningTextField];
+          if (typeof summary === 'string' && summary !== '') {
+            yield deltaFrame(record.choice, { reasoning_details: [{ type: 'reasoning.summary', summary, format: 'unknown', index: 0 }] }, tier);
+          }
+        }
+        const nativeChoice = nativeAccumulator(record.choice).result().choices.find(choice => choice.index === record.choice);
+        if (nativeChoice === undefined) throw new Error(`Missing Chat Completions choice ${record.choice} at choice_end`);
+        const sourceTurnDigest = await computeOpenAIChatCompletionsTurnDigest(nativeChoice.message);
+        const input = toOpenAIChatCompletionsInputAssistantTurn<EmittedFieldStates>(nativeChoice.message, outputState(record.choice));
+        const data = await options.roundTrip.encodeSidecar(record.choice, sourceTurnDigest, input.turn, input.state, collectOpenAIChatCompletionsTextPlacements(input.turn));
+        if (roundTripSidecar === 'reasoning_details') {
+          yield deltaFrame(record.choice, { reasoning_details: createOpenAIChatCompletionsSidecarDetails(data) }, tier);
+        } else if (roundTripSidecar === 'reasoning_opaque') {
+          yield deltaFrame(record.choice, { reasoning_opaque: data }, tier);
+        } else {
+          yield deltaFrame(record.choice, { thinking_blocks: createOpenAIChatCompletionsSidecarThinkingBlocks(data) }, tier);
+        }
       }
-      const nativeChoice = nativeAccumulator(record.choice).result().choices.find(choice => choice.index === record.choice);
-      if (nativeChoice === undefined) throw new Error(`Missing Chat Completions choice ${record.choice} at choice_end`);
-      const sourceTurnDigest = await computeOpenAIChatCompletionsTurnDigest(nativeChoice.message);
-      const input = toOpenAIChatCompletionsInputAssistantTurn<EmittedFieldStates>(nativeChoice.message, outputState(record.choice));
-      const data = await options.roundTrip.encodeSidecar(record.choice, sourceTurnDigest, input.turn, input.state, collectOpenAIChatCompletionsTextPlacements(input.turn));
-      yield deltaFrame(record.choice, { reasoning_details: createOpenAIChatCompletionsSidecarDetails(data) }, tier);
       yield chunk([{ index: record.choice, delta: {}, finish_reason: record.finish_reason }], tierFields(tier));
       continue;
     }

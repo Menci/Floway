@@ -4,8 +4,9 @@ import {
   affinityIdentity,
   type AffinityEgressOptions,
 } from '../../common/index.ts';
-import { isEncryptedReasoningDetail } from '../lib/affinity.ts';
+import { isEncryptedReasoningDetail, isRedactedThinkingBlock } from '../lib/affinity.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
+import type { OpenAIChatCompletionsRoundTripSidecar } from '@floway-dev/gateway-contracts';
 import { requireNonNegativeSafeJsonInteger } from '@floway-dev/json-shared';
 import {
   createStream,
@@ -74,13 +75,29 @@ const wrapReasoningDetails = async (value: unknown, options: AffinityEgressOptio
   }));
 };
 
+const wrapThinkingBlocks = async (value: unknown, options: AffinityEgressOptions): Promise<unknown> => {
+  if (!Array.isArray(value)) return value;
+  return await Promise.all(value.map(async block => {
+    if (!isRedactedThinkingBlock(block)) return block;
+    return {
+      ...block,
+      data: await options.codec.wrap(
+        block.data,
+        options.affinity,
+        'openai-chat-completions.thinking_blocks.redacted_thinking.data',
+      ),
+    };
+  }));
+};
+
 const wrapOpenAIChatCompletionsAffinityEgress = <S>(
   scope: StageScope<S>,
   source: Stream<OpenAIChatCompletionsStreamEventEx, OperationStreamError>,
-  options: AffinityEgressOptions,
+  options: AffinityEgressOptions & { readonly sidecarMode: Exclude<OpenAIChatCompletionsRoundTripSidecar, 'off'> },
 ): Stream<OpenAIChatCompletionsStreamEventEx, OperationStreamError> =>
   createStream(scope, producer => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>> {
     const reader = producer.open(source);
+    const stampReasoningOpaque = options.sidecarMode !== 'thinking_blocks';
     // One choice is one logical assistant element, so its carrier frame before
     // finish_reason (or native completion when finish_reason is absent) is both
     // the turn prefix and final opaque snapshot.
@@ -118,15 +135,25 @@ const wrapOpenAIChatCompletionsAffinityEgress = <S>(
           const state = previous === undefined || previous.finished ? { finished: false } : previous;
           choices.set(index, state);
 
-          const { reasoning_opaque: opaque, ...sourceVisibleDelta } = sourceDelta as OpenAIChatCompletionsAssistantDeltaEx;
-          if (typeof opaque === 'string') state.opaque = opaque;
-          const delta = Object.hasOwn(sourceVisibleDelta, 'reasoning_details')
-            ? { ...sourceVisibleDelta, reasoning_details: await wrapReasoningDetails(sourceVisibleDelta.reasoning_details, options) }
-            : sourceVisibleDelta;
+          let delta: OpenAIChatCompletionsAssistantDeltaEx = sourceDelta as OpenAIChatCompletionsAssistantDeltaEx;
+          if (stampReasoningOpaque && Object.hasOwn(delta, 'reasoning_opaque')) {
+            const { reasoning_opaque: opaque, ...rest } = delta;
+            if (typeof opaque === 'string') state.opaque = opaque;
+            delta = rest;
+          }
+          if (Object.hasOwn(delta, 'reasoning_details')) {
+            delta = { ...delta, reasoning_details: await wrapReasoningDetails(delta.reasoning_details, options) };
+          }
+          if (Object.hasOwn(delta, 'thinking_blocks')) {
+            delta = { ...delta, thinking_blocks: await wrapThinkingBlocks(delta.thinking_blocks, options) };
+          }
           const hasVisibleProjection = Object.keys(delta).length > 0 || Object.keys(choiceExtras).length > 0;
 
-          if (!isOpenAIChatCompletionsTerminalFinishReason(finishReason)) {
-            if (hasVisibleProjection) {
+          if (!isOpenAIChatCompletionsTerminalFinishReason(finishReason) || !stampReasoningOpaque) {
+            if (isOpenAIChatCompletionsTerminalFinishReason(finishReason)) {
+              state.finished = true;
+              visibleChoices.push({ index, ...choiceExtras, delta, finish_reason: finishReason } as StreamingChoice);
+            } else if (hasVisibleProjection) {
               visibleChoices.push({ index, ...choiceExtras, delta, finish_reason: null } as StreamingChoice);
             }
             continue;
@@ -165,7 +192,7 @@ const wrapOpenAIChatCompletionsAffinityEgress = <S>(
       }
 
       if (producer.signal.aborted) return;
-      if (!failed && lastEvent !== undefined) {
+      if (!failed && lastEvent !== undefined && stampReasoningOpaque) {
         const unfinished = [...choices.entries()].filter(([, state]) => !state.finished);
         if (unfinished.length > 0) {
           const wrappedChoices = await Promise.all(unfinished.map(async ([index, state]) => {
@@ -212,10 +239,14 @@ export const stampOpenAIChatCompletionsAffinityEgressStage = defineStep({
     const res = await scope.next(req);
     if (!res.response.ok) return res;
 
+    const sidecarMode = scope.services.auth.clientSettings.openaiChatCompletionsRoundTripSidecar.value;
+    if (sidecarMode === 'off') return res;
+
     const { head, body } = res.response.value;
     const wrapped = wrapOpenAIChatCompletionsAffinityEgress(scope, body, {
       codec: affinityCodecFor(scope.services.auth),
       affinity: affinityIdentity(req.upstream, req.model, req.candidate.rules),
+      sidecarMode,
     });
     return {
       ...res,
