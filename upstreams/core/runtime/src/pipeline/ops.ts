@@ -10,9 +10,11 @@ import {
 import { protocolError, rawError, transportError, type OperationError } from './error.ts';
 import { isJsonObject, readSafeJsonInteger, type TextValue } from '@floway-dev/json-shared';
 import {
+  createStream,
   getHeader,
   ok,
   type Result,
+  type Scope,
   type Stream,
 } from '@floway-dev/pipeline';
 import {
@@ -42,7 +44,11 @@ import {
 } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIAlphaSearchPayload } from '@floway-dev/protocols/openai-alpha-search';
 import {
+  decodeOpenAIAudioSpeechBytesStream,
+  decodeOpenAIAudioSpeechStream,
   decodeOpenAIAudioTranscriptionsStream,
+  type OpenAIAudioSpeechPayload,
+  type OpenAIAudioSpeechStreamItem,
   type OpenAIAudioTranscriptionRequest,
   type OpenAIAudioTranscriptionStreamItem,
 } from '@floway-dev/protocols/openai-audio';
@@ -172,6 +178,11 @@ export interface ProtocolOpMap {
     readonly response: Stream<OpenAIImagesStreamItem, OperationStreamError> | OpenAIImagesResultEx;
     readonly error: OpenAIErrorBodyEx;
   };
+  readonly openaiAudioSpeech: {
+    readonly request: { payload: OpenAIAudioSpeechPayload };
+    readonly response: Stream<OpenAIAudioSpeechStreamItem, OperationStreamError>;
+    readonly error: OpenAIErrorBodyEx;
+  };
   readonly openaiAudioTranscriptions: {
     readonly request: { payload: OpenAIAudioTranscriptionRequest };
     readonly response: Stream<OpenAIAudioTranscriptionStreamItem, OperationStreamError> | BufferedHttpBody;
@@ -210,7 +221,7 @@ export type ProtocolStreamOp = {
 export type ProtocolError<Op extends ProtocolOp> = ProtocolOpMap[Op]['error'];
 export type ProtocolOperationError<Op extends ProtocolOp> = OperationError<ProtocolError<Op>>;
 
-export interface DecodeProtocolScalarContext<Op extends ProtocolOp> {
+export interface DecodeProtocolContext<Op extends ProtocolOp> {
   readonly req: {
     readonly model: UpstreamModel;
     readonly payload: ProtocolOpMap[Op]['request']['payload'];
@@ -219,28 +230,58 @@ export interface DecodeProtocolScalarContext<Op extends ProtocolOp> {
 }
 
 export type DecodeProtocolStreamFn<Op extends ProtocolOp> = (
-  context: DecodeProtocolScalarContext<Op>,
+  context: DecodeProtocolContext<Op>,
 ) => (
   frames: AsyncIterable<Result<SseReadableFrame, HttpTransportFailure>>,
   signal: AbortSignal,
 ) => AsyncIterable<Result<ProtocolStreamEvent<Op>, OperationStreamError>>;
 
+export interface DecodeProtocolRawStreamContext<Op extends ProtocolOp>
+  extends DecodeProtocolContext<Op> {
+  readonly scope: Scope;
+  readonly body: Stream<Uint8Array, HttpTransportFailure> | null;
+}
+
+export type DecodeProtocolRawStreamFn<Op extends ProtocolOp> = (
+  context: DecodeProtocolRawStreamContext<Op>,
+) => Promise<Result<ProtocolResponse<Op>, OperationError<never>>> | Result<ProtocolResponse<Op>, OperationError<never>>;
+
 export type DecodeProtocolScalarFn<Op extends ProtocolOp> = (
   body: BufferedHttpBody,
-  context: DecodeProtocolScalarContext<Op>,
+  context: DecodeProtocolContext<Op>,
 ) => Result<ProtocolScalarResponse<Op>, OperationError<never>>;
+
+type ProtocolOpBodyDecoders<Op extends ProtocolOp> =
+  [ProtocolStreamEvent<Op>] extends [never]
+    ? {
+        readonly decodeStream?: never;
+        readonly decodeRawStream?: never;
+        readonly decodeScalar: DecodeProtocolScalarFn<Op>;
+      }
+    : [ProtocolScalarResponse<Op>] extends [never]
+        ? [ProtocolStreamEvent<Op>] extends [Uint8Array]
+            ? {
+                readonly decodeStream?: DecodeProtocolStreamFn<Op>;
+                readonly decodeRawStream: DecodeProtocolRawStreamFn<Op>;
+                readonly decodeScalar?: never;
+              }
+            : {
+                readonly decodeStream: DecodeProtocolStreamFn<Op>;
+                readonly decodeRawStream?: DecodeProtocolRawStreamFn<Op>;
+                readonly decodeScalar?: never;
+              }
+        : {
+            readonly decodeStream: DecodeProtocolStreamFn<Op>;
+            readonly decodeRawStream?: never;
+            readonly decodeScalar: DecodeProtocolScalarFn<Op>;
+          };
 
 export type ProtocolOpSpec<Op extends ProtocolOp> = {
   readonly slug: string;
   readonly decodeError?: (
     body: BufferedHttpBody,
   ) => DecodedProtocolError<ProtocolError<Op>> | null;
-} & ([ProtocolStreamEvent<Op>] extends [never]
-  ? { readonly decodeStream?: never }
-  : { readonly decodeStream: DecodeProtocolStreamFn<Op> })
-  & ([ProtocolScalarResponse<Op>] extends [never]
-    ? { readonly decodeScalar?: never }
-    : { readonly decodeScalar: DecodeProtocolScalarFn<Op> });
+} & ProtocolOpBodyDecoders<Op>;
 
 const decodeJsonObject = <T>(
   body: BufferedHttpBody,
@@ -383,6 +424,24 @@ export const PROTOCOL_OPS: ProtocolOpSpecs = Object.freeze<ProtocolOpSpecs>({
     slug: 'openai-images-edits',
     decodeStream: () => (frames, signal) => decodeOpenAIImagesStream(frames, { signal }),
     decodeScalar: decodeJsonObject<OpenAIImagesResultEx>,
+    decodeError: decodeOpenAIError,
+  },
+  openaiAudioSpeech: {
+    slug: 'openai-audio-speech',
+    decodeStream: () => (frames, signal) => decodeOpenAIAudioSpeechStream(frames, { signal }),
+    decodeRawStream: ({ scope, body }) => {
+      if (body === null) {
+        return ok(createStream(scope, () => (async function* () {})()));
+      }
+      return ok(createStream(scope, producer => (async function* () {
+        const reader = producer.open(body);
+        try {
+          yield* decodeOpenAIAudioSpeechBytesStream(reader, { signal: producer.signal });
+        } finally {
+          reader.discard();
+        }
+      })(), { moveResources: [body] }));
+    },
     decodeError: decodeOpenAIError,
   },
   openaiAudioTranscriptions: {

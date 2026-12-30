@@ -91,6 +91,7 @@ export const workerdConfig = (root: string): unknown => ({
       '/messages/*',
       '/embeddings',
       '/images/*',
+      '/audio/speech',
       '/models',
       '/azure-api.codex/*',
     ],

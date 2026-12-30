@@ -4,7 +4,6 @@ import {
   createReadHttpRequestStage,
   createResolveCandidatesStage,
   defineHttpRoute,
-  encodeHttpStage,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -100,7 +99,6 @@ export const anthropicMessagesCountTokensRoute = defineHttpRoute(
     stages: [
       createReadHttpRequestStage(ANTHROPIC_MESSAGES_PAYLOAD_SPILL_SCHEMA),
       parseAnthropicMessagesCountTokensHttpStage,
-      encodeHttpStage,
       encodeAnthropicMessagesCountTokensResponseStage,
       createResolveCandidatesStage({
         kind: 'generation',

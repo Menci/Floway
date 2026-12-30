@@ -36,18 +36,21 @@ const encodeGeminiSseFailure = (
 export const encodeGeminiGenerateContentResponseStage = createEncodeInboundProtocolResponseStage({
   name: 'gateway:gemini-generate-content:encode-protocol-response',
   renderError: renderGeminiGenerateContentError,
-  keepAliveFrame: KEEP_ALIVE_FRAME,
-  createSseHandlers: () => ({
-    panicLogMessage: 'Mid-stream panic while encoding Gemini GenerateContent SSE response',
-    onEvent: (event: GeminiGenerateContentStreamEvent, producer) => {
-      const frame = eventFrame(event);
-      producer.services.dump?.frame(frame);
-      if (isGeminiGenerateContentErrorEvent(event)) {
-        producer.services.dump?.failed('Upstream SSE reported an error');
-      }
-      const sse = geminiGenerateContentProtocolFrameToSSEFrame(frame);
-      return sse === null ? [] : [sse];
-    },
-    onError: (error, producer) => [encodeGeminiSseFailure(error, producer.services.dump)],
-  }),
+  stream: {
+    kind: 'sse',
+    keepAliveFrame: KEEP_ALIVE_FRAME,
+    createHandlers: () => ({
+      panicLogMessage: 'Mid-stream panic while encoding Gemini GenerateContent SSE response',
+      onEvent: (event: GeminiGenerateContentStreamEvent, producer) => {
+        const frame = eventFrame(event);
+        producer.services.dump?.frame(frame);
+        if (isGeminiGenerateContentErrorEvent(event)) {
+          producer.services.dump?.failed('Upstream SSE reported an error');
+        }
+        const sse = geminiGenerateContentProtocolFrameToSSEFrame(frame);
+        return sse === null ? [] : [sse];
+      },
+      onError: (error, producer) => [encodeGeminiSseFailure(error, producer.services.dump)],
+    }),
+  },
 });

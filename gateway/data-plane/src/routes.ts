@@ -100,6 +100,7 @@ export const mountDataPlane = (
   mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.openaiCompletions, 'openaiCompletions');
   mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.openaiImagesGenerations, 'openaiImagesGenerations');
   mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.openaiImagesEdits, 'openaiImagesEdits');
+  mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.openaiAudioSpeech, 'openaiAudioSpeech');
   mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.openaiAudioTranscriptions, 'openaiAudioTranscriptions');
   mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.cohereV1Rerank, 'cohereV1Rerank');
   mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.cohereV2Rerank, 'cohereV2Rerank');

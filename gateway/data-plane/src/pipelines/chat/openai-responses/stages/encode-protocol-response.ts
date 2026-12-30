@@ -4,6 +4,7 @@ import {
 } from '../../../../shared/internal-error.ts';
 import {
   createEncodeInboundProtocolResponseStage,
+  SSE_COMMENT_KEEP_ALIVE_FRAME,
   type GatewayServices,
   type SseStreamHandlers,
 } from '../../../common/index.ts';
@@ -166,14 +167,17 @@ const createOpenAIResponsesSseHandlers = (
 export const encodeOpenAIResponsesResponseStage = createEncodeInboundProtocolResponseStage({
   name: 'gateway:openai-responses:encode-protocol-response',
   wrapNonJson: wrapNonJsonOpenAIResponsesError,
-  keepAliveFrame: clientSettings =>
-    (clientSettings.openaiResponsesPingKeepAlive.value ? PING_KEEP_ALIVE_FRAME : undefined),
   okHeaders: headers => setHeader(
     headers,
     OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
     OPENAI_RESPONSES_REASONING_INCLUDED_VALUE,
   ),
-  createSseHandlers: createOpenAIResponsesSseHandlers,
+  stream: {
+    kind: 'sse',
+    keepAliveFrame: clientSettings =>
+      (clientSettings.openaiResponsesPingKeepAlive.value ? PING_KEEP_ALIVE_FRAME : SSE_COMMENT_KEEP_ALIVE_FRAME),
+    createHandlers: createOpenAIResponsesSseHandlers,
+  },
 });
 
 export const encodeOpenAIResponsesCompactResponseStage = createEncodeInboundProtocolResponseStage({
