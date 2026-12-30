@@ -37,10 +37,10 @@ describe('ChatGPT signals', () => {
       },
     }));
 
-    expect(rowFor('2026-07-28T14:30:00.000Z')).toBe(`ChatGPT Pro | 88% 5h | ${RATE_LIMITED} 2h 30m`);
-    expect(rowFor('2026-07-28T12:45:00.000Z')).toBe(`ChatGPT Pro | 88% 5h | ${RATE_LIMITED} 45m`);
+    expect(rowFor('2026-07-28T14:30:00.000Z')).toBe(`ChatGPT Pro 200 | 88% 5h | ${RATE_LIMITED} 2h 30m`);
+    expect(rowFor('2026-07-28T12:45:00.000Z')).toBe(`ChatGPT Pro 200 | 88% 5h | ${RATE_LIMITED} 45m`);
     // A day out still reads in hours, and any time left never reads as none.
-    expect(rowFor('2026-07-30T12:00:00.000Z')).toBe(`ChatGPT Pro | 88% 5h | ${RATE_LIMITED} 48h`);
-    expect(rowFor('2026-07-28T12:00:01.000Z')).toBe(`ChatGPT Pro | 88% 5h | ${RATE_LIMITED} 1m`);
+    expect(rowFor('2026-07-30T12:00:00.000Z')).toBe(`ChatGPT Pro 200 | 88% 5h | ${RATE_LIMITED} 48h`);
+    expect(rowFor('2026-07-28T12:00:01.000Z')).toBe(`ChatGPT Pro 200 | 88% 5h | ${RATE_LIMITED} 1m`);
   });
 });
