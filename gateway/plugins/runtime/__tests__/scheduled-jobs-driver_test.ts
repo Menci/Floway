@@ -12,8 +12,11 @@ import {
   HOST_CONTRACT_EPOCH,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
   type PluginBaseContext,
+  type PluginFileStore,
+  type PluginKvStore,
   type PluginManifest,
   type PluginScheduledJobHandler,
+  type PluginServerContext,
 } from '@floway-dev/gateway-plugins-shared';
 import { initRepo } from '@floway-dev/gateway-repo';
 import { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
@@ -43,7 +46,11 @@ const runSession = (
   mode: 'preflight' | 'activate',
 ) => {
   const session = driver.createSetupSession(pluginId, manifest);
-  const ctx: Record<string, unknown> = { pluginId };
+  const ctx: PluginServerContext & Record<string, unknown> = {
+    pluginId,
+    kv: {} as PluginKvStore,
+    files: {} as PluginFileStore,
+  };
   session.attachContext(ctx);
   const register = ctx.registerScheduledJob as (id: unknown, handler: unknown) => void;
   for (const [id, handler] of calls) {

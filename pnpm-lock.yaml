@@ -554,6 +554,9 @@ importers:
       '@floway-dev/platform':
         specifier: workspace:*
         version: link:../../libs/platform
+      '@floway-dev/plugin-contracts':
+        specifier: workspace:*
+        version: link:../../libs/plugin-contracts
       '@floway-dev/pricing':
         specifier: workspace:*
         version: link:../../libs/pricing
@@ -1152,6 +1155,9 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
+      '@floway-dev/gateway-data-plane':
+        specifier: workspace:*
+        version: link:../../gateway/data-plane
       '@types/node':
         specifier: ^26
         version: 26.6.12

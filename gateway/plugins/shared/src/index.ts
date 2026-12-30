@@ -44,6 +44,8 @@ export {
   type PluginHostCompat,
   type PluginInternalHostModules,
   type PluginManifest,
+  type PluginModelsCatalogContributionEntry,
+  type PluginModelsCatalogContributions,
   type PluginScheduledJobContribution,
   type PluginServerEntry,
   type PluginUpstreamContribution,

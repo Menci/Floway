@@ -2,30 +2,50 @@ import type { Hono } from 'hono';
 
 import { createDataPlaneAuthMiddleware, servePipelineHttp } from './hosts/http.ts';
 import { servePipelineWebSocket } from './hosts/websocket.ts';
-import { serveGeminiModelInfo } from './models/gemini.ts';
-import { isGeminiClient, serveModels } from './models/http.ts';
+import { isGeminiClient, serveGeminiModelInfo, serveModels } from './models/http.ts';
 import type { DataPlaneWithUpstreamKind, HostErrorRenderer } from './pipelines/common/index.ts';
 import { renderGeminiHostError } from './pipelines/common/lib/gemini-errors.ts';
 import { renderOpenAIHostError } from './pipelines/common/lib/openai-errors.ts';
 import { getCompiledDataPlane, type CompiledDataPlane } from './pipelines/compiled.ts';
 import { PUBLIC_DATA_PLANE_ROUTES, type PublicDataPlaneRoute } from '@floway-dev/gateway-contracts';
-import type { AuthedContext, AuthVars } from '@floway-dev/gateway-runtime';
+import {
+  gatewayRuntimeBindingsFromContext,
+  type AuthedContext,
+  type AuthVars,
+  type GatewayRuntimeBindings,
+} from '@floway-dev/gateway-runtime';
 
 const geminiGenerateContentHostError = renderGeminiHostError(() => 500);
 
 type CompiledHttpRouteKey = keyof CompiledDataPlane['httpRoutes'];
 
-export type { DataPlaneWithUpstreamKind };
+export type DataPlaneWithPluginLease = <T>(
+  requirements: Readonly<Record<string, readonly string[]>>,
+  bindings: Pick<GatewayRuntimeBindings, 'repo' | 'fileStore'>,
+  fn: () => Promise<T>,
+) => Promise<T>;
 
 export interface MountDataPlaneOptions {
-  readonly withUpstreamKind?: DataPlaneWithUpstreamKind;
+  readonly withPluginLease?: DataPlaneWithPluginLease;
 }
 
 export const mountDataPlane = (
   app: Hono<{ Variables: AuthVars }>,
   options?: MountDataPlaneOptions,
 ) => {
-  const withUpstreamKind = options?.withUpstreamKind;
+  const withPluginLease = options?.withPluginLease;
+  const withUpstreamKind: DataPlaneWithUpstreamKind | undefined = withPluginLease === undefined
+    ? undefined
+    : (kind, bindings, fn) => withPluginLease({ upstreams: [kind] }, bindings, fn);
+  const wrapModelsCatalog = (
+    handler: (c: AuthedContext) => Promise<Response>,
+  ): ((c: AuthedContext) => Promise<Response>) => withPluginLease === undefined
+    ? handler
+    : c => withPluginLease(
+      { modelsCatalog: ['*'] },
+      gatewayRuntimeBindingsFromContext(c),
+      () => handler(c),
+    );
   // Eagerly compile at mount time so invalid pipeline graphs surface on startup,
   // while handlers read `getCompiledDataPlane()` dynamically so atomic
   // `rebuildCompiledDataPlane()` swaps take effect on mounted routes.
@@ -92,10 +112,13 @@ export const mountDataPlane = (
   mountRoute(PUBLIC_DATA_PLANE_ROUTES.codexOpenAIResponsesWebSocket, openaiHostError, openaiResponsesWebSocketHandler);
   mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.codexOpenAIImagesGenerations, 'openaiImagesGenerations');
   mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.codexOpenAIImagesEdits, 'openaiImagesEdits');
-  mountRoute(PUBLIC_DATA_PLANE_ROUTES.codexModels, openaiHostError, serveModels);
+  const modelsHandler = wrapModelsCatalog(serveModels);
+  const geminiModelInfoHandler = wrapModelsCatalog(serveGeminiModelInfo);
 
-  mountRoute(PUBLIC_DATA_PLANE_ROUTES.models, modelsHostError, serveModels);
-  mountRoute(PUBLIC_DATA_PLANE_ROUTES.geminiModel, () => geminiGenerateContentHostError, serveGeminiModelInfo);
+  mountRoute(PUBLIC_DATA_PLANE_ROUTES.codexModels, openaiHostError, modelsHandler);
+
+  mountRoute(PUBLIC_DATA_PLANE_ROUTES.models, modelsHostError, modelsHandler);
+  mountRoute(PUBLIC_DATA_PLANE_ROUTES.geminiModel, () => geminiGenerateContentHostError, geminiModelInfoHandler);
   mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.openaiEmbeddings, 'openaiEmbeddings');
   mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.openaiCompletions, 'openaiCompletions');
   mountPipelineHttp(PUBLIC_DATA_PLANE_ROUTES.openaiImagesGenerations, 'openaiImagesGenerations');

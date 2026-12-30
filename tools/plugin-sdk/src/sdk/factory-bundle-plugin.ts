@@ -9,7 +9,7 @@ import {
 } from 'oxc-parser';
 import type { Plugin } from 'vite';
 
-import { auditEntryModuleSource } from '@floway-dev/gateway-plugins/archive';
+import { auditFactoryModuleSource } from '@floway-dev/gateway-plugins/archive';
 import {
   HOST_SERVER_MODULE_SPECIFIERS,
   HOST_WEB_MODULE_SPECIFIERS,
@@ -147,6 +147,7 @@ export interface TransformToPluginFactoryOptions {
 export interface TransformToPluginFactoryResult {
   readonly code: string;
   readonly importedSymbols: Record<string, Set<string>>;
+  readonly exportedNames: ReadonlySet<string>;
 }
 
 export const transformChunkToPluginFactory = (
@@ -350,18 +351,23 @@ export const transformChunkToPluginFactory = (
   sections.push('};');
 
   const finalCode = `${sections.join('\n')}\n`;
-  const auditDiagnostics = auditEntryModuleSource(options.side, options.filename, finalCode);
+  const auditDiagnostics = auditFactoryModuleSource(options.side, options.filename, finalCode);
   if (auditDiagnostics.length > 0) {
     throw new Error(
       `Compiled ${options.side} plugin bundle failed residual-import audit:\n${auditDiagnostics.map(d => d.message).join('\n')}`,
     );
   }
 
-  return { code: finalCode, importedSymbols };
+  return {
+    code: finalCode,
+    importedSymbols,
+    exportedNames: new Set(exportEntries.map(entry => entry.exportedName)),
+  };
 };
 
 export interface PluginFactoryBundleCapture {
   importedSymbols: Record<string, Set<string>>;
+  exportedNames: ReadonlySet<string>;
   bundledModuleIds: readonly string[];
   emittedCss: string;
 }
@@ -379,6 +385,7 @@ export const createPluginFactoryBundler = (
 
   const capture: PluginFactoryBundleCapture = {
     importedSymbols: {},
+    exportedNames: new Set<string>(),
     bundledModuleIds: [],
     emittedCss: '',
   };
@@ -466,6 +473,7 @@ export const createPluginFactoryBundler = (
       chunk.code = transformed.code;
 
       capture.importedSymbols = transformed.importedSymbols;
+      capture.exportedNames = transformed.exportedNames;
       capture.bundledModuleIds = Object.keys(chunk.modules);
       capture.emittedCss = cssParts.join('\n');
     },

@@ -287,6 +287,15 @@ const buildPluginSide = async (params: {
     throw new Error(`Expected 1 chunk from ${params.side} plugin build, got ${chunks.length}.`);
   }
 
+  if (!capture.exportedNames.has('setup')) {
+    const hint = capture.exportedNames.has('default')
+      ? ' Found a default export; export a named `setup` function (`export const setup = ...`) instead of `export default { setup }`.'
+      : ' Export a named `setup` function (`export const setup = ...`).';
+    throw new Error(
+      `Plugin ${params.side} entry "${params.entryId}" does not export a named "setup" function.${hint}`,
+    );
+  }
+
   return {
     code: chunks[0]!.code,
     capture,

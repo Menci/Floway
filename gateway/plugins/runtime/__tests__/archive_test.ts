@@ -270,6 +270,18 @@ describe('unpackAndAuditPluginArchive', () => {
         expectedSide: 'web',
         expectedCode: 'LOAD_THROW',
       },
+      {
+        label: 'default-exported object wrapper without named setup in server',
+        server: 'export default () => { const __default = { setup() {} }; return { default: __default }; };',
+        expectedSide: 'server',
+        expectedCode: 'LOAD_THROW',
+      },
+      {
+        label: 'concise empty object return without setup in web',
+        web: 'export default () => ({});',
+        expectedSide: 'web',
+        expectedCode: 'LOAD_THROW',
+      },
     ];
 
     for (const testCase of cases) {
@@ -301,6 +313,70 @@ describe('unpackAndAuditPluginArchive', () => {
     );
     expect(nestedAsyncScan.hasTopLevelAwait).toBe(false);
     expect(nestedAsyncScan.hasDefaultFactory).toBe(true);
+    expect(nestedAsyncScan.missingSetupExport).toBe(false);
+
+    const spreadScan = scanPluginEntryModule(
+      'server/index.mjs',
+      'export default (__import) => { const { default: _, ...rest } = __import("zod"); return { ...rest }; };',
+    );
+    expect(spreadScan.missingSetupExport).toBe(false);
+
+    const nestedFnReturnScan = scanPluginEntryModule(
+      'server/index.mjs',
+      'export default () => { const inner = () => { return { notSetup: 1 }; }; throw new Error(String(inner())); };',
+    );
+    expect(nestedFnReturnScan.missingSetupExport).toBe(false);
+  });
+
+  test('resolves English archive identity names from localized manifests across valid and incompatible archives', async () => {
+    const localizedManifest = buildManifest({
+      name: { en: 'Acme Provider', 'zh-Hans': 'Acme 服务商' },
+    });
+
+    const okBytes = packZip({
+      'manifest.json': JSON.stringify(localizedManifest),
+      'server/index.mjs': VALID_SERVER_SOURCE,
+      'web/index.mjs': VALID_WEB_SOURCE,
+      'web/styles.css': '',
+      'web/locales/en.json': '{}',
+    });
+    const unpacked = await unpackAndAuditPluginArchive(okBytes);
+    expect(unpacked.ok).toBe(true);
+    if (!unpacked.ok) return;
+    expect(unpacked.archive.identity).toEqual({
+      id: 'acme-plugin',
+      name: 'Acme Provider',
+      version: '1.0.0',
+    });
+
+    const auditFailBytes = packZip({
+      'manifest.json': JSON.stringify(localizedManifest),
+      'server/index.mjs': 'export const notFactory = 1;',
+      'web/index.mjs': VALID_WEB_SOURCE,
+      'web/styles.css': '',
+      'web/locales/en.json': '{}',
+    });
+    const auditFail = await unpackAndAuditPluginArchive(auditFailBytes);
+    expect(auditFail.ok).toBe(false);
+    if (auditFail.ok || auditFail.kind !== 'incompatible') return;
+    expect(auditFail.identity).toEqual({
+      id: 'acme-plugin',
+      name: 'Acme Provider',
+      version: '1.0.0',
+    });
+
+    const unsupportedBytes = packZip({
+      'manifest.json': JSON.stringify({ ...localizedManifest, schemaVersion: 99 }),
+      'server/index.mjs': VALID_SERVER_SOURCE,
+    });
+    const unsupported = await unpackAndAuditPluginArchive(unsupportedBytes);
+    expect(unsupported.ok).toBe(false);
+    if (unsupported.ok || unsupported.kind !== 'incompatible') return;
+    expect(unsupported.identity).toEqual({
+      id: 'acme-plugin',
+      name: 'Acme Provider',
+      version: '1.0.0',
+    });
   });
 
   test('resolves English archive identity names from localized manifests across valid and incompatible archives', async () => {

@@ -119,7 +119,12 @@ describe('plugin report helpers', () => {
       serverDiagnosticsJson: null,
       serverCompatFingerprint: null,
     });
-    const archiveIncompatReport = buildStoredReport(archiveIncompatRecord, HOST_COMPAT_TABLE, []);
+    const archiveIncompatReport = buildStoredReport(
+      archiveIncompatRecord,
+      HOST_COMPAT_TABLE,
+      [],
+      parseStoredManifest(archiveIncompatRecord.manifestJson),
+    );
     expect(archiveIncompatReport.status).toBe('incompatible');
     expect(archiveIncompatReport.serverStatus).toBe('incompatible');
     expect(archiveIncompatReport.webStatus).toBe('incompatible');
@@ -132,19 +137,31 @@ describe('plugin report helpers', () => {
       code: 'UNSUPPORTED_MANIFEST_SCHEMA',
       message: 'Persisted unsupported schema diagnostic',
     };
-    const unsupportedWithPersisted = buildStoredReport(makeStoredRecord({
+    const unsupportedWithPersistedRecord = makeStoredRecord({
       manifestJson: JSON.stringify({ ...makeManifest(), schemaVersion: 99 }),
       archiveIncompatible: true,
       archiveDiagnosticsJson: JSON.stringify([schemaDiag]),
-    }), HOST_COMPAT_TABLE, []);
+    });
+    const unsupportedWithPersisted = buildStoredReport(
+      unsupportedWithPersistedRecord,
+      HOST_COMPAT_TABLE,
+      [],
+      parseStoredManifest(unsupportedWithPersistedRecord.manifestJson),
+    );
     expect(unsupportedWithPersisted.manifest).toBeNull();
     expect(unsupportedWithPersisted.diagnostics).toEqual([schemaDiag]);
 
-    const unsupportedWithoutPersisted = buildStoredReport(makeStoredRecord({
+    const unsupportedWithoutPersistedRecord = makeStoredRecord({
       manifestJson: JSON.stringify({ ...makeManifest(), schemaVersion: 99 }),
       archiveIncompatible: false,
       archiveDiagnosticsJson: null,
-    }), HOST_COMPAT_TABLE, []);
+    });
+    const unsupportedWithoutPersisted = buildStoredReport(
+      unsupportedWithoutPersistedRecord,
+      HOST_COMPAT_TABLE,
+      [],
+      parseStoredManifest(unsupportedWithoutPersistedRecord.manifestJson),
+    );
     expect(unsupportedWithoutPersisted.manifest).toBeNull();
     expect(unsupportedWithoutPersisted.diagnostics).toEqual([
       expect.objectContaining({ code: 'UNSUPPORTED_MANIFEST_SCHEMA' }),
@@ -159,7 +176,12 @@ describe('plugin report helpers', () => {
       serverDiagnosticsJson: null,
       serverCompatFingerprint: null,
     });
-    const nonArchiveReport = buildStoredReport(nonArchiveRecord, HOST_COMPAT_TABLE, []);
+    const nonArchiveReport = buildStoredReport(
+      nonArchiveRecord,
+      HOST_COMPAT_TABLE,
+      [],
+      parseStoredManifest(nonArchiveRecord.manifestJson),
+    );
     expect(nonArchiveReport.serverStatus).toBe('standby');
     expect(nonArchiveReport.webStatus).toBe('compatible');
     expect(nonArchiveReport.status).toBe('active');

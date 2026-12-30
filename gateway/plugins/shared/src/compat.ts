@@ -60,6 +60,24 @@ const HOST_CONTRIBUTION_CONTRACT_TYPES: Readonly<
       ],
     },
   },
+  modelsCatalog: {
+    server: {
+      '@floway-dev/gateway-data-plane/models-catalog': [
+        'CatalogUpstreamMeta',
+        'ModelsCatalogApiKey',
+        'ModelsCatalogContribution',
+        'ModelsCatalogEntry',
+        'ModelsCatalogFormatter',
+        'ModelsCatalogRequestContext',
+        'ModelsCatalogTransform',
+        'ModelsCatalogUser',
+        'PublicModel',
+        'PublicModelAliasedFrom',
+        'UpstreamModel',
+      ],
+    },
+    web: {},
+  },
   scheduledJobs: {
     server: {
       '@floway-dev/gateway-plugins-shared': [
@@ -71,6 +89,19 @@ const HOST_CONTRIBUTION_CONTRACT_TYPES: Readonly<
   },
 };
 
+const isContributionDeclared = (
+  contributions: PluginContributions,
+  key: PluginContributionKey,
+): boolean => {
+  switch (key) {
+  case 'upstreams':
+    return (contributions.upstreams?.length ?? 0) > 0;
+  case 'modelsCatalog':
+    return contributions.modelsCatalog !== undefined;
+  case 'scheduledJobs':
+    return (contributions.scheduledJobs?.length ?? 0) > 0;
+  }
+};
 const mergeContractTypeMap = (
   target: Record<string, Set<string>>,
   source: HostContractTypeMap,
@@ -105,8 +136,7 @@ export const collectRequiredHostContractTypes = (
   const result: Record<string, Set<string>> = {};
   mergeContractTypeMap(result, HOST_BASE_CONTRACT_TYPES[side]);
   for (const key of Object.keys(HOST_CONTRIBUTION_CONTRACT_TYPES) as PluginContributionKey[]) {
-    const declared = contributions[key];
-    if (declared !== undefined && declared.length > 0) {
+    if (isContributionDeclared(contributions, key)) {
       mergeContractTypeMap(result, HOST_CONTRIBUTION_CONTRACT_TYPES[key][side]);
     }
   }
