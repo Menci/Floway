@@ -266,14 +266,35 @@ describe('/alpha/search data plane', () => {
         settings: { filters: { allowed_domains: ['example.com'], blocked_domains: ['sub.example.com'] } },
         commands: {
           search_query: [{ q: 'react', domains: ['other.com'] }],
-          image_query: [{ q: 'photo', domains: [] }, { q: 'diagram', domains: ['other.com'] }],
+          image_query: [{ q: 'diagram', domains: ['other.com'] }],
           open: [{ ref_id: 'https://sub.example.com/' }],
           find: false,
         },
       });
-      expect(body.output).toMatch(/react.*photo.*diagram.*sub\.example\.com.*find.*boolean/s);
+      expect(body.output).toMatch(/react.*diagram.*sub\.example\.com.*find.*boolean/s);
       expect(calls).toEqual([]);
       expect(usage).toEqual([]);
+    });
+
+    it.each(['search_query', 'image_query'])('applies the same optional query hints for %s', async field => {
+      const { calls, usage } = await postLocal({
+        settings: { filters: { allowed_domains: ['example.com'] } },
+        commands: {
+          [field]: [
+            { q: 'empty', domains: [] },
+            { q: 'scalar', domains: 'other.test', recency: -1 },
+            { q: 'mixed', domains: ['city.example.com', 1], recency: 1.5 },
+          ],
+        },
+      });
+      expect(calls).toHaveLength(3);
+      expect(calls.map(call => call.body)).toEqual(expect.arrayContaining([
+        expect.objectContaining({ query: 'empty', include_domains: ['example.com'] }),
+        expect.objectContaining({ query: 'scalar', include_domains: ['example.com'] }),
+        expect.objectContaining({ query: 'mixed', include_domains: ['city.example.com'] }),
+      ]));
+      for (const call of calls) expect(call.body).not.toHaveProperty('time_range');
+      expect(usage).toMatchObject([{ action: 'search', requests: 3 }]);
     });
 
     // https://docs.tavily.com/documentation/api-reference/endpoint/search

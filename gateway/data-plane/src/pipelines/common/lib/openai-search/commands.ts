@@ -9,7 +9,7 @@ export type OpenAISearchCommand =
   | {
     readonly kind: 'invalid';
     readonly attempted: OpenAISearchOperation;
-    readonly title: 'Invalid ref_id' | 'Missing argument' | 'Invalid argument';
+    readonly title: 'Invalid ref_id' | 'Missing argument';
     readonly message: string;
   }
   | { readonly kind: 'wrong-type'; readonly subProperty: string; readonly message: string };
@@ -48,9 +48,10 @@ const wrongTypeError = (subProperty: string, actualType: string): string =>
 
 // Declaration order also fixes the output order for mixed Alpha commands.
 // https://github.com/openai/codex/blob/2f19a57704fb7b1db032bc38cf995034254eaebb/codex-rs/codex-api/src/search.rs#L31-L213
+const QUERY_FIELDS = new Set(['q', 'recency', 'domains']);
 const COMMAND_FIELDS = new Map([
-  ['search_query', new Set(['q', 'recency', 'domains'])],
-  ['image_query', new Set(['q', 'recency', 'domains'])],
+  ['search_query', QUERY_FIELDS],
+  ['image_query', QUERY_FIELDS],
   ['open', new Set(['ref_id'])],
   ['find', new Set(['ref_id', 'pattern'])],
 ]);
@@ -91,45 +92,22 @@ export const parseOpenAISearchCommands = (args: Record<string, unknown>): Parsed
         }
       }
       const id = commands.length;
-      if (key === 'search_query') {
+      if (key === 'search_query' || key === 'image_query') {
+        const kind = key === 'search_query' ? 'search' : 'image-search';
         const query = stringField(record, 'q');
         if (record === undefined || query === '') {
-          commands.push({ kind: 'invalid', attempted: { kind: 'search', id, query }, title: 'Missing argument', message: missingArgError('q') });
+          commands.push({ kind: 'invalid', attempted: { kind, id, query }, title: 'Missing argument', message: missingArgError('q') });
           continue;
         }
         const { domains, recency } = record;
         const allowed = Array.isArray(domains) ? domains.filter((domain): domain is string => typeof domain === 'string') : [];
         const recencyDays = readSafeJsonInteger(recency);
         commands.push({
-          kind: 'search',
+          kind,
           id,
           query,
           ...(allowed.length === 0 ? {} : { domains: allowed }),
           ...(recencyDays !== undefined && recencyDays >= 0 ? { recencyDays } : {}),
-        });
-        continue;
-      }
-      if (key === 'image_query') {
-        const query = stringField(record, 'q');
-        const attempted = { kind: 'image-search', id, query } as const;
-        if (record === undefined || query.trim() === '') {
-          commands.push({ kind: 'invalid', attempted, title: 'Missing argument', message: missingArgError('q') });
-          continue;
-        }
-        const { domains, recency } = record;
-        const recencyDays = readSafeJsonInteger(recency);
-        if (domains != null && (!Array.isArray(domains) || !domains.every(domain => typeof domain === 'string'))) {
-          commands.push({ kind: 'invalid', attempted, title: 'Invalid argument', message: 'Error: domains must be an array of strings.' });
-          continue;
-        }
-        if (recency != null && (recencyDays === undefined || recencyDays < 0)) {
-          commands.push({ kind: 'invalid', attempted, title: 'Invalid argument', message: 'Error: recency must be a non-negative safe integer.' });
-          continue;
-        }
-        commands.push({
-          ...attempted,
-          ...(domains == null ? {} : { domains }),
-          ...(recencyDays === undefined ? {} : { recencyDays }),
         });
         continue;
       }

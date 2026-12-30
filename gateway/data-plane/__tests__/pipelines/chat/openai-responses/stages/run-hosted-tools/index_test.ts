@@ -515,21 +515,32 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     expect(await env.repo.webSearchUsage.listAll()).toMatchObject([{ action: 'search', requests: 1 }]);
   });
 
+  it.each(['search_query', 'image_query'])('validates whitespace per query and bills only the valid sibling for %s', async field => {
+    const { env, model } = await searchEnv();
+    const { inputs, onGenerate } = searchTurns(JSON.stringify({ [field]: [{ q: 'ok' }, { q: '  ' }] }));
+    const queries: string[] = [];
+    const { response, bodyText } = await withStubResponses({ onGenerate }, async () =>
+      await withMockedTavily(q => queries.push(q), async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+        body: { model, input: 'Search', tools: [{ type: 'web_search', search_content_types: ['text', 'image'] }] },
+      })));
+    expect(response.status, bodyText).toBe(200);
+    expect(queries).toEqual(['ok']);
+    expect(inputs[1]?.input).toContainEqual(expect.objectContaining({ type: 'function_call_output', output: expect.stringContaining('Search query must not be empty') }));
+    expect(await env.repo.webSearchUsage.listAll()).toMatchObject([{ action: 'search', requests: 1 }]);
+  });
+
   it.each([
     { types: undefined, commands: { image_query: [{ q: 'photo' }] }, message: 'search_content_types' },
     { types: ['text'], commands: { image_query: [{}] }, message: 'search_content_types' },
     { types: ['text'], commands: { image_query: false }, message: 'search_content_types' },
-    { types: ['image'], commands: { image_query: [{ q: 'photo', domains: ['site.test', 1] }] }, message: 'domains' },
-    { types: ['image'], commands: { image_query: [{ q: 'ok' }, { q: 'bad', recency: -1 }] }, message: 'recency' },
-    { types: ['image'], commands: { image_query: [{ q: 'ok' }, { q: '  ' }] }, message: 'missing required argument' },
-    { types: ['text', 'image'], commands: { search_query: [{ q: 'ok' }], image_query: false }, message: 'array of objects' },
+    { types: ['image'], commands: { image_query: false }, message: 'array of objects' },
+    { types: ['image'], commands: { image_query: [{ q: 'ok' }, {}] }, message: 'ambiguous' },
+    { types: ['text', 'image'], commands: { search_query: [{ q: 'ok' }], image_query: false }, message: 'ambiguous' },
     { types: ['text', 'image'], commands: { search_query: [{ q: 'ok' }, {}], image_query: null }, message: 'ambiguous' },
     { types: ['image'], commands: { search_query: [{ q: 'text' }] }, message: 'search_content_types' },
     { types: ['image'], commands: { image_query: [] }, message: 'Malformed arguments' },
     { types: ['image'], commands: { image_query: [{ q: '' }] }, message: 'missing required argument' },
     { types: ['image'], commands: { image_query: [{ q: 'x'.repeat(1001) }] }, message: 'at most 1000' },
-    { types: ['image'], commands: { image_query: [{ q: 'photo', domains: 'site.test' }] }, message: 'domains' },
-    { types: ['image'], commands: { image_query: [{ q: 'photo', domains: [] }] }, message: 'no results' },
     { types: ['text', 'image'], commands: { image_query: [{ q: 'photo' }], open: [{ ref_id: 'https://site.test' }] }, message: 'ambiguous' },
   ])('does not dispatch or bill $commands with content types $types', async ({ types, commands, message }) => {
     const { env, model } = await searchEnv();

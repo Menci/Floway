@@ -798,13 +798,8 @@ const createSearchDispatcher = (
           data: schemaDiagnostic(field, 'Disabled search type', `Error: ${field} is not enabled by search_content_types.`),
         };
       }
-      const hasImages = fields.includes('image_query');
-      if (hasImages && !fields.includes(undefined)) {
-        // A malformed image batch must not charge for valid sibling queries.
-        const diagnostic = parsedCommands.find(command => !isOpenAISearchOperation(command));
-        if (diagnostic) return { kind: 'ok', data: projectResponsesSearch([diagnostic], { outcomes: [] }, false) };
-      } else if (parsedCommands.length > 1 && !parsedCommands.every(op => op.kind === 'search')) {
-        const guidance = hasImages
+      if (parsedCommands.length > 1 && !parsedCommands.every(op => op.kind === 'search' || op.kind === 'image-search')) {
+        const guidance = fields.includes('image_query')
           ? 'Batch search_query and image_query together. Send each open or find entry in a separate call.'
           : 'Multiple `search_query` entries are fine (they collapse into one search). '
             + 'For `open`/`find`, or any mix of kinds, split into one call per `open[]` entry, `find[]` entry, or `search_query[]` batch.';
