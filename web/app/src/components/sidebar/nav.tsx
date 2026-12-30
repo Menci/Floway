@@ -16,7 +16,7 @@ import { FlowayLogo } from '../logo';
 import { UserAvatar } from '../users/avatar';
 import { accountPage, dashboardPages, navGroups } from './pages';
 import { pageNavigation } from '@floway-dev/web-lib';
-import { ConfirmDialog, useDialogInvocation } from '@floway-dev/web-ui';
+import { ConfirmDialog, isPlainPrimaryClick, useDialogInvocation } from '@floway-dev/web-ui';
 import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
 import {
   Button,
@@ -227,7 +227,7 @@ function SidebarLink({ collapsed = false, icon, label, onNavigate, pending, to }
   const styles = useStyles();
   const handleLinkClick = useLinkClickHandler(to, pageNavigation);
   const handleClick: MouseEventHandler<HTMLAnchorElement> = event => {
-    const followsInThisView = event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+    const followsInThisView = isPlainPrimaryClick(event);
     handleLinkClick(event);
     if (followsInThisView) onNavigate?.();
   };

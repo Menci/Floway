@@ -9,6 +9,14 @@ export interface RouteAddress {
   onClick: (event: MouseEvent<HTMLElement>) => void;
 }
 
+export const isPlainPrimaryClick = (event: MouseEvent<HTMLElement>): boolean =>
+  !event.defaultPrevented
+  && event.button === 0
+  && !event.metaKey
+  && !event.altKey
+  && !event.ctrlKey
+  && !event.shiftKey;
+
 // The address a control carries so that every click the browser handles itself
 // -- middle, modified, and "open in new tab" from the context menu -- lands on
 // a real anchor and opens a second tab. Only the plain left click is taken
@@ -32,11 +40,31 @@ export function useRouteAddress(
         routerClick(event);
         return;
       }
-      // The test `useLinkClickHandler` applies before it takes a click of its
-      // own: every other click belongs to the browser.
-      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.altKey || event.ctrlKey || event.shiftKey) return;
+      if (!isPlainPrimaryClick(event)) return;
       event.preventDefault();
       onActivate();
+    },
+  };
+}
+
+// The same plain-click split as `useRouteAddress`, for a full-document
+// navigation whose click handler also transitions the control into a disabled
+// or busy state. Fluent's `useARIAButtonProps` removes `href` when `disabled`
+// or `disabledFocusable` turns true, and React flushes a discrete click's state
+// update before the browser runs the anchor's default activation, so relying on
+// the anchor's native click navigation would silently drop the redirect.
+// https://github.com/microsoft/fluentui/blob/6dee27b023a2d989f032b4adacb2135d336a67fb/packages/react-components/react-aria/library/src/button/useARIAButtonProps.ts#L147-L149
+export function documentAddress(
+  href: string,
+  onNavigate?: () => void,
+): RouteAddress {
+  return {
+    href,
+    onClick: event => {
+      if (!isPlainPrimaryClick(event)) return;
+      event.preventDefault();
+      window.location.assign(href);
+      onNavigate?.();
     },
   };
 }
