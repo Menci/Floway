@@ -160,38 +160,22 @@ export const recordScalarMetering = async (
   },
 ): Promise<void> => {
   const { metrics, response, entries, finishedAt } = record;
-  await emitUsageEntries(scope, entries);
-
-  if (!response.ok) {
-    // Every non-aborted failure passing through the upstream attempt boundary
-    // records a failed attempt sample (`errorsNoOutput`).
-    if (response.error.kind === 'aborted' || scope.signal.aborted) return;
+  if (response.ok || (response.error.kind !== 'aborted' && !scope.signal.aborted)) {
     scope.services.dump?.setTtftMs(null);
+    const failed = !response.ok;
+    const outputTokens = failed ? 0 : sumOutputTokens(entries);
     scope.detach(async services => {
       await persistPerformanceSample(services.gatewayRepo, {
         metrics,
-        failed: true,
+        failed,
         ttftMs: null,
         firstOutputTokenAt: null,
-        outputTokens: 0,
+        outputTokens,
         requestFinishedAt: finishedAt,
       });
     });
-    return;
   }
-
-  scope.services.dump?.setTtftMs(null);
-  const outputTokens = sumOutputTokens(entries);
-  scope.detach(async services => {
-    await persistPerformanceSample(services.gatewayRepo, {
-      metrics,
-      failed: false,
-      ttftMs: null,
-      firstOutputTokenAt: null,
-      outputTokens,
-      requestFinishedAt: finishedAt,
-    });
-  });
+  await emitUsageEntries(scope, entries);
 };
 
 export const wrapMeteredStream = <TEvent>(
@@ -231,46 +215,40 @@ export const wrapMeteredStream = <TEvent>(
       if (settled) return;
       settled = true;
 
+      const finishedAt = performance.now();
+      if (firstOutputTokenAt === null) {
+        producer.services.dump?.setTtftMs(null);
+      }
       let entries: readonly UsageEntry[] = [];
-      let hasUsageFinishError = false;
-      let usageFinishError: unknown = null;
-
-      if (accumulator !== null) {
-        try {
+      try {
+        if (accumulator !== null) {
           entries = accumulator.finish({
             completedNormally: outcome.completedNormally,
             aborted: outcome.aborted,
             panicked: outcome.panicked,
           });
-        } catch (finishError) {
-          hasUsageFinishError = true;
-          usageFinishError = finishError;
+          await emitUsageEntries(producer, entries);
         }
-        await emitUsageEntries(producer, entries);
-      }
-      if (firstOutputTokenAt === null) {
-        producer.services.dump?.setTtftMs(null);
-      }
-
-      if (!outcome.panicked && outcome.recordPerformance) {
-        const finishedAt = performance.now();
-        const recordedTtftMs = ttftMs;
-        const recordedFirstOutputTokenAt = firstOutputTokenAt;
-        const outputTokens = sumOutputTokens(entries);
-        producer.detach(async services => {
-          await persistPerformanceSample(services.gatewayRepo, {
-            metrics,
-            failed: outcome.failed,
-            ttftMs: recordedTtftMs,
-            firstOutputTokenAt: recordedFirstOutputTokenAt,
-            outputTokens,
-            requestFinishedAt: finishedAt,
+      } catch (error) {
+        if (!outcome.panicked) throw error;
+        console.error('Floway: failed to finalize usage during a stream panic', error);
+      } finally {
+        if (!outcome.panicked && outcome.recordPerformance) {
+          const { failed } = outcome;
+          const recordedTtftMs = ttftMs;
+          const recordedFirstOutputTokenAt = firstOutputTokenAt;
+          const outputTokens = sumOutputTokens(entries);
+          producer.detach(async services => {
+            await persistPerformanceSample(services.gatewayRepo, {
+              metrics,
+              failed,
+              ttftMs: recordedTtftMs,
+              firstOutputTokenAt: recordedFirstOutputTokenAt,
+              outputTokens,
+              requestFinishedAt: finishedAt,
+            });
           });
-        });
-      }
-
-      if (hasUsageFinishError && !outcome.panicked) {
-        throw usageFinishError;
+        }
       }
     };
 

@@ -1897,8 +1897,8 @@ const en = {
         edit: 'Edit quota',
         reset: 'Reset quota?',
         delete: 'Delete quota?',
-        resetMessage: 'Start a new quota period for {{user}}?',
-        deleteMessage: 'Remove this quota for {{user}}?',
+        resetMessage: 'Start a new quota period for {{user}} ({{scope}})?',
+        deleteMessage: 'Remove the quota for {{user}} ({{scope}})?',
       },
       errors: {
         load: 'Could not load quotas',

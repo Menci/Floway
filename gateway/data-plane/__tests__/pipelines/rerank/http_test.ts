@@ -269,12 +269,40 @@ test('cross-protocol render failure bills valid canonical 2xx usage and returns 
   assertEquals(performance.errorsNoOutput, 0);
 });
 
-test.each([
+const rerankErrorCases = [
   { path: '/v1/rerank', messageField: 'message' },
   { path: '/v2/rerank', messageField: 'message' },
   { path: '/jina/v1/rerank', messageField: 'detail' },
   { path: '/voyage/v1/rerank', messageField: 'detail' },
-] as const)('$path formats transport panic 502 using its protocol error envelope', async ({ path, messageField }) => {
+] as const;
+
+test.each(rerankErrorCases)('$path denies an exhausted user quota with a protocol-native 429 before dispatch', async ({ path, messageField }) => {
+  const { apiKey, repo } = await setupAppTest();
+  await saveRerankUpstream(repo, { protocol: 'jina-v1' });
+  assertEquals(await repo.userQuotas.insert({
+    id: crypto.randomUUID(), userId: apiKey.userId, upstreamId: null, limitUsd: '1', enforce: true,
+    reset: { kind: 'manual' }, startsAt: Date.now(), spentUsd: '1', unpriced: false,
+  }), true);
+  let fetchCalls = 0;
+  await withMockedFetch(
+    () => {
+      fetchCalls++;
+      return jsonResponse({ results: [] });
+    },
+    async () => {
+      const response = await requestAppWithWarmModels(path, {
+        method: 'POST',
+        headers: requestHeaders(apiKey.key),
+        body: JSON.stringify({ model: 'public-reranker', query: 'query', documents: ['one'] }),
+      });
+      assertEquals(fetchCalls, 0);
+      assertEquals(response.status, 429);
+      assertEquals(await response.json(), { [messageField]: 'Floway user quota reached.' });
+    },
+  );
+});
+
+test.each(rerankErrorCases)('$path formats transport panic 502 using its protocol error envelope', async ({ path, messageField }) => {
   const { apiKey, repo } = await setupAppTest();
   await saveRerankUpstream(repo, { protocol: 'jina-v1' });
 

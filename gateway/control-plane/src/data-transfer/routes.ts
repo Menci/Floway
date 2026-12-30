@@ -373,12 +373,26 @@ export const createDataTransferRoutes = <Registrations extends readonly AnyUpstr
 
     // Users precede their API keys, and proxies precede upstream fallback refs.
     await repo.restoreUsers({ mode, users, externalIdentities, passkeys });
+    if (mode === 'merge') {
+      for (const user of users) {
+        if (user.deletedAt !== null) await repo.userQuotas.deleteByUserId(user.id);
+      }
+    }
     for (const quota of userQuotas) {
-      const previous = quotaByScope.get(JSON.stringify([quota.userId, quota.upstreamId]));
-      const saved = previous === undefined
-        ? await repo.userQuotas.insert(quota)
-        : await repo.userQuotas.replaceIfCurrent([{ ...quota, id: previous.id, revision: previous.revision }]);
-      if (!saved) throw new Error('Floway: quota changed while restoring the backup');
+      let previous = quotaByScope.get(JSON.stringify([quota.userId, quota.upstreamId]));
+      let saved = false;
+      for (let attempt = 0; attempt < 100; attempt++) {
+        saved = previous === undefined
+          ? await repo.userQuotas.insert(quota)
+          : await repo.userQuotas.replaceIfCurrent([{ ...quota, id: previous.id, revision: previous.revision }]);
+        if (saved) break;
+        // A settlement can advance the revision during import. The scoped
+        // lookup also includes the user's total, which must stay separate.
+        const candidates = await repo.userQuotas.list(quota.userId, quota.upstreamId);
+        previous = candidates.find(row => row.upstreamId === quota.upstreamId);
+        if (previous === undefined) break;
+      }
+      if (!saved) return c.json({ error: 'Quota changed while restoring the backup' }, 409);
     }
     for (const { userId, preferences } of userPreferences) await repo.userPreferences.save(userId, preferences);
     await repo.groups.restore(groups);

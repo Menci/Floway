@@ -4,6 +4,7 @@ import {
   createRecordMeteringStage,
   createResolveCandidatesStage,
   createRetainOnClientDisconnectStage,
+  createRunFailoverStage,
   defineHttpRoute,
   encodeHttpStage,
   GATEWAY_CORE_RESPONSE,
@@ -11,11 +12,11 @@ import {
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
-  runFailoverStage,
 } from '../common/index.ts';
 import {
   renderRerankHostError,
   rerankGatewayError,
+  rerankProtocolErrorBody,
   rerankUnsupportedUpstreamError,
   rerankWrapNonJsonError,
 } from './lib/errors.ts';
@@ -98,7 +99,7 @@ const createRerankRoute = (sourceProtocol: RerankSourceProtocol) => defineHttpRo
           rerankGatewayError(sourceProtocol, 400, `Model ${modelId} does not support rerank.`),
       }),
       createFilterRerankCandidatesStage(sourceProtocol),
-      runFailoverStage,
+      createRunFailoverStage(message => rerankProtocolErrorBody(sourceProtocol, message)),
       createTranslateRerankStage(sourceProtocol).to({
         target: createRerankTarget(sourceProtocol),
       }),

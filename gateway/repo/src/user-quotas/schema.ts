@@ -32,7 +32,14 @@ export const quotaRecordSchema = createQuotaSchema.safeExtend({
   id: quotaIdSchema,
   startsAt: z.number().int().nonnegative(),
   observedCycleStart: z.number().int().nonnegative().optional(),
-  spentUsd: z.string().max(2048).regex(/^(?:0|[1-9]\d*)(?:\.\d*[1-9])?$/),
+  spentUsd: z.string().max(2048, { abort: true }).regex(/^(?:0|[1-9]\d*)(?:\.\d*[1-9])?$/, { abort: true }).refine(value => {
+    try {
+      return compareDecimalStrings(value, '0') >= 0;
+    } catch (error) {
+      if (error instanceof RangeError || error instanceof TypeError) return false;
+      throw error;
+    }
+  }, 'spentUsd exceeds the supported precision'),
   unpriced: z.boolean(),
 });
 

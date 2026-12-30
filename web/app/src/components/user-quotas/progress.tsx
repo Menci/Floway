@@ -1,25 +1,12 @@
 import { useTranslation } from '../../i18n/translation';
 import type { Quota } from './data';
 import { useLocale } from '@floway-dev/web-i18n';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { ProgressBar, Text, makeStyles, mergeClasses } = fluentComponents;
+import { ProgressBar, Text, makeStyles, mergeClasses } from '@floway-dev/web-winui';
 
 const useStyles = makeStyles({
-  // Use Fluent's fixed blue palette, not the operator's custom accent.
-  // https://cdn.jsdelivr.net/npm/@fluentui/tokens@1.0.0-alpha.23/lib/global/colors.js#L505-L511
-  brand: {
-    color: 'var(--colorPaletteBlueForeground2)',
-    '& .fui-ProgressBar__bar.fui-ProgressBar__bar': { backgroundColor: 'var(--colorPaletteBlueBorderActive)' },
-  },
+  brand: { color: 'var(--winui-accent-text-fill-primary)' },
   success: { color: 'var(--winui-system-fill-success)' },
-  // The bar uses yellow in both themes; the label keeps WinUI's text contrast.
-  // https://cdn.jsdelivr.net/npm/@fluentui/tokens@1.0.0-alpha.23/lib/global/colors.js#L267-L274
-  // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/Common_themeresources_any.xaml#L280-L291
-  warning: {
-    color: 'var(--winui-system-fill-caution)',
-    '& .fui-ProgressBar__bar.fui-ProgressBar__bar': { backgroundColor: 'var(--colorPaletteYellowBackground3)' },
-  },
+  warning: { color: 'var(--winui-system-fill-caution)' },
   error: { color: 'var(--winui-system-fill-critical)' },
 });
 
@@ -46,7 +33,6 @@ export function QuotaProgress({ quota }: { quota: Quota }) {
     <ProgressBar
       aria-label={t('quotas.progress.label')}
       aria-valuetext={label}
-      className={styles[quota.severity]}
       color={quota.severity}
       max={100}
       thickness="large"

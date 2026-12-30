@@ -713,33 +713,45 @@ test('migration 0127 renames inbound-json-pack rows to inbound-pack while leavin
   }
 });
 
-test('migration 0129 preserves quota usage and supports setting and clearing an exact hard limit', async () => {
+test('migration 0129 adds scoped quotas and settlements to existing users and preserves exact hard limits', async () => {
   const db = await createSqlJsDatabase();
   try {
     const migration = '0129_user_quotas.sql';
     const id = crypto.randomUUID();
-    for (const [, sql] of migrationSqlByFilename) db.run(sql);
+    for (const [filename, sql] of migrationSqlByFilename) {
+      if (filename === migration) break;
+      db.run(sql);
+    }
+    const tables = () => db.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('usage_settlements', 'user_quotas') ORDER BY name");
+    assertEquals(tables(), []);
+    db.run("INSERT INTO users (id, username, is_admin, created_at) VALUES (2, 'quota-owner', 0, '2026-12-30T00:00:00Z')");
+    db.run(migrationSqlByFilename.find(([filename]) => filename === migration)![1]);
+    assertEquals(tables()[0]!.values, [['usage_settlements'], ['user_quotas']]);
     db.run(`
       INSERT INTO user_quotas (id, user_id, limit_usd, enforce, reset_json, starts_at, spent_usd, unpriced, revision)
-      VALUES (?, 1, '10', 1, '{"kind":"manual"}', 123, '9.5', 0, 'original')
+      VALUES (?, 2, '10', 1, '{"kind":"manual"}', 123, '9.5', 0, 'original')
     `, [id]);
-    db.run(migrationSqlByFilename.find(([filename]) => filename === migration)![1]);
 
     const { userQuotas } = new SqlRepo(wrapSqlJsDatabase(db));
     const existing = (await userQuotas.get(id))!;
     assertEquals(existing, {
-      id, userId: 1, upstreamId: null, limitUsd: '10', hardLimitUsd: null, enforce: true,
+      id, userId: 2, upstreamId: null, limitUsd: '10', hardLimitUsd: null, enforce: true,
       reset: { kind: 'manual' }, startsAt: 123, observedCycleStart: undefined, spentUsd: '9.5', unpriced: false, revision: 'original',
     });
     const hardLimitUsd = '100000000000000000.000000000001';
     assertEquals(await userQuotas.replaceIfCurrent([{ ...existing, hardLimitUsd }]), true);
-    const [updated] = await userQuotas.list(1);
+    const [updated] = await userQuotas.list(2);
     assertEquals(updated!.hardLimitUsd, hardLimitUsd);
     assertEquals(await userQuotas.replaceIfCurrent([{ ...updated!, hardLimitUsd: null }]), true);
     assertEquals((await userQuotas.get(id))?.hardLimitUsd, null);
     const scopedId = crypto.randomUUID();
     assertEquals(await userQuotas.insert({ ...existing, id: scopedId, upstreamId: 'primary', hardLimitUsd }), true);
     assertEquals((await userQuotas.get(scopedId))?.hardLimitUsd, hardLimitUsd);
+    assertEquals(await userQuotas.insert({ ...existing, id: crypto.randomUUID() }), false);
+    assertEquals(await userQuotas.insert({ ...existing, id: crypto.randomUUID(), upstreamId: 'primary' }), false);
+    assertEquals((await userQuotas.list(2)).length, 2);
+    db.run('DELETE FROM users WHERE id = 2');
+    assertEquals(await userQuotas.list(2), []);
   } finally {
     db.close();
   }

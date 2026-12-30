@@ -24,6 +24,19 @@ const hardLimit = () => screen.getByRole<HTMLInputElement>('textbox', { name: /H
 
 afterEach(() => vi.unstubAllGlobals());
 
+test('focuses the first invalid field on each attempt to save', async () => {
+  const fetch = openDialog(null);
+  await save();
+  expect(document.activeElement).toBe(screen.getByRole('combobox', { name: /User/ }));
+  fireEvent.click(screen.getByRole('combobox', { name: /User/ }));
+  const alice = screen.getByRole('option', { name: 'Alice' });
+  fireEvent.pointerDown(alice);
+  fireEvent.click(alice);
+  await save();
+  expect(document.activeElement).toBe(screen.getByRole('textbox', { name: /Quota amount/ }));
+  expect(fetch).not.toHaveBeenCalled();
+});
+
 test('uses the quota amount as the default hard limit on creation', async () => {
   const fetch = openDialog(null);
   fireEvent.click(screen.getByRole('combobox', { name: /User/ }));
@@ -51,6 +64,7 @@ test('validates decimal amounts without rounding and allows an equal hard limit'
   fireEvent.change(hardLimit(), { target: { value: '999999999999999999' } });
   await save();
   expect(screen.getByText('The hard limit must be at least the quota amount.')).toBeTruthy();
+  expect(document.activeElement).toBe(hardLimit());
   expect(fetch).not.toHaveBeenCalled();
   fireEvent.change(hardLimit(), { target: { value: amount } });
   await save();

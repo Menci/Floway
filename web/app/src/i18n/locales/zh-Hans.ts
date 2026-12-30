@@ -1874,8 +1874,8 @@ const zhHansCN = {
         edit: '编辑配额',
         reset: '重置配额？',
         delete: '删除配额？',
-        resetMessage: '为 {{user}} 开始一个新的配额周期？',
-        deleteMessage: '移除 {{user}} 的这条配额？',
+        resetMessage: '为 {{user}}（{{scope}}）开始新的配额周期？',
+        deleteMessage: '移除 {{user}} 的配额（{{scope}}）？',
       },
       errors: {
         load: '无法加载配额',

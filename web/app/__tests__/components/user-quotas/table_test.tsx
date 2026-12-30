@@ -32,8 +32,10 @@ test.each([false, true])('groups admin quotas by user on a narrow viewport: %s',
   fireEvent.click(alice);
   expect(alice.getAttribute('aria-expanded')).toBe('true');
   if (narrow) {
-    expect(screen.getByRole('grid', { name: 'Quotas' })).toBeTruthy();
-    expect(within(screen.getByRole('grid', { name: 'Alice' })).getAllByRole('gridcell')).toHaveLength(2);
+    const list = within(screen.getByRole('grid', { name: 'Quotas' }));
+    expect(list.queryByRole('grid')).toBeNull();
+    expect(list.getByRole('row', { name: 'Alice All upstreams' })).toBeTruthy();
+    expect(list.getByRole('row', { name: 'Alice ChatGPT' })).toBeTruthy();
   }
   expect(screen.getByText('ChatGPT')).toBeTruthy();
   expect(screen.getAllByRole('progressbar')).toHaveLength(2);

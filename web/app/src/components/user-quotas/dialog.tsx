@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { useTranslation } from '../../i18n/translation';
 import { upstreamMetricDisplayName } from '../upstream-metrics/display-name';
@@ -6,9 +6,8 @@ import { loadResetOptions, saveQuota, type Quota, type QuotaOptions, type QuotaP
 import { compareDecimalStrings } from '@floway-dev/pricing';
 import { upstreamMetricIdentityKey } from '@floway-dev/upstream-shared';
 import { DialogShell, Dropdown, Input, Switch, OutcomeMessageBar, useDiscardGuard } from '@floway-dev/web-ui';
-import { fluentComponents } from '@floway-dev/web-winui';
+import { Button, DialogActions, DialogTitle, Field, Option, Text } from '@floway-dev/web-winui';
 
-const { Button, DialogActions, DialogTitle, Field, Option, Text } = fluentComponents;
 const resetKinds: QuotaResetKind[] = ['day', 'week', 'month', 'manual', 'upstream'];
 const isValidAmount = (value: string) => /^\d{1,18}(?:\.\d{1,12})?$/.test(value) && compareDecimalStrings(value, '0') > 0;
 
@@ -23,11 +22,12 @@ interface Draft {
   metric: string;
 }
 
-export function QuotaDialog({ quota, options, open, onClose, onSaved }: {
+export function QuotaDialog({ quota, options, open, onClose, onExited, onSaved }: {
   quota: Quota | null;
   options: QuotaOptions;
   open: boolean;
   onClose: () => void;
+  onExited?: () => void;
   onSaved: () => Promise<void>;
 }) {
   const { t } = useTranslation();
@@ -44,13 +44,26 @@ export function QuotaDialog({ quota, options, open, onClose, onSaved }: {
     metric: initialMetric,
   }));
   const [saving, setSaving] = useState(false);
-  const [submitted, setSubmitted] = useState(false);
+  const submitButton = useRef<HTMLButtonElement>(null);
+  const [attempts, setAttempts] = useState(0);
+  const submitted = attempts > 0;
   const [failure, setFailure] = useState<'saveFailed' | 'duplicate' | null>(null);
   const [metricsResponse, setMetricsResponse] = useState<{ source: string; metrics: ResetOption[] | null } | null>(null);
   const [retry, setRetry] = useState(0);
   const { requestClose, discardConfirmation } = useDiscardGuard({ onClose, values: draft });
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft(current => ({ ...current, [key]: value }));
   const { source } = draft;
+
+  useLayoutEffect(() => {
+    if (!attempts) return;
+    const invalid = submitButton.current?.form?.querySelector<HTMLElement>('[aria-invalid="true"]:not(:disabled)');
+    invalid?.focus({ preventScroll: true });
+    invalid?.scrollIntoView({ block: 'center' });
+  }, [attempts]);
+
+  useLayoutEffect(() => {
+    if (failure) submitButton.current?.form?.querySelector('.fui-MessageBar')?.scrollIntoView({ block: 'nearest' });
+  }, [failure]);
 
   useEffect(() => {
     if (!open || !source || draft.reset !== 'upstream') return;
@@ -80,7 +93,7 @@ export function QuotaDialog({ quota, options, open, onClose, onSaved }: {
 
   const save = async () => {
     if (saving) return;
-    setSubmitted(true);
+    setAttempts(count => count + 1);
     if (!draft.userId || !isValidLimit || hardLimitError) return;
     let reset: QuotaPolicy['reset'];
     if (draft.reset === 'upstream') {
@@ -108,12 +121,13 @@ export function QuotaDialog({ quota, options, open, onClose, onSaved }: {
 
   return <>{discardConfirmation}<DialogShell
     open={open}
+    onExited={onExited}
     onOpenChange={(_, event) => { if (!event.open && !saving) requestClose(); }}
     onSubmit={() => void save()}
     title={<DialogTitle>{t(quota ? 'quotas.dialog.edit' : 'quotas.dialog.add')}</DialogTitle>}
     actions={<DialogActions>
       <Button disabled={saving} onClick={requestClose}>{t('ui.cancel')}</Button>
-      <Button appearance="primary" disabledFocusable={saving} type="submit">{t('ui.save')}</Button>
+      <Button ref={submitButton} appearance="primary" disabledFocusable={saving} type="submit">{t('ui.save')}</Button>
     </DialogActions>}
   >
     {failure && <OutcomeMessageBar onDismiss={() => setFailure(null)}>{t(`quotas.errors.${failure}`)}</OutcomeMessageBar>}

@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 
 import { createDataTransferRoutes } from '../../src/data-transfer/routes.ts';
 import { EXPORT_VERSION, exportQuery, importBody } from '../../src/schemas.ts';
@@ -7,10 +7,11 @@ import { testPluginManager, testUpstreamRegistry, installTestUpstreamRegistratio
 import type { PerformanceMetricsRecord, WebSearchUsageRecord, UsageRecord } from '@floway-dev/gateway-contracts';
 import { initDumpBroker, initDumpStore } from '@floway-dev/gateway-dump';
 import { installDumpStubs } from '@floway-dev/gateway-dump/testing';
-import { initRepo, SqlRepo } from '@floway-dev/gateway-repo';
+import { chargeUserQuota, initRepo, SqlRepo } from '@floway-dev/gateway-repo';
 import type {
   ApiKey,
   ExternalIdentity,
+  QuotaRecord,
   Repo,
   SingleSignOnSettings,
   StoredOpenAIResponsesItem,
@@ -316,6 +317,79 @@ const latestImportData = (overrides: Record<string, unknown> = {}) => ({
   singleSignOn: SINGLE_SIGN_ON_OFF,
   clientSettings: [],
   ...overrides,
+});
+
+test('rejects unrepresentable quota balances and settlements before replacing any records', async () => {
+  const { app, repo } = setup();
+  await repo.users.save(USER_BOB);
+  const spentUsd = '1'.repeat(1_001);
+  const id = crypto.randomUUID();
+  for (const records of [
+    { userQuotas: [{ id, userId: SEED_ADMIN.id, upstreamId: null, limitUsd: '10', enforce: true, reset: { kind: 'manual' }, startsAt: 0, spentUsd, unpriced: false }] },
+    { usageSettlements: [{ id, keyId: KEY_A.id, upstream: null, timestamp: 0, spentUsd, unpriced: false }] },
+  ]) {
+    const result = await doImport(app, 'replace', latestImportData({ apiKeys: [KEY_A], ...records }));
+    expect(result.status).toBe(400);
+    expect(result.body.error).toContain('spentUsd');
+    expect(await repo.users.getById(USER_BOB.id)).toEqual(USER_BOB);
+  }
+});
+
+const transferQuota = (userId: number, upstreamId: string | null): QuotaRecord => ({
+  id: crypto.randomUUID(), userId, upstreamId, limitUsd: '10', enforce: true,
+  reset: { kind: 'manual' }, startsAt: 0, spentUsd: '0', unpriced: false,
+});
+
+test('merge removes quotas only for soft-deleted users', async () => {
+  const { app, repo } = setup(new SqlRepo(await createSqliteTestDb()));
+  await repo.users.save(USER_BOB);
+  const active = transferQuota(SEED_ADMIN.id, null);
+  for (const quota of [active, transferQuota(USER_BOB.id, null), transferQuota(USER_BOB.id, 'primary')]) {
+    expect(await repo.userQuotas.insert(quota)).toBe(true);
+  }
+  const users = [SEED_ADMIN, { ...USER_BOB, deletedAt: '2026-12-01T00:00:00Z' }];
+  expect((await doImport(app, 'merge', latestImportData({ users }))).status).toBe(200);
+  expect(await repo.users.getById(USER_BOB.id)).toBeNull();
+  expect(await repo.userQuotas.list()).toEqual([expect.objectContaining(active)]);
+});
+
+test('merge retries a concurrent settlement on the same upstream scope and finishes the import', async () => {
+  const { app, repo } = setup(new SqlRepo(await createSqliteTestDb()));
+  app.onError((error, c) => c.json({ error: error.message }, 500));
+  const total = transferQuota(SEED_ADMIN.id, null);
+  const scoped = transferQuota(SEED_ADMIN.id, 'primary');
+  expect(await repo.userQuotas.insert(total)).toBe(true);
+  expect(await repo.userQuotas.insert(scoped)).toBe(true);
+  const replace = repo.userQuotas.replaceIfCurrent.bind(repo.userQuotas);
+  let staleWrite: boolean | undefined;
+  vi.spyOn(repo.userQuotas, 'replaceIfCurrent').mockImplementationOnce(async records => {
+    await chargeUserQuota(repo, SEED_ADMIN.id, 'primary', { spentUsd: '1', unpriced: false });
+    staleWrite = await replace(records);
+    return staleWrite;
+  });
+  const imported = { ...transferQuota(SEED_ADMIN.id, 'primary'), limitUsd: '25', spentUsd: '3' };
+  const result = await doImport(app, 'merge', latestImportData({ userQuotas: [imported], apiKeys: [KEY_A] }));
+  expect(staleWrite).toBe(false);
+  expect(result).toMatchObject({ status: 200, body: { ok: true } });
+  expect(await repo.userQuotas.get(total.id)).toMatchObject({ ...total, spentUsd: '1' });
+  expect(await repo.userQuotas.get(scoped.id)).toMatchObject({ ...imported, id: scoped.id });
+  expect(await repo.apiKeys.findByRawKey(KEY_A.key)).toMatchObject({ id: KEY_A.id });
+});
+
+test('merge never falls back to the total quota if the upstream scope disappears', async () => {
+  const { app, repo } = setup();
+  const total = transferQuota(SEED_ADMIN.id, null);
+  const scoped = transferQuota(SEED_ADMIN.id, 'primary');
+  expect(await repo.userQuotas.insert(total)).toBe(true);
+  expect(await repo.userQuotas.insert(scoped)).toBe(true);
+  const replace = repo.userQuotas.replaceIfCurrent.bind(repo.userQuotas);
+  vi.spyOn(repo.userQuotas, 'replaceIfCurrent').mockImplementationOnce(async records => {
+    expect(await repo.userQuotas.delete(scoped.id)).toBe(true);
+    return replace(records);
+  });
+  const result = await doImport(app, 'merge', latestImportData({ userQuotas: [{ ...scoped, limitUsd: '25' }] }));
+  expect(result.status).toBe(409);
+  expect(await repo.userQuotas.list()).toEqual([expect.objectContaining(total)]);
 });
 
 const transferGroup = (id: number, name: string, deletedAt: string | null = null): GroupWithMembers => ({

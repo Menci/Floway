@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { protocolError } from '../../../../src/pipelines/common/lib/errors.ts';
 import {
@@ -42,6 +42,80 @@ import {
 } from '@floway-dev/upstream';
 
 describe('target metering stage', () => {
+  it.each(['scalar', 'scalar-error', 'stream', 'panic'] as const)('preserves %s metering and the primary error when quota settlement fails', async mode => {
+    const { repo, bindings } = createTestPipelineEnv();
+    const dump = new DumpAccumulator(
+      makeTestApiKey({ dumpRetentionSeconds: 3600 }),
+      { method: 'POST', path: '/v1/chat/completions', headers: [] },
+      Date.now(),
+      { repo, dumpStore: bindings.dumpStore, dumpBroker: bindings.dumpBroker },
+    );
+    const ttft = vi.spyOn(dump, 'setTtftMs');
+    const failure = new Error('quota storage unavailable');
+    const panic = new Error('upstream stream panic');
+    const settle = vi.spyOn(repo.userQuotas, 'list').mockRejectedValue(failure);
+    const pipeline = compose({
+      name: 'test:quota-settlement',
+      spaces: [gatewaySpace, protocolOpSpaces.openaiChatCompletions],
+      request: { upstream: required, model: required, payload: required },
+      response: { response: required },
+      stages: [
+        createRecordMeteringStage('openaiChatCompletions', {
+          operation: 'chat',
+          usage: {
+            extractFromResult: (_, { identity }) => [requestOnlyUsageEntry(identity)],
+            extractFromError: (_, { identity }) => [requestOnlyUsageEntry(identity)],
+            createStreamAccumulator: ({ identity }) => ({
+              observe: () => {},
+              finish: () => [requestOnlyUsageEntry(identity)],
+            }),
+          },
+        }),
+        defineTerminal({
+          name: 'test:quota-upstream',
+          response: { response: required<OperationResponse<'openaiChatCompletions'>['response']>() },
+          execute: async (_req, scope) => {
+            if (mode === 'scalar-error') return { response: transportError(new Error('connection closed')) };
+            const item = { id: 'c1', created: 0, model: 'gpt-test', choices: [] };
+            const head = { status: 200, headers: [] };
+            if (mode === 'scalar') return { response: operationOk(head, { ...item, object: 'chat.completion' as const }) };
+            return { response: operationOk(head, createStream(scope, () => (async function* () {
+              yield ok({ ...item, object: 'chat.completion.chunk' as const });
+              if (mode === 'panic') throw panic;
+            })())) };
+          },
+        }),
+      ],
+    });
+    const bg: Promise<unknown>[] = [];
+    const host = createHostScope({ signal: new AbortController().signal, waitUntil: p => { bg.push(p); } });
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const call = host.run(compile(pipeline), {
+      upstream: makeTestUpstreamSnapshot(), model: makeTestUpstreamModel(), payload: { messages: [] },
+    }, createTestPipelineEnv({ repo, dump }).services);
+    try {
+      if (mode === 'scalar' || mode === 'scalar-error') await expect(call).rejects.toBe(failure);
+      else {
+        const { response } = await call;
+        if (!response.ok || !isStream(response.value.body)) throw new Error('expected stream');
+        const reader = host.open(response.value.body);
+        expect((await reader.next()).done).toBe(false);
+        await expect(reader.next()).rejects.toBe(mode === 'panic' ? panic : failure);
+      }
+      await Promise.all(bg);
+      expect(log).toHaveBeenCalledWith('Floway: failed to settle user quota', failure);
+    } finally {
+      host.cancel(call);
+      host.close();
+      log.mockRestore();
+    }
+    expect(settle).toHaveBeenCalledTimes(1);
+    expect(await repo.performance.listAll()).toMatchObject(mode === 'panic' ? [] : [
+      mode === 'scalar-error' ? { errorsNoOutput: 1 } : { neutral: 1 },
+    ]);
+    expect(ttft).toHaveBeenCalledWith(null);
+  });
+
   it('computes streaming usage, reads TTFT from res["outbound.dialStartedAt"], consumes dialStartedAt, and feeds dump', async () => {
     const bg: Promise<unknown>[] = [];
     const baseEnv = createTestPipelineEnv();

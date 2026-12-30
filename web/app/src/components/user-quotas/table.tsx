@@ -14,12 +14,12 @@ import {
   TableActions,
   TableActionsHeader,
   TableColumns,
+  TIGHT_STACK_CLASS,
   TooltipIconButton,
+  useNarrowListItemClass,
 } from '@floway-dev/web-ui';
 import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
-import { fluentComponents } from '@floway-dev/web-winui';
-
-const { Button, List, ListItem, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow, Text, makeStyles } = fluentComponents;
+import { Button, List, ListItem, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow, Text } from '@floway-dev/web-winui';
 
 const MINUTE_MS = 60_000;
 const MINUTES_PER_HOUR = 60;
@@ -35,11 +35,8 @@ const resetCountdown = (remainingMs: number, t: TFunction): string => {
   return t('quotas.period.renewsInHoursMinutes', { hours: Math.floor(minutes / MINUTES_PER_HOUR), minutes: minutes % MINUTES_PER_HOUR });
 };
 
-const useStyles = makeStyles({
-  // Use the same separator as ResourceListPanel's table rows.
-  // https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/Common_themeresources_any.xaml#L250
-  item: { borderBottom: '1px solid var(--winui-divider-stroke-default)', paddingInline: 'var(--floway-panel-inset)' },
-});
+export const quotaScope = (quota: Quota, t: TFunction) =>
+  quota.upstreamId === null ? t('quotas.scope.total') : quota.upstreamName ?? t('quotas.scope.missing');
 
 interface Actions {
   edit: (quota: Quota) => void;
@@ -50,12 +47,11 @@ export function QuotaTable({ quotas, actions, disabled }: { quotas: readonly Quo
   const { t } = useTranslation();
   const now = useNow(MINUTE_MS);
   const narrow = useMediaQuery('(max-width: 1050px)');
-  const styles = useStyles();
+  const styles = useNarrowListItemClass();
   const groupId = useId();
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set());
   const users = actions === undefined ? [] : [...Map.groupBy(quotas, quota => quota.userId).entries()];
-  const target = (quota: Quota) => quota.upstreamId === null ? t('quotas.scope.total') : quota.upstreamName ?? t('quotas.scope.missing');
-  const subject = (quota: Quota) => <Text size={300} weight="semibold" className="min-w-0 [overflow-wrap:anywhere]">{target(quota)}</Text>;
+  const subject = (quota: Quota) => <Text size={300} weight="semibold" className="min-w-0 [overflow-wrap:anywhere]">{quotaScope(quota, t)}</Text>;
   const userHeading = (userId: number, rules: readonly Quota[]) => {
     const open = expanded.has(userId);
     const nameId = `${groupId}-user-${userId}`;
@@ -78,7 +74,7 @@ export function QuotaTable({ quotas, actions, disabled }: { quotas: readonly Quo
     const timing = !quota.resetAvailable ? t('quotas.period.unavailable')
       : remaining > 0 ? resetCountdown(remaining, t)
         : quota.reset.kind !== 'manual' && !quota.waitingForReset ? t('quotas.period.unknown') : null;
-    return <div className="grid gap-0.5 min-w-0 [overflow-wrap:anywhere]">
+    return <div className={`${TIGHT_STACK_CLASS} min-w-0 [overflow-wrap:anywhere]`}>
       <Text size={300}>
         {quota.reset.kind === 'upstream' && quota.resetSourceName && quota.resetDisplay
           ? t('quotas.period.source', { upstream: quota.resetSourceName, metric: upstreamMetricDisplayName(quota.resetDisplay, t) })
@@ -99,17 +95,18 @@ export function QuotaTable({ quotas, actions, disabled }: { quotas: readonly Quo
     />}
     <TooltipIconButton danger disabled={disabled} icon={<DeleteRegular />} label={t('quotas.actions.delete')} onClick={() => actions.confirm('delete', quota)} />
   </TableActions>;
-  const listItem = (quota: Quota) => <ListItem key={quota.id} className={styles.item}>
-    <div role={actions && 'gridcell'} className="w-full min-w-0 grid gap-2 py-3">
-      <div className="flex justify-between items-start gap-2 min-w-0">{subject(quota)}{controls(quota)}</div>
+  const listItem = (quota: Quota) => <ListItem key={quota.id} className={styles.item}
+    aria-labelledby={actions && `${groupId}-user-${quota.userId} ${groupId}-scope-${quota.id}`}>
+    <div role={actions && 'gridcell'} className="w-full min-w-0 grid gap-2">
+      <div className="flex justify-between items-start gap-2 min-w-0"><span id={`${groupId}-scope-${quota.id}`}>{subject(quota)}</span>{controls(quota)}</div>
       <QuotaProgress quota={quota} />
       {period(quota)}
     </div>
   </ListItem>;
   const tableRow = (quota: Quota) => <TableRow key={quota.id}>
-    <TableCell className="py-2">{subject(quota)}</TableCell>
-    <TableCell className="py-2"><QuotaProgress quota={quota} /></TableCell>
-    <TableCell className="py-2">{period(quota)}</TableCell>
+    <TableCell><div className="py-2">{subject(quota)}</div></TableCell>
+    <TableCell><div className="py-2"><QuotaProgress quota={quota} /></div></TableCell>
+    <TableCell><div className="py-2">{period(quota)}</div></TableCell>
     {actions && <TableCell>{controls(quota)}</TableCell>}
   </TableRow>;
 
@@ -118,15 +115,15 @@ export function QuotaTable({ quotas, actions, disabled }: { quotas: readonly Quo
       ? <ResourceListEmptyState>{t('quotas.empty')}</ResourceListEmptyState>
       : narrow
         ? <List aria-label={t('quotas.title')} {...(actions && { navigationMode: 'composite' as const })}>
-            {actions === undefined ? quotas.map(listItem) : users.map(([userId, rules]) => <ListItem key={userId} className={styles.item}>
-              <div role="gridcell" className="w-full min-w-0">
-                {userHeading(userId, rules)}
-                {expanded.has(userId) && <List aria-label={rules[0]!.username} navigationMode="composite">{rules.map(listItem)}</List>}
-              </div>
-            </ListItem>)}
+            {actions === undefined ? quotas.map(listItem) : users.flatMap(([userId, rules]) => [
+              <ListItem key={userId} className={styles.item}>
+                <div role="gridcell" className="w-full min-w-0">{userHeading(userId, rules)}</div>
+              </ListItem>,
+              ...(expanded.has(userId) ? rules.map(listItem) : []),
+            ])}
           </List>
         : <ScrollArea axes="horizontal" className="min-w-0">
-            <Table aria-label={t('quotas.title')} className="min-w-[680px]">
+            <Table aria-label={t('quotas.title')}>
               <TableColumns widths={[actions ? '21%' : '25%', '35%', null, ...(actions ? [TABLE_ACTIONS_WIDTH] : [])]} />
               <TableHeader>
                 <TableRow>
