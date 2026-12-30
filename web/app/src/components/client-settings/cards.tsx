@@ -290,10 +290,12 @@ export function ClientSettingsCards({
         defaultSeed=""
         description={t('settings.client.anthropicMessagesSafeguards.description')}
         disabled={disabled}
-        emptyLabel={t('ui.off')}
+        emptyLabel={t('settings.client.anthropicMessagesSafeguards.off')}
         header={t('settings.client.anthropicMessagesSafeguards.title')}
         icon={<ShieldTask24Regular />}
+        inheritedEmptyLabel={t('ui.off')}
         matchMode="all"
+        noMatchLabel={t('settings.client.anthropicMessagesSafeguards.noMatch')}
         onChange={next => {
           const { anthropicMessagesSafeguardsModels: _prev, ...rest } = value;
           onChange(next === undefined ? rest : { ...rest, anthropicMessagesSafeguardsModels: next });

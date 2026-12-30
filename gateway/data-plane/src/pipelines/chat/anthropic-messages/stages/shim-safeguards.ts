@@ -85,7 +85,7 @@ export const shimAnthropicMessagesSafeguardsStage = defineStep({
           response: anthropicMessagesGatewayError(
             400,
             'invalid_request_error',
-            'Configured Anthropic Messages safeguards classifier patterns matched no accessible chat or decision model.',
+            'No accessible Decision or chat model matched "Anthropic safeguards classifier models" in Floway client settings (check model rules and API key upstream access, or set the option to Off).',
           ),
         };
       }

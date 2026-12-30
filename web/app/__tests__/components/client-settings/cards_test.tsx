@@ -375,7 +375,9 @@ describe('ClientSettingsCards', () => {
     const modeSelect = screen.getByRole('combobox', {
       name: i18n.t('settings.client.anthropicMessagesSafeguards.title'),
     });
+    expect(modeSelect.textContent).toContain('Off (Default)');
     fireEvent.click(modeSelect);
+    expect(await screen.findByRole('option', { name: i18n.t('settings.client.anthropicMessagesSafeguards.off') })).toBeTruthy();
     fireEvent.click(await screen.findByRole('option', { name: i18n.t('settings.client.modelPatterns.custom') }));
     expect(hasInvalidClientSettingsDraft(getDraft())).toBe(true);
     const rule1 = screen.getByRole<HTMLInputElement>('textbox', { name: 'Rule 1' });
@@ -385,6 +387,9 @@ describe('ClientSettingsCards', () => {
     fireEvent.blur(rule1);
     expect(screen.getByText(i18n.t('settings.client.modelPatterns.required'))).toBeTruthy();
 
+    fireEvent.change(rule1, { target: { value: 'does-not-match-.*' } });
+    expect(screen.getByRole('status').textContent).toBe(i18n.t('settings.client.anthropicMessagesSafeguards.noMatch'));
+
     fireEvent.change(rule1, { target: { value: 'guard-.*' } });
     expect(hasInvalidClientSettingsDraft(getDraft())).toBe(false);
 
@@ -393,7 +398,7 @@ describe('ClientSettingsCards', () => {
     expect(toClientSettingsOverrides(getDraft())).toEqual({
       anthropicMessagesSafeguardsModels: ['guard-.*', 'claude-.*'],
     });
-    expect(screen.getByRole('status').textContent).toContain('guard-decision, claude-haiku-4-5, claude-haiku-3-5 and 2 more');
+    expect(screen.getByRole('status').textContent).toBe('Fallback order: guard-decision, claude-haiku-4-5, claude-haiku-3-5 (+2 more)');
   });
 
   it('filters eligible catalog models separately for Codex auto-approval (listed chat only) and Anthropic safeguards (decision + chat including unlisted)', () => {
@@ -421,7 +426,7 @@ describe('ClientSettingsCards', () => {
     });
 
     const statuses = screen.getAllByRole('status').map(node => node.textContent);
-    expect(statuses[0]).toContain('guard-decision, unlisted-decision, unlisted-chat and 1 more');
-    expect(statuses[1]).toContain('gpt-5.6-luna');
+    expect(statuses[0]).toBe('Fallback order: guard-decision, unlisted-decision, unlisted-chat (+1 more)');
+    expect(statuses[1]).toBe('Matched: gpt-5.6-luna');
   });
 });

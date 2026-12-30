@@ -85,7 +85,7 @@ const useStyles = makeStyles({
     width: '48px',
   },
   statusLine: {
-    alignItems: 'center',
+    alignItems: 'flex-start',
     columnGap: '4px',
     display: 'flex',
     marginTop: '2px',
@@ -97,6 +97,7 @@ const useStyles = makeStyles({
   },
   caption: {
     color: 'var(--winui-text-fill-secondary)',
+    marginTop: '4px',
     overflowWrap: 'anywhere',
   },
   matchedSlug: {
@@ -126,7 +127,9 @@ interface ModelPatternListCardProps {
   emptyLabel: string;
   header: string;
   icon: ReactNode;
+  inheritedEmptyLabel?: string | undefined;
   matchMode: 'first' | 'all';
+  noMatchLabel?: string | undefined;
   onChange: (next: readonly string[] | undefined) => void;
   parent: ResolvedSettingValue<readonly string[]>;
   patternPlaceholder: string;
@@ -142,7 +145,9 @@ export function ModelPatternListCard({
   emptyLabel,
   header,
   icon,
+  inheritedEmptyLabel,
   matchMode,
+  noMatchLabel,
   onChange,
   parent,
   patternPlaceholder,
@@ -213,7 +218,7 @@ export function ModelPatternListCard({
   const activePatternIndexes = new Set(matchedEntries.map(entry => entry.patternIndex));
 
   const customLabel = t('settings.client.modelPatterns.custom');
-  const parentModeLabel = parent.value.length === 0 ? emptyLabel : customLabel;
+  const parentModeLabel = parent.value.length === 0 ? (inheritedEmptyLabel ?? emptyLabel) : customLabel;
   const inheritLabel = formatInheritedLabel(parentModeLabel, parent.source, t);
 
   const labels: Record<PatternListMode, string> = {
@@ -329,14 +334,16 @@ export function ModelPatternListCard({
     if (preview?.status !== 'ready' || hasInvalid) {
       return (
         <Text className={styles.caption} role="status" size={200}>
-          {t('settings.client.modelPatterns.matched')} —
+          {t(matchMode === 'all'
+            ? 'settings.client.modelPatterns.fallbackPending'
+            : 'settings.client.modelPatterns.matchedPending')}
         </Text>
       );
     }
     if (matchedEntries.length === 0) {
       return (
         <Text className={styles.caption} role="status" size={200}>
-          {t('settings.client.modelPatterns.noMatch')}
+          {noMatchLabel ?? t('settings.client.modelPatterns.noMatch')}
         </Text>
       );
     }
@@ -344,14 +351,16 @@ export function ModelPatternListCard({
     const overflow = matchedEntries.length - visible.length;
     return (
       <Text className={styles.caption} role="status" size={200}>
-        {t('settings.client.modelPatterns.matched')}{' '}
+        {t(matchMode === 'all'
+          ? 'settings.client.modelPatterns.fallbackPrefix'
+          : 'settings.client.modelPatterns.matchedPrefix')}
         {visible.map((entry, idx) => (
           <Fragment key={entry.modelId}>
-            {idx > 0 && ', '}
+            {idx > 0 && <span className="font-mono">, </span>}
             <code className={styles.matchedSlug}>{entry.modelId}</code>
           </Fragment>
         ))}
-        {overflow > 0 && ` ${t('settings.client.modelPatterns.matchedOverflow', { count: overflow })}`}
+        {overflow > 0 && t('settings.client.modelPatterns.matchedOverflow', { count: overflow })}
       </Text>
     );
   };
