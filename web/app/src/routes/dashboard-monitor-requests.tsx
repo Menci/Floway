@@ -72,7 +72,7 @@ export const shouldRevalidate = ({
 };
 
 export async function clientLoader({ request }: Route.ClientLoaderArgs): Promise<LoaderData> {
-  requireDashboardSession();
+  requireDashboardSession(request);
   const keysResult = await callApi(() => api.api.keys.$get());
   const keys = keysResult.data
     ? sortApiKeysByName(keysResult.data.filter(key => key.dump_retention_seconds !== null))

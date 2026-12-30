@@ -53,8 +53,8 @@ const unloadedPageData: Pick<LoaderData, 'directory'> = {
   directory: null,
 };
 
-export async function clientLoader(): Promise<LoaderData> {
-  await requireDashboardAdmin();
+export async function clientLoader({ request }: Route.ClientLoaderArgs): Promise<LoaderData> {
+  await requireDashboardAdmin(request);
   return await loadPageData(unloadedPageData);
 }
 

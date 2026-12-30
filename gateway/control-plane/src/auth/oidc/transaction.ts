@@ -9,10 +9,14 @@ const TTL_SECONDS = 10 * 60;
 const IV_BYTES = 12;
 const GCM_TAG_BYTES = 16;
 
-export interface SignInTransaction {
+export interface AuthorizationTransaction {
   readonly state: string;
   readonly nonce: string;
   readonly codeVerifier: string;
+}
+
+export interface SignInTransaction extends AuthorizationTransaction {
+  readonly returnTo: string | null;
 }
 
 interface SealedTransaction extends SignInTransaction {
@@ -22,7 +26,7 @@ interface SealedTransaction extends SignInTransaction {
 // Part of the sealing key, so opening a cookie proves that it holds a
 // SealedTransaction. Raise the number whenever that shape changes: cookies of
 // the previous release then fail to open, and the person starts again.
-const SEAL_LABEL = 'floway/oidc-sign-in-transaction/1';
+const SEAL_LABEL = 'floway/oidc-sign-in-transaction/2';
 
 const utf8 = (value: string): Uint8Array<ArrayBuffer> => new TextEncoder().encode(value);
 
