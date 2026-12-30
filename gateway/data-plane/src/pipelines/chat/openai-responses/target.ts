@@ -8,6 +8,7 @@ import {
 import { openaiUnsupportedUpstreamError } from '../../common/lib/openai-errors.ts';
 import {
   CHAT_OPENAI_RESPONSES_TARGET_REQUEST,
+  CHAT_TARGET_REQUEST,
   createEnforceStreamCompletenessStage,
   isOpenAIResponsesFirstOutputToken,
 } from '../common/index.ts';
@@ -16,9 +17,15 @@ import {
   openaiResponsesUsageOptions,
 } from './lib/usage.ts';
 import { normalizeOpenAIResponsesUsageStage } from './stages/normalize-usage.ts';
-import { shapeOpenAIResponsesRequestStage } from './stages/shape-request.ts';
+import {
+  shapeOpenAIResponsesInputTokensRequestStage,
+  shapeOpenAIResponsesRequestStage,
+} from './stages/shape-request.ts';
 import { shimOpenAIResponsesAgentMessageStage } from './stages/shim-agent-message.ts';
-import { shimOpenAIResponsesCustomToolStage } from './stages/shim-custom-tool.ts';
+import {
+  shimOpenAIResponsesCustomToolStage,
+  shimOpenAIResponsesInputTokensCustomToolStage,
+} from './stages/shim-custom-tool.ts';
 import { shimOpenAIResponsesStandaloneToolOutputStage } from './stages/shim-standalone-tool-output.ts';
 import { compose, required } from '@floway-dev/pipeline';
 import { OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE } from '@floway-dev/protocols/openai-responses';
@@ -54,6 +61,28 @@ export const openaiResponsesTarget = compose({
     }),
     createDispatchUpstreamStage('openaiResponses', {
       unsupportedUpstreamError: openaiUnsupportedUpstreamError('openaiResponses'),
+    }),
+  ],
+});
+
+export const openaiResponsesInputTokensTarget = compose({
+  name: 'gateway:openai-responses-input-tokens:target',
+  spaces: [gatewaySpace, protocolOpSpaces.openaiResponsesInputTokens],
+  request: CHAT_TARGET_REQUEST,
+  response: GATEWAY_CORE_RESPONSE,
+  stages: [
+    shimOpenAIResponsesAgentMessageStage,
+    shimOpenAIResponsesStandaloneToolOutputStage,
+    shimOpenAIResponsesInputTokensCustomToolStage,
+    createRetainOnClientDisconnectStage('openaiResponsesInputTokens'),
+    createRecordMeteringStage('openaiResponsesInputTokens', {
+      operation: 'chat',
+    }),
+    // Same shaping boundary as `openaiResponsesTarget`; keep placement
+    // comments synchronized across the four chat targets.
+    shapeOpenAIResponsesInputTokensRequestStage,
+    createDispatchUpstreamStage('openaiResponsesInputTokens', {
+      unsupportedUpstreamError: openaiUnsupportedUpstreamError('openaiResponsesInputTokens'),
     }),
   ],
 });

@@ -189,6 +189,25 @@ export const customPipelines = {
     ],
   }),
 
+  openaiResponsesInputTokens: compose({
+    name: `custom:${PROTOCOL_OPS.openaiResponsesInputTokens.slug}`,
+    spaces: [upstreamSpace, protocolOpSpaces.openaiResponsesInputTokens],
+    request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
+    response: OPERATION_RESPONSE,
+    stages: [
+      customFilterInboundHeadersStage,
+      buildCustomHttpRequest('openaiResponsesInputTokens', ({ model, payload, headers }, config) => ({
+        url: joinBaseAndPath(config.baseUrl, derivedPathFor(config, '/responses', '/input_tokens')),
+        method: 'POST',
+        headers: applyCustomProtocolHeaders(config, 'bearer', headers),
+        body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
+      })),
+      createDecodeProtocolResponseStage('openaiResponsesInputTokens'),
+      readHttpResponseStage,
+      sendHttpStage,
+    ],
+  }),
+
   anthropicMessages: compose({
     name: `custom:${PROTOCOL_OPS.anthropicMessages.slug}`,
     spaces: [upstreamSpace, protocolOpSpaces.anthropicMessages],

@@ -1226,6 +1226,7 @@ const en = {
         openAiChat: 'OpenAI Chat Completions',
         openAiResponses: 'OpenAI Responses',
         openAiCompact: 'OpenAI Responses compaction',
+        openAiResponsesInputTokens: 'OpenAI Responses input tokens',
         openAiResponsesWs: 'OpenAI Responses WebSocket',
         anthropicMessages: 'Anthropic Messages',
         anthropicCount: 'Anthropic Count Tokens',

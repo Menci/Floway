@@ -31,6 +31,7 @@ export const GATEWAY_EXACT_PATHS = [
   '/chat/completions',
   '/responses',
   '/responses/compact',
+  '/responses/input_tokens',
   '/messages',
   '/messages/count_tokens',
   '/embeddings',
@@ -46,8 +47,8 @@ export const isGatewayPath = (pathname: string): boolean =>
   || GATEWAY_PATH_PREFIXES.some(prefix => pathname.startsWith(prefix));
 
 // Vite's `server.proxy` matches each entry as a prefix when it does not start
-// with `^`, so `/responses` covers `/responses/compact` and `/messages` covers
-// `/messages/count_tokens`.
+// with `^`, so `/responses` covers `/responses/compact` and
+// `/responses/input_tokens`, and `/messages` covers `/messages/count_tokens`.
 export const VITE_PROXIED_GATEWAY_PATHS = [
   '/api',
   '/auth',
