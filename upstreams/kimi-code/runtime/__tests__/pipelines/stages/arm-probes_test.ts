@@ -9,24 +9,25 @@ import type { Fetcher } from '@floway-dev/http';
 import {
   compose,
   defineTerminal,
-  err,
-  ok,
   required,
   type Logger,
-  type Result,
 } from '@floway-dev/pipeline';
 import { runPipeline } from '@floway-dev/test-utils';
 import {
+  abortedError,
+  operationOk,
+  protocolOpSpaces,
+  rawError,
   toUpstreamSnapshot,
+  transportError,
   upstreamSpace,
-  type HttpTransportFailure,
-  type OutboundHttpFramedResponse,
+  type ProtocolOperationResult,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
 import { stubUpstreamServices, stubUpstreamSnapshot } from '@floway-dev/upstream/testing';
 
 describe('Kimi Code arm-probes stage', () => {
-  test('kimiCodeArmProbesStage arms probes on framed 2xx/403/429, skips other statuses and transport/body errors, and rejects non-kimi-code snapshots', async () => {
+  test('kimiCodeArmProbesStage arms probes on 2xx/403/429, skips other statuses and transport failures, and rejects non-kimi-code snapshots', async () => {
     expect(kimiCodeArmProbesStage.name).toBe('kimi-code:arm-probes');
 
     const makeRepo = (initial: unknown, version = 1): UpstreamRuntimeRepo => {
@@ -40,26 +41,29 @@ describe('Kimi Code arm-probes stage', () => {
       };
     };
 
-    const composeArmProbes = (framed: Result<OutboundHttpFramedResponse, HttpTransportFailure>) =>
+    type EmbeddingsOperationResult = ProtocolOperationResult<'openaiEmbeddings'>;
+    const emptyEmbeddings = { object: 'list' as const, data: [], model: 'm', usage: { prompt_tokens: 0, total_tokens: 0 } };
+
+    const composeArmProbes = (response: EmbeddingsOperationResult) =>
       compose({
         name: 'test:arm-probes',
-        spaces: [upstreamSpace],
+        spaces: [upstreamSpace, protocolOpSpaces.openaiEmbeddings],
         request: { upstream: required },
-        response: { 'outbound.http.framed': required },
+        response: { response: required },
         stages: [
           kimiCodeArmProbesStage,
           defineTerminal({
-            name: 'test:emit-framed',
+            name: 'test:emit-response',
             response: {
-              'outbound.http.framed': required<Result<OutboundHttpFramedResponse, HttpTransportFailure>>(),
+              response: required<EmbeddingsOperationResult>(),
             },
-            execute: async () => ({ 'outbound.http.framed': framed }),
+            execute: async () => ({ response }),
           }),
         ],
       });
 
     const runWithOutcome = async (
-      framed: Result<OutboundHttpFramedResponse, HttpTransportFailure>,
+      response: EmbeddingsOperationResult,
       initialState: unknown = null,
     ): Promise<string[]> => {
       const probePaths: string[] = [];
@@ -68,7 +72,7 @@ describe('Kimi Code arm-probes stage', () => {
         return Response.json(url.endsWith('/usages') ? usage() : profile);
       };
       await runPipeline(
-        composeArmProbes(framed),
+        composeArmProbes(response),
         { upstream: toUpstreamSnapshot({ ...record(), version: 1 }) },
         stubUpstreamServices({
           http: { fetcher: () => fetcher },
@@ -78,36 +82,30 @@ describe('Kimi Code arm-probes stage', () => {
       return probePaths.sort();
     };
 
-    expect(await runWithOutcome(ok({ kind: 'ok', head: { status: 200, headers: [] }, body: { kind: 'none' } })))
+    expect(await runWithOutcome(operationOk({ status: 200, headers: [] }, emptyEmbeddings)))
       .toEqual(['/coding/v1/me', '/coding/v1/usages']);
-    expect(await runWithOutcome(ok({ kind: 'error-body', head: { status: 403, headers: [] }, body: { kind: 'none' } }), recentState()))
+    expect(await runWithOutcome(rawError({ status: 403, headers: [] }, { kind: 'none' }), recentState()))
       .toEqual(['/coding/v1/usages']);
-    expect(await runWithOutcome(ok({ kind: 'error-body', head: { status: 429, headers: [] }, body: { kind: 'none' } }), recentState()))
+    expect(await runWithOutcome(rawError({ status: 429, headers: [] }, { kind: 'none' }), recentState()))
       .toEqual(['/coding/v1/usages']);
-    expect(await runWithOutcome(ok({ kind: 'error-body', head: { status: 400, headers: [] }, body: { kind: 'none' } })))
+    expect(await runWithOutcome(rawError({ status: 400, headers: [] }, { kind: 'none' })))
       .toEqual([]);
-    expect(await runWithOutcome(ok({ kind: 'error-body', head: { status: 500, headers: [] }, body: { kind: 'none' } })))
+    expect(await runWithOutcome(rawError({ status: 500, headers: [] }, { kind: 'none' })))
       .toEqual([]);
-    expect(await runWithOutcome(err({ kind: 'transport', error: new Error('boom') })))
+    expect(await runWithOutcome(transportError(new Error('boom'))))
       .toEqual([]);
-    expect(await runWithOutcome(err({ kind: 'aborted' })))
+    expect(await runWithOutcome(abortedError()))
       .toEqual([]);
 
-    // Post-head body-read transport failure must NOT arm probes even when the
-    // initial response head reported 200 or 429.
-    expect(await runWithOutcome(ok({
-      kind: 'body-error',
-      head: { status: 200, headers: [] },
-      error: { kind: 'transport', error: new Error('connection reset mid-body') },
-    }))).toEqual([]);
-    expect(await runWithOutcome(ok({
-      kind: 'body-error',
-      head: { status: 429, headers: [] },
-      error: { kind: 'transport', error: new Error('connection reset mid-body') },
-    }), recentState())).toEqual([]);
+    // Post-head transport failures must NOT arm probes even when the response
+    // head reported 200 or 429.
+    expect(await runWithOutcome(transportError(new Error('connection reset mid-body'), { status: 200, headers: [] })))
+      .toEqual([]);
+    expect(await runWithOutcome(transportError(new Error('connection reset mid-body'), { status: 429, headers: [] }), recentState()))
+      .toEqual([]);
 
     await expect(runPipeline(
-      composeArmProbes(ok({ kind: 'ok', head: { status: 200, headers: [] }, body: { kind: 'none' } })),
+      composeArmProbes(operationOk({ status: 200, headers: [] }, emptyEmbeddings)),
       { upstream: stubUpstreamSnapshot({ kind: 'custom', config: {} }) },
       stubUpstreamServices(),
     )).rejects.toThrow('Expected kimi-code upstream record, got custom');

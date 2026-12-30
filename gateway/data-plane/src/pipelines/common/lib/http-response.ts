@@ -1,5 +1,7 @@
 import type {
-  InboundHttpResponse,
+  InboundHttpBufferedResponse,
+  InboundHttpBufferedResponseValue,
+  InboundHttpResponseBody,
   InboundHttpResponseValue,
 } from '../space.ts';
 import { filterResponseHeaders } from './errors.ts';
@@ -7,19 +9,15 @@ import { encodeJsonBody } from '@floway-dev/json-shared';
 import {
   carryResources,
   getHeader,
+  isStream,
   setHeader,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
 import {
   isJsonMediaType,
   type BufferedHttpBody,
-  type SseWritableFrame,
 } from '@floway-dev/protocols/common';
-import type {
-  AbortedFailure,
-  HttpResponseBody,
-  HttpResponseHead,
-} from '@floway-dev/upstream';
+import type { HttpResponseHead } from '@floway-dev/upstream';
 
 const textEncoder = new TextEncoder();
 
@@ -48,20 +46,33 @@ export const serializeBufferedHttpResponseBody = (
 };
 
 // Top-level Space value constructor for inbound HTTP responses, attaching
-// linear resource custody directly on the Space slot object for SSE streams.
+// linear resource custody directly on the Space slot object for byte streams.
 export const inboundHttpResponseValue = (
   head: HttpResponseHead,
-  body: HttpResponseBody<SseWritableFrame, AbortedFailure>,
+  body: InboundHttpResponseBody,
 ): InboundHttpResponseValue =>
-  body.kind === 'sse'
-    ? carryResources({ head, body }, body.stream)
+  body !== null && isStream(body)
+    ? carryResources({ head, body }, body)
     : { head, body };
+
+export const encodeBufferedHttpResponse = (
+  head: HttpResponseHead,
+  body: BufferedHttpBody,
+): InboundHttpBufferedResponseValue => ({
+  head: {
+    status: head.status,
+    headers: body.kind === 'json'
+      ? jsonResponseHeaders(head)
+      : filterResponseHeaders(head.headers),
+  },
+  body: serializeBufferedHttpResponseBody(body),
+});
 
 export const jsonErrorHttpResponse = (
   status: number,
   body: unknown,
   headers: HttpHeaders = [],
-): InboundHttpResponse => ({
+): InboundHttpBufferedResponse => ({
   'inbound.http.response': {
     head: {
       status,
@@ -71,7 +82,7 @@ export const jsonErrorHttpResponse = (
         'application/json',
       ),
     },
-    body: { kind: 'json', value: body },
+    body: encodeJsonBody(body),
   },
 });
 

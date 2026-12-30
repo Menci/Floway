@@ -12,6 +12,7 @@ import {
   type InboundHttpResponseValue,
 } from '../../../../src/pipelines/common/index.ts';
 import { createTestPipelineEnv } from '../test-fixtures.ts';
+import { encodeJsonBody } from '@floway-dev/json-shared';
 import {
   compile,
   compose,
@@ -45,7 +46,7 @@ describe('readHttpRequestStage', () => {
           return {
             'inbound.http.response': inboundHttpResponseValue(
               { status: 200, headers: [['content-type', 'application/json']] },
-              { kind: 'json', value: { ok: true } },
+              encodeJsonBody({ ok: true }),
             ),
           };
         },

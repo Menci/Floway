@@ -75,7 +75,6 @@ import {
   createDecodeProtocolResponseStage,
   operationOk,
   protocolOpSpaces,
-  readHttpResponseStage,
   sendHttpStage,
   upstreamSpace,
   type OperationStreamError,
@@ -506,7 +505,6 @@ describe('onClientDisconnect upstream option', () => {
       stages: [
         prepStage,
         createDecodeProtocolResponseStage('openaiEmbeddings'),
-        readHttpResponseStage,
         sendHttpStage,
       ],
     });

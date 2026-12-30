@@ -28,6 +28,7 @@ import { trackBackground } from '@floway-dev/gateway-runtime/testing';
 import { HttpTransportError } from '@floway-dev/http';
 import {
   encodeBase64,
+  encodeJsonBody,
   isLazyText,
   parseJSONWithRawNumbers,
   unspillAllLazyText,
@@ -47,8 +48,6 @@ import {
 import { initEnv, initExternalResourceFetcher, initRuntimeKind } from '@floway-dev/platform';
 import {
   isLazyUploadedFile,
-  sseFrame,
-  sseRawFrame,
 } from '@floway-dev/protocols/common';
 import { OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA } from '@floway-dev/protocols/openai-responses';
 import { MemoryFileStore } from '@floway-dev/test-utils';
@@ -117,10 +116,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
                 status: 200,
                 headers: [['content-type', 'application/json'], ['x-upstream', 'yes']],
               },
-              {
-                kind: 'json',
-                value: parseJSONWithRawNumbers('{"ok":true,"id":9007199254740993}'),
-              },
+              encodeJsonBody(parseJSONWithRawNumbers('{"ok":true,"id":9007199254740993}')),
             ),
           };
         },
@@ -161,7 +157,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
     expect(record.capture?.response?.complete).toBe(true);
   });
 
-  it('streams SSE frames through one ReadableStream without teeing and captures exact bytes into dump', async () => {
+  it('streams byte chunks through one ReadableStream without teeing and captures exact bytes into dump', async () => {
     const env = createTestPipelineEnv();
     const bg: Promise<unknown>[] = [];
     initBackgroundSchedulerResolver(_c => p => { bg.push(p); });
@@ -176,9 +172,9 @@ describe('servePipelineHttp & DumpAccumulator', () => {
         response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
         execute: async (_req, scope): Promise<InboundHttpResponse> => {
           const stream = createStream(scope, () => (async function* () {
-            yield ok(sseFrame('chunk-1'));
-            yield ok(sseRawFrame(''));
-            yield ok(sseFrame('chunk-2'));
+            yield ok(textEncoder.encode('data: chunk-1\n\n'));
+            yield ok(new Uint8Array(0));
+            yield ok(textEncoder.encode('data: chunk-2\n\n'));
           })());
           return {
             'inbound.http.response': inboundHttpResponseValue(
@@ -186,7 +182,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
                 status: 200,
                 headers: [['content-type', 'text/event-stream']],
               },
-              { kind: 'sse', stream },
+              stream,
             ),
           };
         },
@@ -229,7 +225,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
         execute: async (): Promise<InboundHttpResponse> => ({
           'inbound.http.response': inboundHttpResponseValue(
             { status: 204, headers: [] },
-            { kind: 'text', text: 'must-be-stripped' },
+            textEncoder.encode('must-be-stripped'),
           ),
         }),
       })],
@@ -382,7 +378,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
           execute: async (): Promise<InboundHttpResponse> => ({
             'inbound.http.response': inboundHttpResponseValue(
               { status: 200, headers: [] },
-              { kind: 'text', text: 'ok' },
+              textEncoder.encode('ok'),
             ),
           }),
         })],
@@ -458,13 +454,13 @@ describe('servePipelineHttp & DumpAccumulator', () => {
         response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
         execute: async (_req, scope): Promise<InboundHttpResponse> => {
           const stream = createStream(scope, () => (async function* () {
-            yield ok(sseRawFrame('part-1'));
+            yield ok(textEncoder.encode('part-1'));
             yield err({ kind: 'aborted' as const });
           })());
           return {
             'inbound.http.response': inboundHttpResponseValue(
               { status: 200, headers: [['content-type', 'text/event-stream']] },
-              { kind: 'sse', stream },
+              stream,
             ),
           };
         },
@@ -500,13 +496,13 @@ describe('servePipelineHttp & DumpAccumulator', () => {
         response: { 'inbound.http.response': required<InboundHttpResponseValue>() },
         execute: async (_req, scope): Promise<InboundHttpResponse> => {
           const stream = createStream(scope, () => (async function* () {
-            yield ok(sseRawFrame('part-1'));
+            yield ok(textEncoder.encode('part-1'));
             throw new Error('broken pipe');
           })());
           return {
             'inbound.http.response': inboundHttpResponseValue(
               { status: 200, headers: [['content-type', 'text/event-stream']] },
-              { kind: 'sse', stream },
+              stream,
             ),
           };
         },
@@ -575,7 +571,7 @@ describe('servePipelineHttp & DumpAccumulator', () => {
           return {
             'inbound.http.response': inboundHttpResponseValue(
               { status: 200, headers: [['content-type', 'application/json']] },
-              { kind: 'json', value: { ok: true } },
+              encodeJsonBody({ ok: true }),
             ),
           };
         },
@@ -705,7 +701,7 @@ describe('inbound large-request offloading', () => {
             return {
               'inbound.http.response': inboundHttpResponseValue(
                 { status: 200, headers: [['content-type', 'application/json']] },
-                { kind: 'json', value: { ok: true } },
+                encodeJsonBody({ ok: true }),
               ),
             };
           },
@@ -788,7 +784,7 @@ describe('inbound large-request offloading', () => {
               return {
                 'inbound.http.response': inboundHttpResponseValue(
                   { status: 200, headers: [['content-type', 'application/json']] },
-                  { kind: 'json', value: { ok: true } },
+                  encodeJsonBody({ ok: true }),
                 ),
               };
             },
@@ -919,14 +915,14 @@ describe('inbound large-request offloading', () => {
               backgroundReadMatched = restored === dataUrl;
             });
             const stream = createStream(scope, () => (async function* () {
-              yield ok(sseFrame('first'));
+              yield ok(textEncoder.encode('data: first\n\n'));
               await secondChunkGate;
-              yield ok(sseFrame('second'));
+              yield ok(textEncoder.encode('data: second\n\n'));
             })());
             return {
               'inbound.http.response': inboundHttpResponseValue(
                 { status: 200, headers: [['content-type', 'text/event-stream']] },
-                { kind: 'sse', stream },
+                stream,
               ),
             };
           },
@@ -997,7 +993,7 @@ describe('inbound large-request offloading', () => {
             return {
               'inbound.http.response': inboundHttpResponseValue(
                 { status: 400, headers: [['content-type', 'application/json']] },
-                { kind: 'json', value: { error: 'invalid json' } },
+                encodeJsonBody({ error: 'invalid json' }),
               ),
             };
           },
@@ -1087,7 +1083,7 @@ describe('inbound large-request offloading', () => {
             return {
               'inbound.http.response': inboundHttpResponseValue(
                 { status: 200, headers: [['content-type', 'application/json']] },
-                { kind: 'json', value: { ok: true } },
+                encodeJsonBody({ ok: true }),
               ),
             };
           },
@@ -1165,7 +1161,7 @@ describe('inbound large-request offloading', () => {
             return {
               'inbound.http.response': inboundHttpResponseValue(
                 { status: 200, headers: [['content-type', 'application/json']] },
-                { kind: 'json', value: { ok: true } },
+                encodeJsonBody({ ok: true }),
               ),
             };
           },
@@ -1254,7 +1250,7 @@ describe('inbound large-request offloading', () => {
             return {
               'inbound.http.response': inboundHttpResponseValue(
                 { status: 400, headers: [['content-type', 'application/json']] },
-                { kind: 'json', value: { error: 'invalid multipart' } },
+                encodeJsonBody({ error: 'invalid multipart' }),
               ),
             };
           },

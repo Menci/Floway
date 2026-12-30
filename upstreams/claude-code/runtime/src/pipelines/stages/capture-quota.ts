@@ -8,8 +8,9 @@ import {
 } from '@floway-dev/pipeline';
 import {
   recordUpstreamMetrics,
-  type HttpTransportFailure,
-  type OutboundHttpFramedResponse,
+  type HttpResponseHead,
+  type OperationError,
+  type OperationOk,
   type UpstreamModel,
   type UpstreamRuntimeRepo,
   type UpstreamServices,
@@ -71,39 +72,45 @@ export const claudeCodeCaptureQuotaStage = defineStep({
   },
   response: {
     needs: {
-      'outbound.http.framed': required<Result<OutboundHttpFramedResponse, HttpTransportFailure>>(),
+      response: required<Result<OperationOk<unknown>, OperationError<unknown>>>(),
     },
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
-    const framed = res['outbound.http.framed'];
-    if (!framed.ok) return res;
+    const opRes = res.response;
 
-    if (
-      framed.value.kind === 'ok'
-      || (framed.value.kind === 'error-body' && framed.value.head.status === 429)
+    let head: HttpResponseHead;
+    if (opRes.ok) {
+      head = opRes.value.head;
+    } else if (
+      (opRes.error.kind === 'protocol' || opRes.error.kind === 'raw')
+      && opRes.error.head.status === 429
     ) {
-      const snapshot = parseClaudeCodeQuotaHeaders(new Headers(headersToPlainEntries(framed.value.head.headers)));
-      if (Object.keys(snapshot.raw).length > 0) {
-        const upstreamModelId = req.model.upstreamModelId;
-        scope.detach(async (services, log) => {
-          try {
-            await persistClaudeCodeQuotaSnapshot(
-              services.repo,
-              req.upstream.id,
-              upstreamModelId,
-              snapshot,
-              log,
-            );
-          } catch (error) {
-            log.warn('Claude Code quota snapshot persistence failed', {
-              upstreamId: req.upstream.id,
-              model: upstreamModelId,
-              error: error instanceof Error ? error.message : String(error),
-            });
-          }
-        });
-      }
+      head = opRes.error.head;
+    } else {
+      return res;
+    }
+
+    const snapshot = parseClaudeCodeQuotaHeaders(new Headers(headersToPlainEntries(head.headers)));
+    if (Object.keys(snapshot.raw).length > 0) {
+      const upstreamModelId = req.model.upstreamModelId;
+      scope.detach(async (services, log) => {
+        try {
+          await persistClaudeCodeQuotaSnapshot(
+            services.repo,
+            req.upstream.id,
+            upstreamModelId,
+            snapshot,
+            log,
+          );
+        } catch (error) {
+          log.warn('Claude Code quota snapshot persistence failed', {
+            upstreamId: req.upstream.id,
+            model: upstreamModelId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      });
     }
 
     return res;

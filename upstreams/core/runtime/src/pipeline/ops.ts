@@ -13,6 +13,7 @@ import {
   getHeader,
   ok,
   type Result,
+  type Scope,
   type Stream,
 } from '@floway-dev/pipeline';
 import {
@@ -225,22 +226,65 @@ export type DecodeProtocolStreamFn<Op extends ProtocolOp> = (
   signal: AbortSignal,
 ) => AsyncIterable<Result<ProtocolStreamEvent<Op>, OperationStreamError>>;
 
+export interface DecodeProtocolRawStreamContext<Op extends ProtocolOp> {
+  readonly scope: Scope;
+  readonly req: {
+    readonly model: UpstreamModel;
+    readonly payload: ProtocolOpMap[Op]['request']['payload'];
+  };
+  readonly head: HttpResponseHead;
+  readonly body: Stream<Uint8Array, HttpTransportFailure> | null;
+}
+
+export type DecodeProtocolRawStreamFn<Op extends ProtocolOp> = (
+  context: DecodeProtocolRawStreamContext<Op>,
+) => Promise<Result<ProtocolResponse<Op>, OperationError<never>>> | Result<ProtocolResponse<Op>, OperationError<never>>;
+
 export type DecodeProtocolScalarFn<Op extends ProtocolOp> = (
   body: BufferedHttpBody,
   context: DecodeProtocolScalarContext<Op>,
 ) => Result<ProtocolScalarResponse<Op>, OperationError<never>>;
+
+interface RawStreamOnlyDecoders<Op extends ProtocolOp> {
+  readonly decodeStream?: DecodeProtocolStreamFn<Op>;
+  readonly decodeRawStream: DecodeProtocolRawStreamFn<Op>;
+}
+
+interface EventStreamOnlyDecoders<Op extends ProtocolOp> {
+  readonly decodeStream: DecodeProtocolStreamFn<Op>;
+  readonly decodeRawStream?: DecodeProtocolRawStreamFn<Op>;
+}
+
+interface ScalarOnlyDecoders<Op extends ProtocolOp> {
+  readonly decodeStream?: never;
+  readonly decodeRawStream?: never;
+  readonly decodeScalar: DecodeProtocolScalarFn<Op>;
+}
+
+interface DualStreamAndScalarDecoders<Op extends ProtocolOp> {
+  readonly decodeStream: DecodeProtocolStreamFn<Op>;
+  readonly decodeRawStream?: never;
+  readonly decodeScalar: DecodeProtocolScalarFn<Op>;
+}
+
+type StreamOnlyProtocolBodyDecoders<Op extends ProtocolOp> =
+  [ProtocolStreamEvent<Op>] extends [Uint8Array]
+    ? RawStreamOnlyDecoders<Op>
+    : EventStreamOnlyDecoders<Op>;
+
+type ProtocolOpBodyDecoders<Op extends ProtocolOp> =
+  [ProtocolStreamEvent<Op>] extends [never]
+    ? ScalarOnlyDecoders<Op>
+    : [ProtocolScalarResponse<Op>] extends [never]
+        ? StreamOnlyProtocolBodyDecoders<Op> & { readonly decodeScalar?: never }
+        : DualStreamAndScalarDecoders<Op>;
 
 export type ProtocolOpSpec<Op extends ProtocolOp> = {
   readonly slug: string;
   readonly decodeError?: (
     body: BufferedHttpBody,
   ) => DecodedProtocolError<ProtocolError<Op>> | null;
-} & ([ProtocolStreamEvent<Op>] extends [never]
-  ? { readonly decodeStream?: never }
-  : { readonly decodeStream: DecodeProtocolStreamFn<Op> })
-  & ([ProtocolScalarResponse<Op>] extends [never]
-    ? { readonly decodeScalar?: never }
-    : { readonly decodeScalar: DecodeProtocolScalarFn<Op> });
+} & ProtocolOpBodyDecoders<Op>;
 
 const decodeJsonObject = <T>(
   body: BufferedHttpBody,

@@ -100,8 +100,8 @@ const abortedStreamError = (signal: AbortSignal): OperationStreamError =>
 // Races a downstream protocol response against the grace period. When slow TTFB
 // elapses, returns an early `Stream<TEvent, OperationStreamError>` with moved
 // call custody so `encodeProtocolResponseStage` owns protocol headers,
-// keep-alive framing, mid-stream error encoding, and dump recording, while
-// `encodeHttpStage` flushes the prelude keep-alive and disables proxy buffering.
+// keep-alive framing and prelude flush, `x-accel-buffering: no`, mid-stream
+// error encoding, and dump recording.
 const createEarlyStreamRunner = <TEvent>(
   protocol: StreamingHttpProtocol,
   options: EarlyStreamStageOptions<TEvent>,

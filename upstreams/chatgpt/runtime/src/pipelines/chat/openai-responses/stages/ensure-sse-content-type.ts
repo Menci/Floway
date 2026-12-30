@@ -10,7 +10,7 @@ import {
 import type {
   HttpTransportFailure,
   OpenAIResponsesAction,
-  OutboundHttpRawResponse,
+  OutboundHttpResponse,
 } from '@floway-dev/upstream';
 
 // Codex backend can omit `content-type` on 2xx SSE responses (sending only
@@ -27,16 +27,16 @@ export const chatgptOpenAIResponsesEnsureSseContentTypeStage = defineStep({
   },
   response: {
     needs: {
-      'outbound.http.raw': required<Result<OutboundHttpRawResponse, HttpTransportFailure>>(),
+      'outbound.http.response': required<Result<OutboundHttpResponse, HttpTransportFailure>>(),
     },
     provides: {
-      'outbound.http.raw': required<Result<OutboundHttpRawResponse, HttpTransportFailure>>(),
+      'outbound.http.response': required<Result<OutboundHttpResponse, HttpTransportFailure>>(),
     },
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
     if (req.action !== 'generate') return res;
-    const rawResult = res['outbound.http.raw'];
+    const rawResult = res['outbound.http.response'];
     if (!rawResult.ok) return res;
 
     const raw = rawResult.value;
@@ -51,7 +51,7 @@ export const chatgptOpenAIResponsesEnsureSseContentTypeStage = defineStep({
     };
     return {
       ...res,
-      'outbound.http.raw': raw.body === null
+      'outbound.http.response': raw.body === null
         ? ok({ head, body: null })
         : carryResources(ok({ head, body: raw.body }), raw.body),
     };

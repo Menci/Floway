@@ -12,8 +12,9 @@ import {
   type StageScope,
 } from '@floway-dev/pipeline';
 import type {
-  HttpTransportFailure,
-  OutboundHttpFramedResponse,
+  HttpResponseHead,
+  OperationError,
+  OperationOk,
   UpstreamServices,
   UpstreamSnapshot,
 } from '@floway-dev/upstream';
@@ -44,10 +45,10 @@ const detachCopilotQuotaCapture = (
   });
 };
 
-// Mounted below `decode-protocol-response` reading `'outbound.http.framed'`
-// (and downstream of `copilotAuthenticateRequestStage`) so passive quota
-// harvesting observes strictly 2xx and 429 data-plane responses and skips
-// token-exchange short-circuits, 401/5xx errors, and body-read failures.
+// Mounted above `decode-protocol-response` (and below
+// `copilotAuthenticateRequestStage`) so passive quota harvesting observes
+// strictly decoded 2xx and 429 data-plane responses and skips token-exchange
+// short-circuits, 401/5xx errors, and transport/contract failures.
 export const copilotCaptureQuotaStage = defineStep({
   name: 'copilot:capture-quota',
   services: service<UpstreamServices>(),
@@ -58,18 +59,24 @@ export const copilotCaptureQuotaStage = defineStep({
   },
   response: {
     needs: {
-      'outbound.http.framed': required<Result<OutboundHttpFramedResponse, HttpTransportFailure>>(),
+      response: required<Result<OperationOk<unknown>, OperationError<unknown>>>(),
     },
   },
   execute: async (req, scope) => {
     const res = await scope.next(req);
-    const framed = res['outbound.http.framed'];
-    if (
-      framed.ok
-      && (framed.value.kind === 'ok' || (framed.value.kind === 'error-body' && framed.value.head.status === 429))
+    const opRes = res.response;
+    let head: HttpResponseHead;
+    if (opRes.ok) {
+      head = opRes.value.head;
+    } else if (
+      (opRes.error.kind === 'protocol' || opRes.error.kind === 'raw')
+      && opRes.error.head.status === 429
     ) {
-      detachCopilotQuotaCapture(req.upstream.id, framed.value.head.headers, scope);
+      head = opRes.error.head;
+    } else {
+      return res;
     }
+    detachCopilotQuotaCapture(req.upstream.id, head.headers, scope);
     return res;
   },
 });

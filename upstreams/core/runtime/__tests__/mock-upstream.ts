@@ -20,7 +20,6 @@ import {
   createDecodeProtocolResponseStage,
 } from '../src/pipeline/stages/decode-protocol-response.ts';
 import { createManageOpenAIResponsesSessionBranch } from '../src/pipeline/stages/manage-openai-responses-session.ts';
-import { readHttpResponseStage } from '../src/pipeline/stages/read-http-response.ts';
 import { sendHttpStage } from '../src/pipeline/stages/send-http.ts';
 import {
   upstreamRegistry,
@@ -129,7 +128,6 @@ export const createMockHttpPipelines = (namePrefix = 'mock'): UpstreamPipelineMa
         body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
       })),
       createDecodeProtocolResponseStage('alphaSearch'),
-      readHttpResponseStage,
       sendHttpStage,
     ],
   }),
@@ -147,7 +145,6 @@ export const createMockHttpPipelines = (namePrefix = 'mock'): UpstreamPipelineMa
         body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
       })),
       createDecodeProtocolResponseStage('openaiCompletions'),
-      readHttpResponseStage,
       sendHttpStage,
     ],
   }),
@@ -165,7 +162,6 @@ export const createMockHttpPipelines = (namePrefix = 'mock'): UpstreamPipelineMa
         body: { kind: 'json', value: { ...payload, stream: true, model: model.upstreamModelId } },
       })),
       createDecodeProtocolResponseStage('openaiChatCompletions'),
-      readHttpResponseStage,
       sendHttpStage,
     ],
   }),
@@ -229,7 +225,6 @@ export const createMockHttpPipelines = (namePrefix = 'mock'): UpstreamPipelineMa
               };
             }),
             createDecodeOpenAIResponsesStage(),
-            readHttpResponseStage,
             sendHttpStage,
           ],
         }),
@@ -250,7 +245,6 @@ export const createMockHttpPipelines = (namePrefix = 'mock'): UpstreamPipelineMa
         body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
       })),
       createDecodeProtocolResponseStage('openaiResponsesInputTokens'),
-      readHttpResponseStage,
       sendHttpStage,
     ],
   }),
@@ -269,7 +263,6 @@ export const createMockHttpPipelines = (namePrefix = 'mock'): UpstreamPipelineMa
       })),
       attachAnthropicBetaHeaderStage,
       createDecodeProtocolResponseStage('anthropicMessages'),
-      readHttpResponseStage,
       sendHttpStage,
     ],
   }),
@@ -288,7 +281,6 @@ export const createMockHttpPipelines = (namePrefix = 'mock'): UpstreamPipelineMa
       })),
       attachAnthropicBetaHeaderStage,
       createDecodeProtocolResponseStage('anthropicMessagesCountTokens'),
-      readHttpResponseStage,
       sendHttpStage,
     ],
   }),
@@ -306,7 +298,6 @@ export const createMockHttpPipelines = (namePrefix = 'mock'): UpstreamPipelineMa
         body: { kind: 'json', value: payload },
       })),
       createDecodeProtocolResponseStage('geminiGenerateContent'),
-      readHttpResponseStage,
       sendHttpStage,
     ],
   }),
@@ -329,7 +320,6 @@ export const createMockHttpPipelines = (namePrefix = 'mock'): UpstreamPipelineMa
         };
       }),
       createDecodeProtocolResponseStage('geminiGenerateContentCountTokens'),
-      readHttpResponseStage,
       sendHttpStage,
     ],
   }),
@@ -347,7 +337,6 @@ export const createMockHttpPipelines = (namePrefix = 'mock'): UpstreamPipelineMa
         body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
       })),
       createDecodeProtocolResponseStage('openaiEmbeddings'),
-      readHttpResponseStage,
       sendHttpStage,
     ],
   }),
@@ -365,7 +354,6 @@ export const createMockHttpPipelines = (namePrefix = 'mock'): UpstreamPipelineMa
         body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
       })),
       createDecodeProtocolResponseStage('openaiImagesGenerations'),
-      readHttpResponseStage,
       sendHttpStage,
     ],
   }),
@@ -386,7 +374,6 @@ export const createMockHttpPipelines = (namePrefix = 'mock'): UpstreamPipelineMa
         };
       }),
       createDecodeProtocolResponseStage('openaiImagesEdits'),
-      readHttpResponseStage,
       sendHttpStage,
     ],
   }),
@@ -407,7 +394,6 @@ export const createMockHttpPipelines = (namePrefix = 'mock'): UpstreamPipelineMa
         };
       }),
       createDecodeProtocolResponseStage('openaiAudioTranscriptions'),
-      readHttpResponseStage,
       sendHttpStage,
     ],
   }),
@@ -429,7 +415,6 @@ export const createMockHttpPipelines = (namePrefix = 'mock'): UpstreamPipelineMa
         };
       }),
       createDecodeProtocolResponseStage('rerank'),
-      readHttpResponseStage,
       sendHttpStage,
     ],
   }),
@@ -451,7 +436,6 @@ export const createMockHttpPipelines = (namePrefix = 'mock'): UpstreamPipelineMa
         };
       }),
       createDecodeProtocolResponseStage('decision'),
-      readHttpResponseStage,
       sendHttpStage,
     ],
   }),

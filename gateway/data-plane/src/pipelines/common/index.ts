@@ -40,6 +40,7 @@ export {
   type EditMime,
 } from './lib/image-bytes.ts';
 export {
+  encodeBufferedHttpResponse,
   inboundHttpResponseValue,
   jsonErrorHttpResponse,
   serializeBufferedHttpResponseBody,
@@ -63,7 +64,10 @@ export {
   type MeteringUsageOptions,
   type StreamUsageAccumulator,
 } from './lib/metering.ts';
-export { type SseStreamHandlers } from './lib/sse-stream.ts';
+export {
+  SSE_COMMENT_KEEP_ALIVE_FRAME,
+  type SseStreamHandlers,
+} from './lib/sse-stream.ts';
 export { truncatePreservingCodePoints } from './lib/text.ts';
 export { translateUpstreamError } from './lib/translate-error.ts';
 export { bridgeTranslatedStream } from './lib/translate-stream.ts';
@@ -92,10 +96,13 @@ export {
   type GatewayServices,
   type GatewayWebSocketServices,
   type InboundHttpBodyReadError,
+  type InboundHttpBufferedResponse,
+  type InboundHttpBufferedResponseValue,
   type InboundHttpRawBody,
   type InboundHttpRequest,
   type InboundHttpRequestBody,
   type InboundHttpResponse,
+  type InboundHttpResponseBody,
   type InboundHttpResponseValue,
   type InboundProtocolResponse,
   type InboundWebSocketRequest,
@@ -124,7 +131,6 @@ export {
   EARLY_STREAM_GRACE_PERIOD_MS,
   type EarlyStreamStageOptions,
 } from './stages/early-stream.ts';
-export { encodeHttpStage } from './stages/encode-http.ts';
 export {
   createEncodeInboundProtocolResponseStage,
   createEncodeProtocolResponseStage,

@@ -4,7 +4,6 @@ import {
   createReadHttpRequestStage,
   createResolveCandidatesStage,
   defineHttpRoute,
-  encodeHttpStage,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -162,7 +161,6 @@ export const openaiResponsesInputTokensRoute = defineHttpRoute(
     stages: [
       createReadHttpRequestStage(OPENAI_RESPONSES_PAYLOAD_SPILL_SCHEMA),
       parseOpenAIResponsesInputTokensHttpStage,
-      encodeHttpStage,
       encodeOpenAIResponsesInputTokensResponseStage,
       hydrateOpenAIResponsesInputTokensSessionStage,
       createResolveCandidatesStage({
