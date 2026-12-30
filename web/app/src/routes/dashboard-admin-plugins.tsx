@@ -19,6 +19,7 @@ import { PluginsList } from '../components/plugins/list';
 import { useTranslation } from '../i18n/translation';
 import { useWebPluginClientState } from '../plugins/client-state';
 import { syncWebPlugins } from '../plugins/loader';
+import type { Route } from './+types/dashboard-admin-plugins';
 import { requireDashboardAdmin } from './guards';
 import {
   PLUGIN_ARCHIVE_EXTENSION,
@@ -36,8 +37,8 @@ import {
 } from '@floway-dev/web-ui';
 import { MessageBar, MessageBarBody, MessageBarTitle } from '@floway-dev/web-winui';
 
-export async function clientLoader() {
-  await requireDashboardAdmin();
+export async function clientLoader({ request }: Route.ClientLoaderArgs) {
+  await requireDashboardAdmin(request);
   return null;
 }
 

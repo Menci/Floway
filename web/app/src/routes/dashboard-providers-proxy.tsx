@@ -33,8 +33,8 @@ const loadPageData = async (): Promise<LoaderData> => {
   };
 };
 
-export async function clientLoader(): Promise<LoaderData> {
-  await requireDashboardAdmin();
+export async function clientLoader({ request }: Route.ClientLoaderArgs): Promise<LoaderData> {
+  await requireDashboardAdmin(request);
   return await loadPageData();
 }
 
