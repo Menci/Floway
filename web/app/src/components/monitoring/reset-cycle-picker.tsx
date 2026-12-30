@@ -48,7 +48,7 @@ export function ResetCyclePicker(props: PickerProps) {
   if (!series) return <Spinner size="small" label={t('common.loading')} />;
   if (!windows?.length) return <div className={PANEL_STACK_CLASS}>
     <Text role={series.error ? 'alert' : 'status'}>{series.error?.message ?? t('monitoring.controls.cycle.empty')}</Text>
-    <Button onClick={() => finish()}>{t('ui.cancel')}</Button>
+    <Button autoFocus onClick={() => finish()}>{t('ui.cancel')}</Button>
   </div>;
   const selected = windows.find(item => item.key === key) ?? windows[0]!;
   const names = windows.map(item => localizeDisplay(item.display, t).name);

@@ -115,7 +115,7 @@ export function MonitoringTimeRange({ addressOf, ariaLabel, loadedAt, onChange, 
     }} value={picker?.kind ?? selected} />
     <Popover open={editing} trapFocus={pickingCycle} onOpenChange={(event, data) => {
       if (data.open) return;
-      if (event.type === 'keydown' && 'key' in event && event.key === 'Escape') close();
+      if (event.type === 'keydown' && 'key' in event && event.key === 'Escape') finish();
       else if (!owns(event.target)) close();
     }} positioning={{
       ...(target === null ? {} : { target }), position: 'below', align: 'end', fallbackPositions: ['above'],
