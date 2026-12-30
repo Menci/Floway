@@ -902,7 +902,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
       'inbound.http.url': 'http://localhost/v1/chat/completions',
       'inbound.http.method': 'POST',
       'inbound.http.headers': [],
-      'inbound.http.body': { kind: 'none' },
+      'inbound.http.raw': null,
     }, env.services);
     const res = await call;
     const { body } = res['inbound.http.response'];

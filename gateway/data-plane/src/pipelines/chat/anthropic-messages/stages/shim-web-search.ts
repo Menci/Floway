@@ -10,8 +10,8 @@ import {
   prepareAnthropicMessagesWebSearchShimRequest,
   rewriteAnthropicMessagesWebSearchStreamToNative,
   shouldRunWebSearchShim,
-  type ActiveAnthropicMessagesWebSearchBackend,
 } from '../lib/web-search-shim.ts';
+import type { SearchSession } from '@floway-dev/gateway-web-search';
 import type { TextValue } from '@floway-dev/json-shared';
 import {
   defineStep,
@@ -68,7 +68,7 @@ export const shimAnthropicMessagesWebSearchStage = defineStep({
       return await scope.next(req);
     }
 
-    let activeBackend: ActiveAnthropicMessagesWebSearchBackend | undefined;
+    let session: SearchSession | undefined;
     if (prepared.state.mode === 'active') {
       const configured = await scope.services.localWebSearch.resolveBackend();
       if (configured.type !== 'enabled') {
@@ -82,12 +82,7 @@ export const shimAnthropicMessagesWebSearchStage = defineStep({
           ),
         };
       }
-      activeBackend = {
-        backendName: configured.backend,
-        impl: configured.impl,
-        apiKeyId: scope.services.auth.apiKey.id,
-        search: scope.services.localWebSearch.search,
-      };
+      session = scope.services.localWebSearch.createSession({ apiKeyId: scope.services.auth.apiKey.id });
     }
 
     const res = await scope.next({
@@ -101,7 +96,7 @@ export const shimAnthropicMessagesWebSearchStage = defineStep({
       scope,
       body,
       prepared.state,
-      activeBackend,
+      session,
     );
     return {
       ...res,

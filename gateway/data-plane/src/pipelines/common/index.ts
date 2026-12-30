@@ -1,4 +1,11 @@
+export { createAfterDrainRegistry, type AfterDrainRegistry } from './lib/after-drain.ts';
 export { createAsyncMessageQueue } from './lib/async-queue.ts';
+export {
+  concatByteChunks,
+  decodeInboundWebSocketJson,
+  webSocketMessageText,
+} from './lib/inbound-decode.ts';
+export { ConnectionInboundPackPool } from './lib/inbound-offload.ts';
 export { createOutboundWebSocketSlot } from './lib/outbound-websocket.ts';
 export {
   defineHttpRoute,
@@ -57,15 +64,16 @@ export {
   type StreamUsageAccumulator,
 } from './lib/metering.ts';
 export { type SseStreamHandlers } from './lib/sse-stream.ts';
+export { truncatePreservingCodePoints } from './lib/text.ts';
 export { translateUpstreamError } from './lib/translate-error.ts';
 export { bridgeTranslatedStream } from './lib/translate-stream.ts';
 export {
   createGatewayServices,
   responsesContentHasherFor,
-  type BeginWebSocketJsonTurnResult,
   type DataPlaneWithUpstreamKind,
   type ExecuteWebSocketTurn,
   type ReauthenticateResult,
+  type WebSocketTurnHandle,
 } from './services.ts';
 export {
   GATEWAY_CORE_REQUEST,
@@ -83,6 +91,8 @@ export {
   type GatewayRequest,
   type GatewayServices,
   type GatewayWebSocketServices,
+  type InboundHttpBodyReadError,
+  type InboundHttpRawBody,
   type InboundHttpRequest,
   type InboundHttpRequestBody,
   type InboundHttpResponse,
@@ -119,6 +129,10 @@ export {
   createEncodeInboundProtocolResponseStage,
   createEncodeProtocolResponseStage,
 } from './stages/encode-protocol-response.ts';
+export {
+  createReadHttpRequestStage,
+  readHttpRequestStage,
+} from './stages/read-http-request.ts';
 export { createRecordMeteringStage } from './stages/record-metering.ts';
 export { createRetainOnClientDisconnectStage } from './stages/retain-on-client-disconnect.ts';
 export { createResolveCandidatesStage } from './stages/resolve-candidates.ts';
@@ -129,7 +143,6 @@ export {
 } from './stages/stamp-response-id.ts';
 export {
   createWebSocketSessionStage,
-  webSocketMessageText,
   wsTextMessage,
   type WebSocketSessionContext,
 } from './stages/websocket-session.ts';

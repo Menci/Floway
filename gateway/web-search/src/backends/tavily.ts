@@ -1,23 +1,21 @@
 import { extractUrlHostname, normalizeDomainList } from '../domain-normalize.ts';
+import type { SearchHit, SearchImage } from '../ir/result.ts';
 import {
   DEFAULT_WEB_SEARCH_RESULT_COUNT,
-  type WebSearchFetchPageRequest,
-  type WebSearchFetchPageResult,
   type WebSearchBackend,
-  type WebSearchBackendErrorCode,
+  type WebSearchBackendErrorResult,
   type WebSearchBackendRequest,
   type WebSearchBackendResult,
+  type WebSearchFetchPageRequest,
+  type WebSearchFetchPageResult,
   type WebSearchImageBackendResult,
-  type WebSearchImageResult,
 } from '../types.ts';
 import {
   extractWebSearchBackendErrorMessage,
-  httpStatusToErrorCode,
-  resolveFetchPageMaxBytes,
+  httpFailure,
   resolveWebSearchDateFilter,
   toWebSearchTextBlocks,
   validateWebSearchQuery,
-  type WebSearchBackendErrorResult,
 } from './shared.ts';
 import { truncateUtf8 } from './truncate.ts';
 import { isJsonObject } from '@floway-dev/json-shared';
@@ -32,7 +30,7 @@ const TAVILY_EXTRACT_URL = 'https://api.tavily.com/extract';
 // hostnames. Returning `undefined` for an empty list omits the field
 // entirely, matching how Tavily distinguishes "no filter" from "filter
 // to empty set".
-const tavilyDomainList = (domains?: string[]): string[] | undefined => {
+const tavilyDomainList = (domains?: readonly string[]): string[] | undefined => {
   const normalized = normalizeDomainList(domains);
   return normalized.length > 0 ? normalized : undefined;
 };
@@ -52,13 +50,13 @@ const toTavilyLanguage = (language: string | undefined): string | undefined => {
   return /^[a-z]{2}$/.test(primary) ? primary : undefined;
 };
 
-const normalizeResult = (value: unknown): Extract<WebSearchBackendResult, { type: 'ok' }>['results'][number] | null => {
+const normalizeResult = (value: unknown): SearchHit | null => {
   if (!isJsonObject(value) || typeof value.title !== 'string' || typeof value.url !== 'string') {
     return null;
   }
 
   return {
-    source: value.url,
+    url: value.url,
     title: value.title,
     ...(typeof value.published_date === 'string' && value.published_date.trim().length > 0 ? { pageAge: value.published_date } : {}),
     content: toWebSearchTextBlocks(value.content),
@@ -70,8 +68,8 @@ const collectTavilyImages = (
   results: readonly unknown[],
   rawImages: unknown,
   limit: number,
-): WebSearchImageResult[] => {
-  const images: WebSearchImageResult[] = [];
+): SearchImage[] => {
+  const images: SearchImage[] = [];
   const seen = new Set<string>();
   const pushImage = (
     imageUrl: string,
@@ -168,6 +166,8 @@ export const createTavilyWebSearchBackend = (apiKey: string, deps?: { fetch?: ty
       query: validatedQuery.query,
       max_results: limit,
     };
+    // https://docs.tavily.com/documentation/api-reference/endpoint/search
+    if (request.indexOnly) body.max_age_hours = -1;
     if (typeof request.userLocation?.country === 'string' && request.userLocation.country.trim().length > 0) {
       body.country = request.userLocation.country.trim();
     }
@@ -208,35 +208,11 @@ export const createTavilyWebSearchBackend = (apiKey: string, deps?: { fetch?: ty
 
       if (!response.ok) {
         const message = await extractWebSearchBackendErrorMessage(response);
-        if (response.status === 429) {
-          return {
-            type: 'error',
-            errorCode: httpStatusToErrorCode(response.status),
-            message: message ?? 'Tavily rate limited the request.',
-          };
-        }
-
-        if (response.status === 400) {
-          return {
-            type: 'error',
-            errorCode: httpStatusToErrorCode(response.status),
-            message: message ?? 'Tavily rejected the search query.',
-          };
-        }
-
-        if (response.status === 413) {
-          return {
-            type: 'error',
-            errorCode: httpStatusToErrorCode(response.status),
-            message: message ?? 'Tavily rejected the request as too large.',
-          };
-        }
-
-        return {
-          type: 'error',
-          errorCode: httpStatusToErrorCode(response.status),
-          message: message ?? 'Tavily search failed.',
-        };
+        const fallback = response.status === 429 ? 'Tavily rate limited the request.'
+          : response.status === 400 ? 'Tavily rejected the search query.'
+            : response.status === 413 ? 'Tavily rejected the request as too large.'
+              : 'Tavily search failed.';
+        return { type: 'error', error: httpFailure(response.status, message ?? fallback) };
       }
 
       const payload = await response.json();
@@ -245,8 +221,10 @@ export const createTavilyWebSearchBackend = (apiKey: string, deps?: { fetch?: ty
       if (!isJsonObject(payload) || !Array.isArray(payload.results)) {
         return {
           type: 'error',
-          errorCode: 'unavailable',
-          message: 'Tavily returned an unexpected payload shape; check provider status.',
+          error: {
+            code: 'unavailable',
+            message: 'Tavily returned an unexpected payload shape; check provider status.',
+          },
         };
       }
 
@@ -259,8 +237,10 @@ export const createTavilyWebSearchBackend = (apiKey: string, deps?: { fetch?: ty
     } catch (error) {
       return {
         type: 'error',
-        errorCode: 'unavailable',
-        message: error instanceof Error ? error.message : 'Tavily search failed.',
+        error: {
+          code: 'unavailable',
+          message: error instanceof Error ? error.message : 'Tavily search failed.',
+        },
       };
     }
   };
@@ -285,7 +265,6 @@ export const createTavilyWebSearchBackend = (apiKey: string, deps?: { fetch?: ty
   };
 
   const fetchPage = async (request: WebSearchFetchPageRequest): Promise<WebSearchFetchPageResult> => {
-    const maxBytes = resolveFetchPageMaxBytes(request.maxBytes);
     try {
       const response = await httpFetch(TAVILY_EXTRACT_URL, {
         method: 'POST',
@@ -303,20 +282,21 @@ export const createTavilyWebSearchBackend = (apiKey: string, deps?: { fetch?: ty
 
       if (!response.ok) {
         const message = await extractWebSearchBackendErrorMessage(response);
-        const errorCode: WebSearchBackendErrorCode = httpStatusToErrorCode(response.status);
         // Tavily extract is one batch call, so non-2xx applies to the
         // whole batch. Per-URL granularity only comes through
         // `failed_results` inside a 200.
         return {
           type: 'error',
-          errorCode,
-          message: message ?? `Tavily extract failed (HTTP ${response.status}).`,
+          error: httpFailure(response.status, message ?? `Tavily extract failed (HTTP ${response.status}).`),
         };
       }
 
       const payload = await response.json();
       if (!isJsonObject(payload)) {
-        return { type: 'error', errorCode: 'unavailable', message: 'Tavily extract returned an unexpected payload.' };
+        return {
+          type: 'error',
+          error: { code: 'unavailable', message: 'Tavily extract returned an unexpected payload.' },
+        };
       }
 
       // 200 with neither `results` nor `failed_results` is a Tavily
@@ -328,8 +308,10 @@ export const createTavilyWebSearchBackend = (apiKey: string, deps?: { fetch?: ty
       if (!resultsIsArray && !failedIsArray) {
         return {
           type: 'error',
-          errorCode: 'unavailable',
-          message: 'Tavily extract returned an unexpected payload shape; check provider status.',
+          error: {
+            code: 'unavailable',
+            message: 'Tavily extract returned an unexpected payload shape; check provider status.',
+          },
         };
       }
 
@@ -341,7 +323,7 @@ export const createTavilyWebSearchBackend = (apiKey: string, deps?: { fetch?: ty
         : [];
 
       const pages = rawResults.map(entry => {
-        const truncated = truncateUtf8(typeof entry.raw_content === 'string' ? entry.raw_content : '', maxBytes);
+        const truncated = truncateUtf8(typeof entry.raw_content === 'string' ? entry.raw_content : '', request.maxBytes);
         return {
           url: entry.url,
           ...(typeof entry.title === 'string' && entry.title.length > 0 ? { title: entry.title } : {}),
@@ -353,16 +335,20 @@ export const createTavilyWebSearchBackend = (apiKey: string, deps?: { fetch?: ty
 
       const failures = rawFailures.map(entry => ({
         url: entry.url,
-        errorCode: 'unavailable' as const,
-        ...(typeof entry.error === 'string' && entry.error.length > 0 ? { message: entry.error } : {}),
+        error: {
+          code: 'unavailable' as const,
+          ...(typeof entry.error === 'string' && entry.error.length > 0 ? { message: entry.error } : {}),
+        },
       }));
 
       return { type: 'ok', pages, failures };
     } catch (error) {
       return {
         type: 'error',
-        errorCode: 'unavailable',
-        message: error instanceof Error ? error.message : 'Tavily extract failed.',
+        error: {
+          code: 'unavailable',
+          message: error instanceof Error ? error.message : 'Tavily extract failed.',
+        },
       };
     }
   };

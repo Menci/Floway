@@ -65,6 +65,7 @@ export {
 export {
   HOST_SERVER_MODULE_LEVELS,
   HOST_WEB_MODULE_LEVELS,
+  PLUGIN_STORAGE_MAX_KEY_LENGTH,
   type HostCompatTable,
   type HostModuleLevel,
   type PluginBaseContext,

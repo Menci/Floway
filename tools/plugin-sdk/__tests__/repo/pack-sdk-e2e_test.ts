@@ -17,6 +17,7 @@ import {
   HOST_SERVER_MODULE_SPECIFIERS,
   HOST_WEB_MODULE_SPECIFIERS,
   isValidPluginSdkTarballFilename,
+  PLUGIN_STORAGE_MAX_KEY_LENGTH,
   type HostCompatTable,
 } from '@floway-dev/gateway-plugins-shared';
 
@@ -289,6 +290,84 @@ describe('packSdkDistribution end-to-end workflow', () => {
         'utf8',
       );
 
+      // Verify type-only stateful storage SDK surface compiles under strict TS and bundles into server/index.mjs.
+      writeFileSync(
+        join(pluginDir, 'src/server/storage-probe.ts'),
+        [
+          'import type {',
+          '  PluginFilePutOptions,',
+          '  PluginFileStore,',
+          '  PluginKvConditionalWriteResult,',
+          '  PluginKvStore,',
+          '  PluginServerContext,',
+          '  PluginStorageListOptions,',
+          '  UpstreamPluginContext,',
+          "} from '@floway-dev/plugin-sdk';",
+          '',
+          'export const runStatefulStorageProbe = async (',
+          '  ctx: PluginServerContext | UpstreamPluginContext<unknown>,',
+          '): Promise<{ readonly count: number; readonly ledgerVersion: number; readonly snapshotCount: number }> => {',
+          '  const kv: PluginKvStore = ctx.kv;',
+          '  const files: PluginFileStore = ctx.files;',
+          '  const listOpts: PluginStorageListOptions = { prefix: \'snapshots/\', limit: 10 };',
+          '  const putOpts: PluginFilePutOptions = { contentType: \'application/json\', ttlMs: 60_000 };',
+          '  const count = await kv.increment(\'window:default\', 1, { ttlMs: 60_000 });',
+          '  let writeResult: PluginKvConditionalWriteResult = await kv.setIfAbsent(\'ledger:default\', { count });',
+          '  if (!writeResult.ok) {',
+          '    const existing = await kv.get<{ count: number }>(\'ledger:default\');',
+          '    if (existing !== null) {',
+          '      writeResult = await kv.compareAndSet(\'ledger:default\', existing.version, { count });',
+          '    }',
+          '  }',
+          '  await files.put(\'snapshots/latest.json\', JSON.stringify({ count }), putOpts);',
+          '  await files.head(\'snapshots/latest.json\');',
+          '  const snapshots = await files.list(listOpts);',
+          '  return {',
+          '    count,',
+          '    ledgerVersion: writeResult.ok ? writeResult.version : 0,',
+          '    snapshotCount: snapshots.length,',
+          '  };',
+          '};',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+      // Verify PLUGIN_STORAGE_MAX_KEY_LENGTH declaration (tsc) and Node programmatic export (not bundled into plugin entries).
+      writeFileSync(
+        join(pluginDir, 'src/server/storage-const-probe.ts'),
+        [
+          "import { PLUGIN_STORAGE_MAX_KEY_LENGTH } from '@floway-dev/plugin-sdk';",
+          '',
+          `export const MAX_STORAGE_KEY_LEN: ${PLUGIN_STORAGE_MAX_KEY_LENGTH} = PLUGIN_STORAGE_MAX_KEY_LENGTH;`,
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+      const serverEntryPath = join(pluginDir, 'src/server/index.ts');
+      const serverEntrySrc = readFileSync(serverEntryPath, 'utf8');
+      writeFileSync(
+        serverEntryPath,
+        `import { runStatefulStorageProbe } from './storage-probe.ts';\n${serverEntrySrc.replace(
+          'export const setup = (ctx: UpstreamPluginContext<AnyUpstreamControlPlaneRegistration>): void => {\n  ctx.registerUpstream(controlPlaneRegistration);\n};',
+          [
+            'let probeRunner: (() => Promise<unknown>) | null = null;',
+            '',
+            'export const setup = (ctx: UpstreamPluginContext<AnyUpstreamControlPlaneRegistration>): void => {',
+            '  probeRunner = () => runStatefulStorageProbe(ctx);',
+            '  void probeRunner;',
+            '  ctx.registerUpstream(controlPlaneRegistration);',
+            '};',
+          ].join('\n'),
+        )}`,
+        'utf8',
+      );
+
+      const sdkConstCheck = await run('node', [
+        '-e',
+        "import('@floway-dev/plugin-sdk').then(m => console.log(m.PLUGIN_STORAGE_MAX_KEY_LENGTH))",
+      ]);
+      expect(sdkConstCheck.stdout.trim()).toBe(String(PLUGIN_STORAGE_MAX_KEY_LENGTH));
+
       await run('pnpm', ['exec', 'tsc', '--noEmit']);
       await run('pnpm', ['exec', 'floway-plugin', 'build']);
       await run('pnpm', ['exec', 'floway-plugin', 'check']);
@@ -473,5 +552,5 @@ describe('packSdkDistribution end-to-end workflow', () => {
     } finally {
       await new Promise<void>(resolveClose => server.close(() => resolveClose()));
     }
-  }, 90_000);
+  }, 180_000);
 });

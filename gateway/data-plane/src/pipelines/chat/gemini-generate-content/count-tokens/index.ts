@@ -1,6 +1,7 @@
 import {
   applyTranslationDumpStage,
   createEncodeProtocolResponseStage,
+  createReadHttpRequestStage,
   createResolveCandidatesStage,
   encodeHttpStage,
   gatewaySpace,
@@ -30,6 +31,7 @@ import {
   routeGeminiGenerateContentCountTokensTargetStage,
 } from './stages/route-target.ts';
 import { compose, required } from '@floway-dev/pipeline';
+import { GEMINI_COUNT_TOKENS_PAYLOAD_SPILL_SCHEMA } from '@floway-dev/protocols/gemini-generate-content';
 import { protocolOpSpaces } from '@floway-dev/upstream';
 
 const encodeGeminiGenerateContentCountTokensResponseStage = createEncodeProtocolResponseStage({
@@ -45,11 +47,12 @@ export const geminiGenerateContentCountTokensPipeline = compose({
   spaces: [gatewaySpace, protocolOpSpaces.geminiGenerateContentCountTokens],
   request: {
     'inbound.http.headers': required,
-    'inbound.http.body': required,
+    'inbound.http.raw': required,
     modelId: required,
   },
   response: INBOUND_HTTP_RESPONSE,
   stages: [
+    createReadHttpRequestStage(GEMINI_COUNT_TOKENS_PAYLOAD_SPILL_SCHEMA),
     parseGeminiGenerateContentCountTokensHttpStage,
     encodeHttpStage,
     encodeGeminiGenerateContentCountTokensResponseStage,

@@ -179,6 +179,28 @@ const runSharedContract = (label: string, createRepo: () => Promise<Repo>) => {
 
       const all = await repo.pluginStorage.kvList('plugin.a', {}, 2000);
       expect(all.map(entry => entry.key)).toEqual(['P%1/upper', 'p%1/a', 'p%1/b', 'pX1/c']);
+
+      // Unicode scalar boundaries: U+D7FF -> U+E000 jump, U+FFFF -> U+10000,
+      // supplementary plane (emoji), trailing U+10FFFF carry, and all-U+10FFFF.
+      const boundaryKeys = [
+        'a\uD7FF/1',
+        'a\uE000/1',
+        'a\uFFFF/1',
+        'a\u{10000}/1',
+        'a\u{10FFFF}/1',
+        'b/1',
+        '🚀/1',
+        '🚁/1',
+        '\u{10FFFF}/1',
+      ];
+      for (const key of boundaryKeys) {
+        await repo.pluginStorage.kvSet('plugin.unicode', key, '1', null, 1000);
+      }
+      expect((await repo.pluginStorage.kvList('plugin.unicode', { prefix: 'a\uD7FF' }, 1000)).map(e => e.key)).toEqual(['a\uD7FF/1']);
+      expect((await repo.pluginStorage.kvList('plugin.unicode', { prefix: 'a\uFFFF' }, 1000)).map(e => e.key)).toEqual(['a\uFFFF/1']);
+      expect((await repo.pluginStorage.kvList('plugin.unicode', { prefix: 'a\u{10FFFF}' }, 1000)).map(e => e.key)).toEqual(['a\u{10FFFF}/1']);
+      expect((await repo.pluginStorage.kvList('plugin.unicode', { prefix: '🚀' }, 1000)).map(e => e.key)).toEqual(['🚀/1']);
+      expect((await repo.pluginStorage.kvList('plugin.unicode', { prefix: '\u{10FFFF}' }, 1000)).map(e => e.key)).toEqual(['\u{10FFFF}/1']);
     });
 
     test('kvDeleteExpired deletes expired rows up to limit while keeping live and permanent rows', async () => {
@@ -299,6 +321,34 @@ const runSharedContract = (label: string, createRepo: () => Promise<Repo>) => {
       expect(await repo.pluginStorage.fileList('plugin.a', {}, 0)).toEqual([]);
       expect(await repo.pluginStorage.kvGet('plugin.b', 'k1', 1000)).not.toBeNull();
       expect(await repo.pluginStorage.fileGet('plugin.b', 'keep.bin', 1000)).not.toBeNull();
+
+      // Overwriting with a new storageKey retires the replaced key into spilled_files,
+      // while rewriting with the same storageKey does not retire the live blob.
+      await repo.pluginStorage.filePut('plugin.b', {
+        key: 'keep.bin',
+        storageKey: 'plugins-data/plugin.b/hash-keep-v2',
+        contentType: 'application/octet-stream',
+        sizeBytes: 4,
+        expiresAt: null,
+        updatedAt: 1100,
+      });
+      await repo.pluginStorage.filePut('plugin.b', {
+        key: 'keep.bin',
+        storageKey: 'plugins-data/plugin.b/hash-keep-v2',
+        contentType: 'application/octet-stream',
+        sizeBytes: 5,
+        expiresAt: null,
+        updatedAt: 1200,
+      });
+      const claimed = await repo.spilledFiles.claimCollectible('claim-plugin-files', 2000, 0, 50);
+      expect(claimed).toEqual([
+        'plugins-data/plugin.a/hash-a',
+        'plugins-data/plugin.a/hash-b',
+        'plugins-data/plugin.a/hash-other',
+        'plugins-data/plugin.b/hash-a',
+        'plugins-data/plugin.b/hash-exp2',
+        'plugins-data/plugin.b/hash-keep',
+      ]);
     });
   });
 };

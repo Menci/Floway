@@ -26,7 +26,7 @@ import {
 } from '@floway-dev/gateway-plugins-shared';
 import { initRepo } from '@floway-dev/gateway-repo';
 import { InMemoryRepo, saveUpstreamForTest } from '@floway-dev/gateway-repo/testing';
-import { initFileStore, sha256Hex } from '@floway-dev/platform';
+import { initFileStore } from '@floway-dev/platform';
 import { MemoryFileStore } from '@floway-dev/test-utils';
 
 interface FakePluginContext extends PluginServerContext {
@@ -930,17 +930,19 @@ describe('PluginManager', () => {
     }
   });
 
-  test('attaches preflight-blocked storage during validateArchive, live scoped storage on activation, and cascades KV/file cleanup on uninstall', async () => {
+  test('blocks storage I/O during both validateArchive and eager installOrUpdate setup(ctx), enables handles after activation, and cascades cleanup on uninstall', async () => {
     initRepo(repo);
     initFileStore(fileStore);
 
     let capturedAlpha: FakePluginContext | null = null;
+    let capturedFailed: FakePluginContext | null = null;
     initPluginServerLoader(createInMemoryLoader({
       'alpha-storage': ctx => {
         capturedAlpha = ctx;
         ctx.registerItem('alpha-storage:alpha');
       },
       'eager-io-plugin': async ctx => {
+        capturedFailed = ctx;
         ctx.registerItem('eager-io-plugin:eager');
         await ctx.kv.set('side-effect', true);
       },
@@ -958,6 +960,7 @@ describe('PluginManager', () => {
     const validateOk = await manager.validateArchive(alphaArchive, repo);
     expect(validateOk.serverStatus).toBe('active');
     expect(capturedAlpha).not.toBeNull();
+    expect(Object.hasOwn(capturedAlpha!, 'activate')).toBe(false);
     await expect(capturedAlpha!.kv.get('any')).rejects.toThrow(Error);
     await expect(capturedAlpha!.files.get('any')).rejects.toThrow(Error);
 
@@ -968,12 +971,41 @@ describe('PluginManager', () => {
     }));
     expect(await repo.pluginStorage.kvList('eager-io-plugin', {}, Date.now())).toEqual([]);
 
+    const installBlocked = await manager.installOrUpdate(eagerIoArchive, repo, fileStore);
+    expect(installBlocked.report.serverStatus).toBe('failed');
+    expect(installBlocked.report.diagnostics).toContainEqual(expect.objectContaining({
+      code: 'SETUP_THROW',
+    }));
+    expect(await repo.pluginStorage.kvList('eager-io-plugin', {}, Date.now())).toEqual([]);
+    await expect(capturedFailed!.kv.set('late-side-effect', true)).rejects.toThrow(Error);
+    await expect(capturedFailed!.files.put('late.txt', 'nope')).rejects.toThrow(Error);
+
     await manager.installOrUpdate(alphaArchive, repo, fileStore);
     await capturedAlpha!.kv.set('session', { ok: true });
     await capturedAlpha!.files.put('artifact.bin', new Uint8Array([1, 2, 3]));
 
-    const alphaBlobKey = `plugins-data/alpha-storage/${await sha256Hex(new TextEncoder().encode('artifact.bin'))}`;
+    const alphaStoredFile = await repo.pluginStorage.fileGet('alpha-storage', 'artifact.bin', Date.now());
+    expect(alphaStoredFile).not.toBeNull();
+    const alphaBlobKey = alphaStoredFile!.storageKey;
     expect(await fileStore.get(alphaBlobKey)).toEqual(new Uint8Array([1, 2, 3]));
+
+    // Deferred boot commit rollback keeps captured storage handles closed.
+    const rollbackDriver = new FakeContributionDriver();
+    rollbackDriver.commitChanges.mockImplementationOnce(() => {
+      throw new Error('boot commit conflict');
+    });
+    const rollbackManager = new PluginManager([rollbackDriver], { hostImport: EMPTY_HOST_IMPORT });
+    const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      capturedAlpha = null;
+      const bootReports = await rollbackManager.loadAllEnabled(repo, fileStore);
+      expect(bootReports.find(r => r.id === 'alpha-storage')?.serverStatus).toBe('failed');
+      expect(capturedAlpha).not.toBeNull();
+      await expect(capturedAlpha!.kv.get('session')).rejects.toThrow(Error);
+      await expect(capturedAlpha!.files.get('artifact.bin')).rejects.toThrow(Error);
+    } finally {
+      consoleSpy.mockRestore();
+    }
 
     await manager.uninstall('alpha-storage', repo, fileStore);
     expect(await repo.pluginStorage.kvList('alpha-storage', {}, 0)).toEqual([]);

@@ -1,7 +1,6 @@
 import { Hono } from 'hono';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { WEBSOCKET_INBOUND_PACK_STAGE_GRACE_MS } from '../../../../../src/hosts/lib/inbound-offload.ts';
 import { servePipelineWebSocket } from '../../../../../src/hosts/websocket.ts';
 import {
   OPENAI_RESPONSES_REASONING_INCLUDED_HEADER,
@@ -16,6 +15,7 @@ import {
   DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS,
   wsTextMessage,
 } from '../../../../../src/pipelines/common/index.ts';
+import { WEBSOCKET_INBOUND_PACK_STAGE_GRACE_MS } from '../../../../../src/pipelines/common/lib/inbound-offload.ts';
 import { getCompiledDataPlane } from '../../../../../src/pipelines/compiled.ts';
 import { createTestPipelineEnv, makeTestApiKey, type TestPipelineEnv } from '../../../common/test-fixtures.ts';
 import {
