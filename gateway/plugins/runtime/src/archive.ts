@@ -4,9 +4,9 @@ import { unzipSync } from 'fflate';
 import {
   collectDeclaredWebAssetPaths,
   isValidPluginArchivePath,
+  parsePluginLocalizedText,
   PLUGIN_ID_PATTERN,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
-  pluginLocalizedTextSchema,
   pluginManifestSchema,
   readUnsupportedManifestSchemaVersion,
   resolvePluginLocalizedText,
@@ -109,11 +109,11 @@ const extractRawIdentity = (raw: unknown): PluginArchiveRawIdentity | null => {
   ) {
     return null;
   }
-  const parsedName = pluginLocalizedTextSchema.safeParse(raw.name);
-  if (!parsedName.success) return null;
+  const parsedName = parsePluginLocalizedText(raw.name);
+  if (!parsedName.ok) return null;
   return {
     id: raw.id,
-    name: resolvePluginLocalizedText(parsedName.data, 'en'),
+    name: resolvePluginLocalizedText(parsedName.value, 'en'),
     version: raw.version,
   };
 };

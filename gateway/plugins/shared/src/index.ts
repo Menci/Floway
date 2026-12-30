@@ -24,12 +24,6 @@ export {
   type PluginModule,
 } from './host-import.ts';
 export {
-  pluginLocalizedTextSchema,
-  resolvePluginLocalizedText,
-  type PluginLocalizedText,
-  type PluginLocalizedTextMap,
-} from './localized-text.ts';
-export {
   collectDeclaredWebAssetPaths,
   formatPluginArchiveFilename,
   HOST_CONTRACT_EPOCH,
@@ -52,8 +46,12 @@ export {
 export {
   formatNamespacedContributionId,
   parseOwnedContributionSlug,
+  parsePluginLocalizedText,
   PLUGIN_CONTRIBUTION_SLUG_PATTERN,
   PLUGIN_ID_PATTERN,
+  resolvePluginLocalizedText,
+  type PluginLocalizedText,
+  type PluginLocalizedTextMap,
 } from '@floway-dev/plugin-contracts';
 export {
   arePluginDiagnosticsEqual,

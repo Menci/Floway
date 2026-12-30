@@ -1,4 +1,12 @@
 export {
+  parsePluginLocalizedText,
+  resolvePluginLocalizedText,
+  type ParsePluginLocalizedTextResult,
+  type PluginLocalizedText,
+  type PluginLocalizedTextIssue,
+  type PluginLocalizedTextMap,
+} from './localized-text.ts';
+export {
   formatNamespacedContributionId,
   isNamespacedContributionId,
   parseOwnedContributionSlug,

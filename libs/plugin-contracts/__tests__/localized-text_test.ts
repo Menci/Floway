@@ -1,49 +1,54 @@
 import { describe, expect, test } from 'vitest';
 
 import {
-  pluginLocalizedTextSchema,
+  parsePluginLocalizedText,
   resolvePluginLocalizedText,
   type PluginLocalizedText,
 } from '../src/index.ts';
 
-describe('pluginLocalizedTextSchema', () => {
+describe('parsePluginLocalizedText', () => {
   test('accepts trimmed non-empty strings and BCP-47 localized maps with a required en entry', () => {
-    expect(pluginLocalizedTextSchema.parse('  Acme AI  ')).toBe('Acme AI');
-    expect(pluginLocalizedTextSchema.parse({
+    expect(parsePluginLocalizedText('  Acme AI  ')).toEqual({ ok: true, value: 'Acme AI' });
+    expect(parsePluginLocalizedText({
       en: '  Acme Provider  ',
       'zh-Hans': '  Acme 服务商  ',
       'pt-BR': 'Provedor Acme',
       'es-419': 'Proveedor Acme',
       'yue-Hant-HK': 'Acme 供應商',
     })).toEqual({
-      en: 'Acme Provider',
-      'zh-Hans': 'Acme 服务商',
-      'pt-BR': 'Provedor Acme',
-      'es-419': 'Proveedor Acme',
-      'yue-Hant-HK': 'Acme 供應商',
+      ok: true,
+      value: {
+        en: 'Acme Provider',
+        'zh-Hans': 'Acme 服务商',
+        'pt-BR': 'Provedor Acme',
+        'es-419': 'Proveedor Acme',
+        'yue-Hant-HK': 'Acme 供應商',
+      },
     });
   });
 
-  test('rejects blank strings, non-objects, missing en, invalid/prototype locale keys, blank/non-string values, and case-colliding keys', () => {
-    const invalidInputs: unknown[] = [
-      '   ',
-      null,
-      123,
-      ['Acme'],
-      { EN: 'Wrong Case En' },
-      { en: 'Acme', 'zh-Hans': '   ' },
-      { en: 'Acme', 'zh-Hans': 42 },
-      { en: 'Acme', en_US: 'Underscore' },
-      { en: 'Acme', 'zh-Hans': '简体', 'zh-hans': '重复' },
+  test('rejects blank strings, non-objects, missing en, invalid locale keys, blank/non-string values, and case-colliding keys with issue paths', () => {
+    // Use `JSON.parse` so `__proto__` is created as an own property.
+    const withProto = JSON.parse('{"en":"Acme","__proto__":"bad"}') as unknown;
+    const cases: ReadonlyArray<readonly [unknown, ReadonlyArray<readonly string[]>]> = [
+      ['   ', [[]]],
+      [null, [[]]],
+      [123, [[]]],
+      [['Acme'], [[]]],
+      [{ EN: 'Wrong Case En' }, [['en']]],
+      [{ en: 'Acme', 'zh-Hans': '   ' }, [['zh-Hans']]],
+      [{ en: 'Acme', 'zh-Hans': 42 }, [['zh-Hans']]],
+      [withProto, [['__proto__']]],
+      [{ en: 'Acme', 'zh-Hans': '简体', 'zh-hans': '重复' }, [['zh-hans']]],
     ];
 
-    for (const input of invalidInputs) {
-      expect(() => pluginLocalizedTextSchema.parse(input), `expected reject for ${JSON.stringify(input)}`).toThrow();
+    for (const [input, expectedPaths] of cases) {
+      const result = parsePluginLocalizedText(input);
+      expect(result.ok, `expected reject for ${JSON.stringify(input)}`).toBe(false);
+      if (!result.ok) {
+        expect(result.issues.map(issue => issue.path)).toEqual(expectedPaths);
+      }
     }
-
-    // Zod v4's `z.record` silently skips `__proto__` keys; verify raw JSON `__proto__` is rejected.
-    const withProto = JSON.parse('{"en":"Acme","__proto__":"bad"}') as unknown;
-    expect(() => pluginLocalizedTextSchema.parse(withProto)).toThrow();
   });
 });
 

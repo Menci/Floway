@@ -6,14 +6,12 @@ import { z } from 'zod';
 
 import { pluginArchivePathSchema } from './archive-path.ts';
 import {
-  pluginLocalizedTextSchema,
-  type PluginLocalizedText,
-} from './localized-text.ts';
-import {
   parseOwnedContributionSlug,
+  parsePluginLocalizedText,
   PLUGIN_CONTRIBUTION_ID_PATTERN,
   PLUGIN_CONTRIBUTION_SLUG_PATTERN,
   PLUGIN_ID_PATTERN,
+  type PluginLocalizedText,
 } from '@floway-dev/plugin-contracts';
 
 export const PLUGIN_ARCHIVE_EXTENSION = '.flwplg' as const;
@@ -46,6 +44,23 @@ const pluginInternalHostModulesSchema = z.object({
   server: uniqueNonEmptyStringsSchema.exactOptional(),
   web: uniqueNonEmptyStringsSchema.exactOptional(),
 }).strict();
+
+const pluginLocalizedTextSchema = z
+  .unknown()
+  .transform((raw, ctx): PluginLocalizedText => {
+    const parsed = parsePluginLocalizedText(raw);
+    if (!parsed.ok) {
+      for (const issue of parsed.issues) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [...issue.path],
+          message: issue.message,
+        });
+      }
+      return z.NEVER;
+    }
+    return parsed.value;
+  });
 
 export const pluginUpstreamContributionSchema = z.object({
   kind: z.string().regex(
