@@ -24,6 +24,10 @@ export {
   type HostWebModuleSpecifier,
   type PluginModule,
 } from './host-import.ts';
+export type {
+  PluginLeaseRequirements,
+  WithPluginLease,
+} from './lease.ts';
 export {
   collectDeclaredWebAssetPaths,
   formatPluginArchiveFilename,
