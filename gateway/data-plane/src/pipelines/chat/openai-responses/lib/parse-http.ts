@@ -1,11 +1,17 @@
 import type { InboundHttpRequestBody } from '../../../common/index.ts';
 import { openaiResponsesInputErrorBody } from './errors.ts';
 import { isJsonObject } from '@floway-dev/json-shared';
-import { canonicalizeOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
+import {
+  canonicalizeOpenAIResponsesPayload,
+  type CanonicalizeOpenAIResponsesOptions,
+} from '@floway-dev/protocols/openai-responses';
 
 // Validates a pre-parsed inbound HTTP OpenAI Responses JSON body and
 // canonicalizes shorthand EasyInputMessage entries while splitting out `model`.
-export const parseOpenAIResponsesJsonBody = (body: InboundHttpRequestBody) => {
+export const parseOpenAIResponsesJsonBody = (
+  body: InboundHttpRequestBody,
+  options?: CanonicalizeOpenAIResponsesOptions,
+) => {
   if (body.kind !== 'json' || !isJsonObject(body.value)) {
     return {
       ok: false as const,
@@ -18,7 +24,7 @@ export const parseOpenAIResponsesJsonBody = (body: InboundHttpRequestBody) => {
       }),
     };
   }
-  const canonical = canonicalizeOpenAIResponsesPayload(body.value);
+  const canonical = canonicalizeOpenAIResponsesPayload(body.value, options);
   if ('error' in canonical) {
     return {
       ok: false as const,

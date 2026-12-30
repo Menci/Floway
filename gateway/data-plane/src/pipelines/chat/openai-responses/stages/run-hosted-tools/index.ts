@@ -6,11 +6,12 @@ import {
   operationStreamErrorToError,
   type GatewayServices,
 } from '../../../../common/index.ts';
-import { sidecarCodecFactoryFor, SidecarDomain } from '../../../common/index.ts';
+import { sidecarCodecFactoryFor, SidecarDomain, type ChatTargetApi } from '../../../common/index.ts';
 import {
   openaiResponsesInputError,
   openaiResponsesStreamErrorMessage,
 } from '../../lib/errors.ts';
+import { openaiResponsesTargetPicker } from '../../lib/shape.ts';
 import { sumOpenAIResponsesUsage, type OpenAIResponsesUsage } from '../../lib/usage.ts';
 import { imageGenerationHostedTool } from './image-generation.ts';
 import { webSearchHostedTool } from './web-search.ts';
@@ -192,6 +193,7 @@ interface HostedToolPrepareContext {
   readonly payload: CanonicalOpenAIResponsesPayload<TextValue>;
   readonly model: UpstreamModel;
   readonly scope: Pick<Scope, 'signal'> & { readonly services: GatewayServices };
+  readonly targetApi: ChatTargetApi;
 }
 
 export type HostedToolRegistration = (
@@ -1297,10 +1299,11 @@ const HOSTED_TOOL_REGISTRATIONS: readonly HostedToolRegistration[] = [
   imageGenerationHostedTool,
 ];
 
-const prepareHostedToolsRequest = async (
+export const prepareOpenAIResponsesHostedToolsRequest = async (
   payload: CanonicalOpenAIResponsesPayload<TextValue>,
   model: UpstreamModel,
   scope: Pick<Scope, 'signal'> & { readonly services: GatewayServices },
+  targetApi: ChatTargetApi,
 ): Promise<
   | { readonly kind: 'inactive' }
   | { readonly kind: 'error'; readonly error: Err<OperationError<OpenAIResponsesErrorBodyEx>> }
@@ -1319,7 +1322,12 @@ const prepareHostedToolsRequest = async (
   // Validate the original request before any hosted rewrite changes the
   // tool-array indexes used in error paths.
   for (const prepareTool of HOSTED_TOOL_REGISTRATIONS) {
-    const prepared = await prepareTool({ payload: workingPayload, model, scope });
+    const prepared = await prepareTool({
+      payload: workingPayload,
+      model,
+      scope,
+      targetApi,
+    });
     if (prepared.type === 'inactive') continue;
     if (prepared.type === 'invalid-request') {
       return {
@@ -1436,7 +1444,8 @@ export const runOpenAIResponsesHostedToolsStage = defineStep({
     response: required<ProtocolOperationResult<'openaiResponses'>>(),
   },
   execute: async (req, scope) => {
-    const prepared = await prepareHostedToolsRequest(req.payload, req.model, scope);
+    const targetApi = openaiResponsesTargetPicker.pick(req.model.endpoints);
+    const prepared = await prepareOpenAIResponsesHostedToolsRequest(req.payload, req.model, scope, targetApi);
     if (prepared.kind === 'inactive') return await scope.next(req);
     if (prepared.kind === 'error') {
       return { response: prepared.error };

@@ -3,12 +3,16 @@ import type { TextValue } from '@floway-dev/json-shared';
 import { defineStep, required } from '@floway-dev/pipeline';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import { lowerOpenAIResponsesAgentMessages } from '@floway-dev/translate/lowering';
-import type {
-  ProtocolOperationResult,
-  UpstreamModel,
+import {
+  PROTOCOL_OPS,
+  type ProtocolOperationResult,
+  type UpstreamModel,
 } from '@floway-dev/upstream';
-export const shimOpenAIResponsesAgentMessageStage = defineStep({
-  name: 'gateway:openai-responses:shim-agent-message',
+
+const createShimOpenAIResponsesAgentMessageStage = <
+  Op extends 'openaiResponses' | 'openaiResponsesInputTokens',
+>(op: Op) => defineStep({
+  name: `gateway:${PROTOCOL_OPS[op].slug}:shim-agent-message`,
   request: {
     needs: {
       model: required<UpstreamModel>(),
@@ -19,7 +23,7 @@ export const shimOpenAIResponsesAgentMessageStage = defineStep({
     },
   },
   shortCircuit: {
-    response: required<ProtocolOperationResult<'openaiResponses'>>(),
+    response: required<ProtocolOperationResult<Op>>(),
   },
   execute: async (req, scope) => {
     if (req.model.options.openaiResponsesAgentMessages !== 'shim') {
@@ -38,3 +42,9 @@ export const shimOpenAIResponsesAgentMessageStage = defineStep({
     });
   },
 });
+
+export const shimOpenAIResponsesAgentMessageStage =
+  createShimOpenAIResponsesAgentMessageStage('openaiResponses');
+
+export const shimOpenAIResponsesInputTokensAgentMessageStage =
+  createShimOpenAIResponsesAgentMessageStage('openaiResponsesInputTokens');

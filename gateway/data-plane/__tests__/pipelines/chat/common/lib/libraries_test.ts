@@ -24,10 +24,12 @@ import {
   shouldSerializeStreamItems,
 } from '../../../../../src/pipelines/chat/common/lib/stream-compatibility.ts';
 import { reshapeTranslatedCountTokens } from '../../../../../src/pipelines/chat/common/lib/translated-count-tokens.ts';
-import { chatTargetPicker } from '../../../../../src/pipelines/chat/common/target.ts';
+import { chatTargetPicker, countTokensTargetPicker } from '../../../../../src/pipelines/chat/common/target.ts';
 import {
   makeTestCandidate,
+  makeTestUpstreamRegistration,
   TEST_SERVER_SECRET,
+  withUpstreamRegistrations,
 } from '../../../common/test-fixtures.ts';
 import { decodeHex } from '@floway-dev/json-shared';
 import {
@@ -55,9 +57,14 @@ import {
   concatBytes,
   decodeOpaqueValue,
   operationOk,
+  protocolOpSpaces,
   splitOpaqueTrailer,
   uint16be,
+  UPSTREAM_ANTHROPIC_REQUEST,
+  OPERATION_RESPONSE,
+  upstreamSpace,
   type OperationStreamError,
+  type ProtocolOperationResult,
 } from '@floway-dev/upstream';
 
 describe('chat/common domain libraries', () => {
@@ -361,6 +368,48 @@ describe('chat/common domain libraries', () => {
     expect(picker.canServe({ openaiResponses: {} })).toBe(true);
     expect(picker.pick({ openaiResponses: {} })).toBe('openaiResponses');
     expect(picker.canServe({ openaiEmbeddings: {} })).toBe(false);
+
+    const okResponsesCount = reshapeTranslatedCountTokens(
+      {
+        response: operationOk(
+          { status: 200, headers: [['x-req', '2']] },
+          { object: 'response.input_tokens', input_tokens: 89 },
+        ),
+      },
+      {
+        targetApi: 'openaiResponses',
+        translateError: () => undefined,
+        invalidResponseError: message => ({ type: 'error', error: { type: 'api_error', message } }),
+        encodeCount: count => ({ input_tokens: count }),
+      },
+    );
+    expect(okResponsesCount).toEqual({
+      response: operationOk({ status: 200, headers: [['x-req', '2']] }, { input_tokens: 89 }),
+      upstreamTranslation: { targetApi: 'openaiResponses' },
+    });
+
+    const dummyCountPipeline = compose({
+      name: 'test:dummy-count-tokens',
+      spaces: [upstreamSpace, protocolOpSpaces.anthropicMessagesCountTokens],
+      request: UPSTREAM_ANTHROPIC_REQUEST,
+      response: OPERATION_RESPONSE,
+      stages: [defineTerminal({
+        name: 'test:dummy-count-tokens:terminal',
+        response: { response: required<ProtocolOperationResult<'anthropicMessagesCountTokens'>>() },
+        execute: async () => ({
+          response: operationOk({ status: 200, headers: [] }, { input_tokens: 1 }),
+        }),
+      })],
+    });
+    const countPicker = countTokensTargetPicker(['openaiResponses', 'anthropicMessages']);
+    withUpstreamRegistrations([
+      makeTestUpstreamRegistration('azure', { anthropicMessagesCountTokens: dummyCountPipeline }),
+    ], () => {
+      expect(countPicker.canServe('azure', { openaiResponses: {} })).toBe(false);
+      expect(countPicker.canServe('azure', { openaiResponses: {}, anthropicMessages: {} })).toBe(true);
+      expect(countPicker.pick('azure', { openaiResponses: {}, anthropicMessages: {} })).toBe('anthropicMessages');
+      expect(countPicker.pick('plugin:third-party', { openaiResponses: {} })).toBe('openaiResponses');
+    });
 
     const okCount = reshapeTranslatedCountTokens(
       {

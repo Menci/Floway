@@ -1,5 +1,5 @@
+import type { ChatTargetApi } from '../../common/index.ts';
 import { openaiResponsesInputError } from './errors.ts';
-import { openaiResponsesTargetPicker } from './shape.ts';
 import { isJsonObject, readSafeJsonInteger, type TextValue } from '@floway-dev/json-shared';
 import type {
   CanonicalOpenAIResponsesInputItem,
@@ -361,8 +361,8 @@ export const createClientEventRestorer = (targetNamespace: string, declaredNames
 export const rewriteCollaborationShimPayload = <TText extends TextValue = string>(
   payload: CanonicalOpenAIResponsesPayload<TText>,
   model: UpstreamModel,
+  targetApi: ChatTargetApi,
 ) => {
-  const targetApi = openaiResponsesTargetPicker.pick(model.endpoints);
   // Non-Responses targets (Chat Completions, Anthropic Messages, Gemini) cannot
   // execute OpenAI's encrypted `collaboration` protocol, and `@floway-dev/translate`
   // does not emit `encrypted_function_args`. Codex only dispatches a `collaboration`

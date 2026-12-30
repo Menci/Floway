@@ -1213,6 +1213,7 @@ const zhHansCN = {
         openAiChat: 'OpenAI Chat Completions',
         openAiResponses: 'OpenAI Responses',
         openAiCompact: 'OpenAI Responses 压缩',
+        openAiResponsesInputTokens: 'OpenAI Responses Token 计数',
         openAiResponsesWs: 'OpenAI Responses WebSocket',
         anthropicMessages: 'Anthropic Messages',
         anthropicCount: 'Anthropic Token 计数',
