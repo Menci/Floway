@@ -13,11 +13,13 @@ import {
   usePluginsDataStore,
 } from '../components/plugins/data-store';
 import { PluginDevelopmentSection } from '../components/plugins/development-section';
+import { pluginDisplayName } from '../components/plugins/format';
 import { PluginInstallDialog, type StagedPluginUpload } from '../components/plugins/install-dialog';
 import { PluginsList } from '../components/plugins/list';
 import { useTranslation } from '../i18n/translation';
 import { useWebPluginClientState } from '../plugins/client-state';
 import { syncWebPlugins } from '../plugins/loader';
+import type { Route } from './+types/dashboard-admin-plugins';
 import { requireDashboardAdmin } from './guards';
 import {
   PLUGIN_ARCHIVE_EXTENSION,
@@ -35,13 +37,13 @@ import {
 } from '@floway-dev/web-ui';
 import { MessageBar, MessageBarBody, MessageBarTitle } from '@floway-dev/web-winui';
 
-export async function clientLoader() {
-  await requireDashboardAdmin();
+export async function clientLoader({ request }: Route.ClientLoaderArgs) {
+  await requireDashboardAdmin(request);
   return null;
 }
 
 export default function DashboardAdminPlugins() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const toasts = useOutcomeToasts();
   const webClientState = useWebPluginClientState();
   const plugins = usePluginsDataStore(state => state.plugins);
@@ -83,6 +85,7 @@ export default function DashboardAdminPlugins() {
     isBusy: id => busyIds.has(id),
     setBusy: markBusy,
     onError: setPageError,
+    language: i18n.language,
     t,
     toasts,
   };
@@ -144,7 +147,7 @@ export default function DashboardAdminPlugins() {
     const isUpdate = existingForStaged !== null;
     const handle = toasts.start(t(
       isUpdate ? 'plugins.install.toast.updatePending' : 'plugins.install.toast.pending',
-      { name: upload.report.name },
+      { name: pluginDisplayName(upload.report, i18n.language) },
     ));
     const result = await callApi(() => api.api.plugins.$post(
       undefined,
@@ -168,7 +171,7 @@ export default function DashboardAdminPlugins() {
     setCommitting(false);
     handle.succeed(t(
       isUpdate ? 'plugins.install.toast.updateSuccess' : 'plugins.install.toast.success',
-      { name: result.data.name },
+      { name: pluginDisplayName(result.data, i18n.language) },
     ));
   };
 

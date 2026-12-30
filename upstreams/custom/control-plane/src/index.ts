@@ -1,5 +1,7 @@
+import { Hono } from 'hono';
 import { z } from 'zod';
 
+import type { AuthVars } from '@floway-dev/gateway-runtime';
 import type { UpstreamModelConfig } from '@floway-dev/upstream';
 import {
   cloneValue,
@@ -10,11 +12,13 @@ import {
   statelessUpstream,
   upstreamModelSchema,
   type DashboardUpstreamRecordBase,
+  type UpstreamControlPlaneRouteDeps,
 } from '@floway-dev/upstream-control-plane';
 import {
   assertCustomUpstreamRecord,
   CUSTOM_OPENAI_RESPONSES_RETENTION_MAX_SECONDS,
   customUpstreamRegistration,
+  isValidCustomModelMetadataProviderId,
   validateCustomManualModels,
   type CustomUpstreamConfig as StoredCustomUpstreamConfig,
 } from '@floway-dev/upstream-custom';
@@ -22,7 +26,7 @@ import { CLIENT_PROFILES, type ClientProfile } from '@floway-dev/upstream-shared
 
 type CustomConfigFields = Pick<
   StoredCustomUpstreamConfig,
-  'baseUrl' | 'endpoints' | 'ingressHeadersRules' | 'modelsFetch' | 'openaiResponsesRetentionSeconds' | 'openaiResponsesWebSocket' | 'pathOverrides'
+  'baseUrl' | 'endpoints' | 'ingressHeadersRules' | 'metadataProviders' | 'modelsFetch' | 'openaiResponsesRetentionSeconds' | 'openaiResponsesWebSocket' | 'pathOverrides'
 > & { clientProfile?: ClientProfile | null };
 
 type CustomUpstreamConfig = CustomConfigFields & {
@@ -60,6 +64,15 @@ const customConfigSchema = z.object({
     authStyle: z.enum(['bearer', 'x-api-key', 'x-goog-api-key']),
     endpoint: z.string().exactOptional(),
   }).exactOptional(),
+  metadataProviders: z.array(z.string().refine(
+    isValidCustomModelMetadataProviderId,
+    'metadataProviders entries must be valid plugin ids',
+  ))
+    .refine(items => new Set(items).size === items.length, {
+      message: 'metadataProviders must not contain duplicate entries',
+    })
+    .nullable()
+    .exactOptional(),
   // Seconds this upstream promises to retain stored Responses API items for
   // durable `previous_response_id` chaining (0 disables durable/HTTP chaining;
   // live WebSocket turns still chain connection-locally when
@@ -70,6 +83,12 @@ const customConfigSchema = z.object({
 });
 
 const customManualModelsSchema = z.array(upstreamModelSchema);
+
+const createCustomControlPlaneRoutes = (deps: UpstreamControlPlaneRouteDeps) =>
+  new Hono<{ Variables: AuthVars }>()
+    .get('/metadata-providers', async c => c.json({
+      providers: await deps.listPluginsWithContribution('customModelMetadata'),
+    }));
 
 export const customControlPlaneRegistration = defineUpstreamControlPlaneRegistration<CustomDashboardUpstreamRecord>()({
   kind: 'custom',
@@ -101,6 +120,7 @@ export const customControlPlaneRegistration = defineUpstreamControlPlaneRegistra
         ...(config.clientProfile !== undefined ? { clientProfile: config.clientProfile } : {}),
         ingressHeadersRules: cloneValue(config.ingressHeadersRules),
         modelsFetch: cloneValue(config.modelsFetch),
+        ...(config.metadataProviders !== undefined ? { metadataProviders: [...config.metadataProviders] } : {}),
         openaiResponsesRetentionSeconds: config.openaiResponsesRetentionSeconds,
         openaiResponsesWebSocket: config.openaiResponsesWebSocket,
         apiKeySet: hasSecret(config.apiKey),
@@ -138,4 +158,7 @@ export const customControlPlaneRegistration = defineUpstreamControlPlaneRegistra
     manual_models: [] as UpstreamModelConfig[],
     state: null,
   }),
+  createRoutes: createCustomControlPlaneRoutes,
 });
+
+export type CustomControlPlaneRoutes = ReturnType<typeof createCustomControlPlaneRoutes>;

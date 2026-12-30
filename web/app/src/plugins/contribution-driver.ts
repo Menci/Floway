@@ -16,6 +16,7 @@ export interface WebPluginContributionSetupSession {
 
 export interface WebPluginContributionDriver {
   readonly type: string;
+  readonly syncPolicy: 'eager' | 'on-demand';
   readonly createSetupSession: (
     pluginId: string,
     entry: PluginWebRuntimeEntry,

@@ -9,6 +9,7 @@ import {
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
   runFailoverStage,
+  type RoutePluginAnchors,
 } from '../../common/index.ts';
 import { renderGeminiHostError } from '../../common/lib/gemini-errors.ts';
 import {
@@ -23,7 +24,7 @@ import {
 } from '../common/index.ts';
 import { openaiChatCompletionsTarget } from '../openai-chat-completions/target.ts';
 import { openaiResponsesTarget } from '../openai-responses/target.ts';
-import { geminiGenerateContentCountTokensPipeline } from './count-tokens/index.ts';
+import { buildGeminiGenerateContentCountTokensPipeline } from './count-tokens/index.ts';
 import {
   projectGeminiGenerateContentAffinityIngress,
   unwrapGeminiGenerateContentAffinity,
@@ -45,7 +46,7 @@ import { stampGeminiGenerateContentAffinityEgressStage } from './stages/stamp-af
 import { suppressGeminiGenerateContentThoughtsStage } from './stages/suppress-thoughts.ts';
 import { geminiGenerateContentTarget } from './target.ts';
 import { encodeBase64url } from '@floway-dev/json-shared';
-import { compose, required } from '@floway-dev/pipeline';
+import { compose, optional, required } from '@floway-dev/pipeline';
 import {
   GEMINI_GENERATE_CONTENT_PAYLOAD_SPILL_SCHEMA,
   isGeminiGenerateContentErrorEvent,
@@ -53,12 +54,15 @@ import {
 import { protocolOpSpaces } from '@floway-dev/upstream';
 import { hasChatEndpoint, hasImageEndpoint } from '@floway-dev/upstream-shared';
 
-const geminiGenerateContentGeneratePipeline = compose({
+const buildGeminiGenerateContentGeneratePipeline = (
+  anchors: Pick<RoutePluginAnchors, 'afterParse' | 'afterRouting' | 'perAttempt'>,
+) => compose({
   name: 'gateway:gemini-generate-content',
   spaces: [gatewaySpace, protocolOpSpaces.geminiGenerateContent],
   request: {
     'inbound.http.headers': required,
     'inbound.http.raw': required,
+    'inbound.http.maxBodyBytes': optional,
     modelId: required,
     stream: required,
   },
@@ -66,6 +70,7 @@ const geminiGenerateContentGeneratePipeline = compose({
   stages: [
     createReadHttpRequestStage(GEMINI_GENERATE_CONTENT_PAYLOAD_SPILL_SCHEMA),
     parseGeminiGenerateContentHttpStage,
+    ...anchors.afterParse,
     encodeGeminiGenerateContentResponseStage,
     createInboundEarlyStreamStage('geminiGenerateContent', {
       toErrorEvent: operationErrorToGeminiGenerateContentErrorEvent,
@@ -88,8 +93,10 @@ const geminiGenerateContentGeneratePipeline = compose({
       unwrap: (payload, scope) => unwrapGeminiGenerateContentAffinity(payload, affinityCodecFor(scope.services.auth)),
       routingUnavailableError: geminiGenerateContentRoutingUnavailableError,
     }),
+    ...anchors.afterRouting,
     applyTranslationDumpStage,
     runFailoverStage,
+    ...anchors.perAttempt,
     createProjectAffinityIngressStage('geminiGenerateContent', {
       project: projectGeminiGenerateContentAffinityIngress,
     }),
@@ -108,15 +115,16 @@ const geminiGenerateContentGeneratePipeline = compose({
 });
 
 export const geminiGenerateContentRoute = defineHttpRoute(
-  compose({
+  anchors => compose({
     name: 'gateway:gemini-generate-content:action',
     spaces: [gatewaySpace],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
+      ...anchors.beforeReadBody,
       routeGeminiGenerateContentActionStage.to({
-        generate: geminiGenerateContentGeneratePipeline,
-        countTokens: geminiGenerateContentCountTokensPipeline,
+        generate: buildGeminiGenerateContentGeneratePipeline(anchors),
+        countTokens: buildGeminiGenerateContentCountTokensPipeline(anchors),
       }),
     ],
   }),

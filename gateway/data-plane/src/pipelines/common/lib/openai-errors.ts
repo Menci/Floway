@@ -41,6 +41,12 @@ export const renderOpenAIHostError: HostErrorRenderer = error => {
       error.failure.status,
       openaiErrorBody(error.failure.message, 'authentication_error', { code: error.failure.reason }),
     );
+  case 'gateway_error':
+    return jsonErrorHttpResponse(
+      error.status,
+      wrapNonJsonApiError(error.message, error.status),
+      error.headers,
+    );
   }
 };
 

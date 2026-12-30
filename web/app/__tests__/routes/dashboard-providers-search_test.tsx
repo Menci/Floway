@@ -24,7 +24,7 @@ describe('who search settings open for', () => {
     const fetch = vi.fn();
     vi.stubGlobal('fetch', fetch);
 
-    const thrown = await clientLoader().then(() => null, (caught: unknown) => caught);
+    const thrown = await clientLoader({ request: new Request('http://localhost/dashboard/providers/search') } as never).then(() => null, (caught: unknown) => caught);
     expect(thrown).toBeInstanceOf(Response);
     expect((thrown as Response).status).toBe(302);
     expect((thrown as Response).headers.get('location')).toBe('/dashboard/services/api-keys');

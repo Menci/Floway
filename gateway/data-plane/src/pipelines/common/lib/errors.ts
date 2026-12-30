@@ -1,9 +1,11 @@
-import type { InboundHttpBufferedResponse } from '../space.ts';
+import type { InboundHttpBufferedResponse, InboundHttpResponseValue } from '../space.ts';
 import type { AuthFailure } from '@floway-dev/gateway-runtime';
 import { isFailoverTransportError } from '@floway-dev/http';
 import {
   deleteHeader,
+  err,
   filterHeaders,
+  type Err,
   type HttpHeaders,
 } from '@floway-dev/pipeline';
 import type { BufferedHttpBody } from '@floway-dev/protocols/common';
@@ -18,13 +20,46 @@ import {
 
 export { protocolError };
 
-// Failures surfaced outside a pipeline's normal execution — either an uncaught
-// exception before response headers are committed, or a rejected inbound
-// credential at the route boundary — rendered in the route's client protocol
-// envelope.
+// Protocol-agnostic HTTP error for `before-read-body` and `after-parse`
+// short-circuits: `hosts/http.ts` renders the message through the active
+// route's `renderHostError` into that route's native JSON error envelope.
+export const gatewayHttpError = (
+  status: number,
+  message: string,
+  headers: HttpHeaders = [],
+): InboundHttpResponseValue => ({
+  head: { status, headers },
+  body: { kind: 'gateway_error', message },
+});
+
+// Protocol-agnostic operation error for `after-routing` and `per-attempt`
+// short-circuits: returning `{ response: gatewayOperationError(...) }` lets
+// each route's `encode-protocol-response` wrap the message into that route's
+// native JSON error envelope automatically.
+export const gatewayOperationError = (
+  status: number,
+  message: string,
+  headers: HttpHeaders = [],
+): Err<OperationError<never>> =>
+  err({
+    kind: 'raw',
+    head: { status, headers },
+    body: { kind: 'text', text: message },
+  });
+
+// Route-level HTTP failures rendered through the active route's native client
+// protocol envelope: uncaught panics before response headers are committed,
+// rejected inbound credentials at the auth middleware, and protocol-agnostic
+// `gatewayHttpError` short-circuits from early pipeline stages.
 export type HostError =
   | { readonly kind: 'panic'; readonly error: unknown }
-  | { readonly kind: 'authorization_failed'; readonly failure: AuthFailure };
+  | { readonly kind: 'authorization_failed'; readonly failure: AuthFailure }
+  | {
+    readonly kind: 'gateway_error';
+    readonly status: number;
+    readonly message: string;
+    readonly headers: HttpHeaders;
+  };
 
 export type HostErrorRenderer = (error: HostError) => InboundHttpBufferedResponse;
 

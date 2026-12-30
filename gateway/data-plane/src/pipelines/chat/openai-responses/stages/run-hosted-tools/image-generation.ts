@@ -12,7 +12,7 @@ import {
   type ExternalImageFetcher,
   type ExternalImageFetchResult,
 } from '../../../../common/index.ts';
-import { getCompiledDataPlane } from '../../../../compiled.ts';
+import { getCompiledSubRequest } from '../../../../compiled.ts';
 import { openaiResponsesStreamErrorMessage } from '../../lib/errors.ts';
 import type {
   HostedToolHistoryExpansion,
@@ -1388,17 +1388,24 @@ const runImageSubRequestWithRetries = async function* (args: {
     for (let retry = 0; ; retry += 1) {
       if (signal.aborted) return abortedSlotReturn(signal);
 
+      const dynamicUpstreamDispatch = producerCtx.producer.services.withUpstreamKind !== undefined;
       const sub = isEdit
-        ? await producerCtx.openSubRequest(getCompiledDataPlane().subRequests.openaiImagesEdits, {
-            'inbound.http.headers': [],
-            modelId: config.model,
-            payload: editRequest!,
-          })
-        : await producerCtx.openSubRequest(getCompiledDataPlane().subRequests.openaiImagesGenerations, {
-            'inbound.http.headers': [],
-            modelId: config.model,
-            payload: generationsPayload!,
-          });
+        ? await producerCtx.openSubRequest(
+            getCompiledSubRequest('openaiImagesEdits', { dynamicUpstreamDispatch }),
+            {
+              'inbound.http.headers': [],
+              modelId: config.model,
+              payload: editRequest!,
+            },
+          )
+        : await producerCtx.openSubRequest(
+            getCompiledSubRequest('openaiImagesGenerations', { dynamicUpstreamDispatch }),
+            {
+              'inbound.http.headers': [],
+              modelId: config.model,
+              payload: generationsPayload!,
+            },
+          );
 
       let retryDelayMs: number | null = null;
       try {

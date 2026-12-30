@@ -37,14 +37,16 @@ const encodeOpenAIEmbeddingsResponseStage = createEncodeProtocolResponseStage({
 });
 
 export const openaiEmbeddingsRoute = defineHttpRoute(
-  compose({
+  anchors => compose({
     name: 'gateway:openai-embeddings',
     spaces: [gatewaySpace, protocolOpSpaces.openaiEmbeddings],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
+      ...anchors.beforeReadBody,
       readHttpRequestStage,
       parseOpenAIEmbeddingsHttpStage,
+      ...anchors.afterParse,
       encodeOpenAIEmbeddingsResponseStage,
       createResolveCandidatesStage({
         kind: 'embedding',
@@ -54,7 +56,9 @@ export const openaiEmbeddingsRoute = defineHttpRoute(
         unsupportedModelError: modelId =>
           localApiError(400, `Model ${modelId} does not support the /embeddings endpoint.`),
       }),
+      ...anchors.afterRouting,
       runFailoverStage,
+      ...anchors.perAttempt,
       createRetainOnClientDisconnectStage('openaiEmbeddings'),
       createRecordMeteringStage('openaiEmbeddings', {
         operation: 'embeddings',

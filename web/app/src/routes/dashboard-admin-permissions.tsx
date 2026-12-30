@@ -5,8 +5,8 @@ import { PermissionsWorkspace } from '../components/access-control/workspace';
 import type { Route } from './+types/dashboard-admin-permissions';
 import { requireDashboardPermissions } from './guards';
 
-export async function clientLoader() {
-  const user = await requireDashboardPermissions();
+export async function clientLoader({ request }: Route.ClientLoaderArgs) {
+  const user = await requireDashboardPermissions(request);
   return { ...await loadPermissionsData(unloadedPermissionsData), admin: user.isAdmin };
 }
 

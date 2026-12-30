@@ -7,7 +7,7 @@ import {
 import { applyOpenAIResponsesRoleCompatibility } from '../../../../src/pipelines/chat/openai-responses/lib/shape.ts';
 import { rewriteOpenAIResponsesInboundUsageEvent } from '../../../../src/pipelines/chat/openai-responses/lib/usage.ts';
 import { renderOpenAIHostError } from '../../../../src/pipelines/common/lib/openai-errors.ts';
-import { getCompiledDataPlane } from '../../../../src/pipelines/compiled.ts';
+import { getCompiledHttpRoute } from '../../../../src/pipelines/compiled.ts';
 import { createTestPipelineEnv } from '../../common/test-fixtures.ts';
 import {
   invokeHttpEntry,
@@ -50,7 +50,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
           },
         };
       },
-    }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+    }, async () => await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
       body: {
         model: 'gpt-test',
         stream: true,
@@ -88,7 +88,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
     const env = createTestPipelineEnv();
     await seedUpstreamModel(env.repo);
 
-    const { response, bodyText } = await withStubResponses({}, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+    const { response, bodyText } = await withStubResponses({}, async () => await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
       body: {
         model: 'gpt-test',
         stream: false,
@@ -117,14 +117,14 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
     const env = createTestPipelineEnv();
 
     await withStubResponses({}, async () => {
-      const badJson = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+      const badJson = await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
         body: null,
         rawBody: '{not valid json',
       });
       expect(badJson.response.status).toBe(400);
       expect(JSON.parse(badJson.bodyText)).toMatchObject({ error: { type: 'invalid_request_error' } });
 
-      const missingModel = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+      const missingModel = await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
         body: { model: 'nonexistent-model', input: 'hi' },
       });
       expect(missingModel.response.status).toBe(404);
@@ -160,7 +160,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
           },
         },
       }),
-    }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+    }, async () => await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
       body: { model: 'gpt-test', stream: true, input: 'hi' },
     }));
 
@@ -193,7 +193,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
           },
         },
       }),
-    }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+    }, async () => await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
       body: { model: 'gpt-test', stream: false, input: 'hi' },
     }));
     expect(response.status).toBe(429);
@@ -249,7 +249,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
         };
       },
     }, async () => {
-      const first = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+      const first = await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
         body: {
           model: 'gpt-shaped',
           stream: false,
@@ -282,7 +282,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
           ],
         },
       });
-      const second = await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+      const second = await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
         body: {
           model: 'gpt-shaped',
           stream: false,
@@ -354,7 +354,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
       },
     });
 
-    const { response, bodyText } = await withStubResponses({}, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+    const { response, bodyText } = await withStubResponses({}, async () => await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
       body: { model: 'chat-only-model', stream: false, input: 'Translate me' },
     }));
 
@@ -380,7 +380,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
           },
         },
       }),
-    }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+    }, async () => await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
       body: { model: 'gpt-test', stream: false, input: 'hi' },
     }));
     expect(response.status).toBe(400);
@@ -449,7 +449,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
           ],
         },
       }),
-    }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+    }, async () => await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
       body: { model: 'gpt-test', stream: true, input: 'hi' },
     }));
 
@@ -542,7 +542,7 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
           },
         };
       },
-    }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+    }, async () => await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
       body: {
         model: 'gpt-user-role',
         stream: false,

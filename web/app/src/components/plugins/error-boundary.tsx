@@ -11,6 +11,7 @@ import { MessageBar, MessageBarBody, MessageBarTitle } from '@floway-dev/web-win
 interface PluginErrorBoundaryProps {
   readonly pluginId: string;
   readonly configPreview?: unknown;
+  readonly showIssues?: boolean;
   readonly children: ReactNode;
 }
 
@@ -37,22 +38,35 @@ const buildRenderCrashDiagnostic = (
 function PluginRenderCrashFallback({
   configPreview,
   diagnostic,
+  showIssues,
 }: {
   configPreview?: unknown;
   diagnostic: PluginDiagnosticItem;
+  showIssues: boolean;
 }) {
   const { t } = useTranslation();
+  const description = configPreview !== undefined
+    ? t('plugins.errorBoundary.description')
+    : t('plugins.errorBoundary.descriptionNoPreview');
+
+  const banner = (
+    <MessageBar intent="error">
+      <MessageBarBody>
+        <MessageBarTitle>{t('plugins.errorBoundary.title')}</MessageBarTitle>
+        {description}
+      </MessageBarBody>
+    </MessageBar>
+  );
+
+  if (!showIssues && configPreview === undefined) {
+    return banner;
+  }
 
   return (
     <div className="grid gap-3">
-      <MessageBar intent="error">
-        <MessageBarBody>
-          <MessageBarTitle>{t('plugins.errorBoundary.title')}</MessageBarTitle>
-          {t('plugins.errorBoundary.description')}
-        </MessageBarBody>
-      </MessageBar>
+      {banner}
       <div className={SETTINGS_PAGE_CLASS}>
-        <PluginIssuesExpander diagnostics={[diagnostic]} />
+        {showIssues && <PluginIssuesExpander diagnostics={[diagnostic]} />}
         {configPreview !== undefined && (
           <PluginConfigPreview value={configPreview} />
         )}
@@ -83,6 +97,7 @@ export class PluginErrorBoundary extends Component<PluginErrorBoundaryProps, Plu
         <PluginRenderCrashFallback
           configPreview={this.props.configPreview}
           diagnostic={this.state.diagnostic}
+          showIssues={this.props.showIssues ?? true}
         />
       );
     }

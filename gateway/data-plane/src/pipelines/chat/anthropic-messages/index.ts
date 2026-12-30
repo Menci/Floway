@@ -52,14 +52,16 @@ import { modelSupportsTextOutput } from '@floway-dev/upstream-shared';
 export { anthropicMessagesCountTokensRoute } from './count-tokens/index.ts';
 
 export const anthropicMessagesRoute = defineHttpRoute(
-  compose({
+  anchors => compose({
     name: 'gateway:anthropic-messages',
     spaces: [gatewaySpace, protocolOpSpaces.anthropicMessages],
     request: INBOUND_HTTP_REQUEST,
     response: INBOUND_HTTP_RESPONSE,
     stages: [
+      ...anchors.beforeReadBody,
       createReadHttpRequestStage(ANTHROPIC_MESSAGES_PAYLOAD_SPILL_SCHEMA),
       parseAnthropicMessagesHttpStage,
+      ...anchors.afterParse,
       encodeAnthropicMessagesResponseStage,
       createInboundEarlyStreamStage('anthropicMessages', {
         toErrorEvent: operationErrorToAnthropicMessagesErrorEvent,
@@ -84,8 +86,10 @@ export const anthropicMessagesRoute = defineHttpRoute(
         unwrap: (payload, scope) => unwrapAnthropicMessagesAffinity(payload, affinityCodecFor(scope.services.auth)),
         routingUnavailableError: anthropicMessagesRoutingUnavailableError,
       }),
+      ...anchors.afterRouting,
       applyTranslationDumpStage,
       runFailoverStage,
+      ...anchors.perAttempt,
       createProjectAffinityIngressStage('anthropicMessages', {
         project: projectAnthropicMessagesAffinityIngress,
       }),

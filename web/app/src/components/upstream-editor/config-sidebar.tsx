@@ -4,7 +4,7 @@ import { Controller, useFieldArray, useFormContext, useWatch } from 'react-hook-
 
 import type { UpstreamRecord } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
-import { useRequiredUpstreamWebRegistration } from '../../upstreams';
+import { translateUpstreamKey, useRequiredUpstreamWebRegistration } from '../../upstreams';
 import { HuePicker } from '../upstreams/hue-picker';
 import { isOAuthUpstream, isPluginConfigReadOnly, modelPrefixIsValid, modelsEditable, publicModelId, type EditorAuxData, type RuntimeInfo, type UpstreamEditLevel, type UpstreamEditorValues } from './data';
 import { ApiPathsSection, UpstreamKindConfigSection } from './upstream-kind-config';
@@ -72,7 +72,9 @@ export function UpstreamConfigSidebar({
   const usageRefreshDisabled = usageRefreshRequirement?.disabled ?? false;
   const usageRefreshInfo = [
     t('upstreams.editor.usageRefresh.description'),
-    usageRefreshRequirement?.hintKey !== undefined ? t(usageRefreshRequirement.hintKey) : '',
+    usageRefreshRequirement?.hintKey !== undefined
+      ? translateUpstreamKey(record.kind, usageRefreshRequirement.hintKey, { t })
+      : '',
   ].filter(Boolean).join(' ');
   return <ScrollArea axes="vertical" className="h-full min-h-0 max-[1050px]:h-auto" noTabIndex viewportClassName="scroll-py-1">
     <div className={PANEL_INSET_CLASS}>
@@ -111,7 +113,7 @@ export function UpstreamConfigSidebar({
             <ProxyFallbackEditor proxies={proxies} readOnly={immutable} runtime={runtime} />
           </EditorSection>
           <EditorSection
-            error={errors.config?.message ? t(errors.config.message) : undefined}
+            error={errors.config?.message ? translateUpstreamKey(record.kind, errors.config.message, { t }) : undefined}
             title={t('upstreams.editor.sections.connection')}
           >
             <UpstreamKindConfigSection

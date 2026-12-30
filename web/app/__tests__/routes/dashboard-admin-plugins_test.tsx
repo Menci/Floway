@@ -3,7 +3,7 @@ import { createMemoryRouter, Outlet, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { usePluginsDataStore } from '../../src/components/plugins/data-store';
-import { i18n } from '../../src/i18n';
+import { i18n, setLanguage } from '../../src/i18n';
 import {
   commitWebPluginClientState,
   recordWebPluginClientDiagnostic,
@@ -26,9 +26,10 @@ stubLocalStorage();
 
 const makeReport = (overrides: Partial<PluginRuntimeReport> = {}): PluginRuntimeReport => {
   const id = overrides.id ?? 'acme-plugin';
+  const name = overrides.name ?? 'Acme Provider';
   return {
     id,
-    name: 'Acme Provider',
+    name,
     version: '1.2.0',
     sha256: 'abc123',
     enabled: true,
@@ -37,7 +38,7 @@ const makeReport = (overrides: Partial<PluginRuntimeReport> = {}): PluginRuntime
     manifest: {
       schemaVersion: PLUGIN_MANIFEST_SCHEMA_VERSION,
       id,
-      name: 'Acme Provider',
+      name,
       version: '1.2.0',
       description: 'Connects to Acme endpoints',
       author: 'Acme Corp',
@@ -111,10 +112,13 @@ beforeEach(() => {
   usePluginsDataStore.getState().resetForTesting();
 });
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
   resetWebPluginsForTesting();
   usePluginsDataStore.getState().resetForTesting();
+  if (i18n.language !== 'en') {
+    await setLanguage('en');
+  }
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -583,5 +587,51 @@ describe('DashboardAdminPlugins', () => {
     });
 
     await waitFor(() => expect(screen.getByText('File read aborted by OS')).toBeTruthy());
+  });
+
+  it('lists customModelMetadata in Provides and deduplicates repeated upstream usage links', async () => {
+    const plugin = makeReport({
+      id: 'acme.meta',
+      name: 'Acme Metadata',
+      webStatus: 'not-provided',
+      manifest: {
+        schemaVersion: PLUGIN_MANIFEST_SCHEMA_VERSION,
+        id: 'acme.meta',
+        name: 'Acme Metadata',
+        version: '1.0.0',
+        hostCompat: { hostContractEpoch: HOST_CONTRACT_EPOCH },
+        contributions: {
+          customModelMetadata: {},
+        },
+        server: { entry: 'server/index.mjs' },
+      },
+      inUse: [
+        {
+          contributionType: 'upstream',
+          contributionId: 'custom',
+          resourceId: 'up_custom_1',
+          resourceName: 'OpenRouter Custom',
+        },
+        {
+          contributionType: 'customModelMetadata',
+          contributionId: 'acme.meta',
+          resourceId: 'up_custom_1',
+          resourceName: 'OpenRouter Custom',
+        },
+      ],
+    });
+
+    renderPluginsApp({ plugins: [plugin], error: null }, '/dashboard/admin/plugins/acme.meta');
+
+    expect(screen.getByText('Custom model metadata')).toBeTruthy();
+    const links = screen.getAllByRole('link', { name: 'OpenRouter Custom' });
+    expect(links).toHaveLength(1);
+    expect(links[0]!.getAttribute('href')).toBe('/dashboard/providers/upstreams/up_custom_1');
+    expect(screen.getByText(i18n.t('plugins.detail.uninstallUsedBy', { upstreams: 'OpenRouter Custom' }))).toBeTruthy();
+
+    await act(async () => {
+      await setLanguage('zh-Hans');
+    });
+    expect(screen.getByText('自定义上游模型元数据')).toBeTruthy();
   });
 });

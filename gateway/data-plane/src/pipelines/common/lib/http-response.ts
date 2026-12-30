@@ -63,7 +63,9 @@ export const serializeBufferedHttpResponseBody = (
 };
 
 // Top-level Space value constructor for inbound HTTP responses, attaching
-// linear resource custody directly on the Space slot object for byte streams.
+// linear stream custody directly on the slot object. Construct modified
+// responses through this constructor or `withInboundHttpResponseHeaders`:
+// shallow copies (`{ ...response, head: ... }`) drop stream custody at runtime.
 export const inboundHttpResponseValue = (
   head: HttpResponseHead,
   body: InboundHttpResponseBody,
@@ -71,6 +73,12 @@ export const inboundHttpResponseValue = (
   isStream(body)
     ? carryResources({ head, body }, body)
     : { head, body };
+
+export const withInboundHttpResponseHeaders = (
+  response: InboundHttpResponseValue,
+  headers: HttpHeaders,
+): InboundHttpResponseValue =>
+  inboundHttpResponseValue({ ...response.head, headers }, response.body);
 
 const jsonResponseHeaders = (headers: HttpHeaders): HttpHeaders => {
   const filtered = filterResponseHeaders(headers);

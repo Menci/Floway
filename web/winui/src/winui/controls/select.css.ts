@@ -350,6 +350,14 @@ export const selectCss = `
   padding-inline: 11px;
 }
 
+/* Multiselect options carry a symmetric 16px checkbox and frequently stack
+   two-line labels (WinUI ComboBox has no multiselect form), so split the 12px
+   block padding evenly to keep the checkbox and text optically centred inside
+   the focus ring. */
+.fui-Option.fui-Option[aria-checked] {
+  padding-block: 6px;
+}
+
 /* ComboBoxItem uses system focus visuals with FocusVisualMargin -3. Fluent's
    active-descendant ring draws only the primary band; complete the pair on
    its existing pseudo-element and expand it by the combined stroke depth.

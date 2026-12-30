@@ -1,4 +1,4 @@
-import type { PublicModel, PublicModelsResponse } from '@floway-dev/gateway-contracts';
+import type { PublicModel } from '@floway-dev/gateway-contracts';
 import { decimalStringToNumber, multiplyDecimalStrings } from '@floway-dev/pricing';
 import {
   hasImageEndpoint,
@@ -139,15 +139,15 @@ const BUDGET_PRESETS: Record<OmpEffort, number> = { minimal: 1024, low: 4096, me
 // https://github.com/can1357/oh-my-pi/blob/40e9368ef0458fd9073329cdff4174895f91bc6b/packages/ai/src/stream.ts#L1920-L1928
 const OUTPUT_BUDGET_BUFFER = 4000;
 
-export const toOmpCatalog = (response: PublicModelsResponse, gatewayUrl: string, provider: string) => {
-  const models: OmpModel[] = [];
+export const toOmpCatalog = (models: readonly PublicModel[], gatewayUrl: string, provider: string) => {
+  const projectedModels: OmpModel[] = [];
   const wireApis: Record<string, 'openai-responses' | 'anthropic-messages'> = Object.create(null) as Record<string, 'openai-responses' | 'anthropic-messages'>;
   const streamOptions: Record<string, { thinkingBudgets?: Record<OmpEffort, number> }> = Object.create(null) as Record<string, { thinkingBudgets?: Record<OmpEffort, number> }>;
   const payloadRemovals: Record<string, string[][]> = Object.create(null) as Record<string, string[][]>;
-  for (const model of response.data) {
+  for (const model of models) {
     const projected = toOmpModel(model, provider);
     if (projected === null) continue;
-    models.push(projected);
+    projectedModels.push(projected);
     if (projected.kind !== 'chat') continue;
     const reasoning = model.generation?.reasoning;
     payloadRemovals[model.id] = reasoning?.adaptive === true && reasoning.effort === undefined ? [['output_config', 'effort']] : [];
@@ -165,5 +165,5 @@ export const toOmpCatalog = (response: PublicModelsResponse, gatewayUrl: string,
       ])) as Record<OmpEffort, number>,
     };
   }
-  return { api: `floway:${provider}` as const, models, wireApis, streamOptions, payloadRemovals };
+  return { api: `floway:${provider}` as const, models: projectedModels, wireApis, streamOptions, payloadRemovals };
 };

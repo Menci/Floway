@@ -60,8 +60,8 @@ interface LoaderData {
   modelsPreview?: ModelCatalogPreview | undefined;
 }
 
-export async function clientLoader(): Promise<LoaderData> {
-  await requireDashboardAdmin();
+export async function clientLoader({ request }: Route.ClientLoaderArgs): Promise<LoaderData> {
+  await requireDashboardAdmin(request);
   const [siteResult, clientSettingsResult, singleSignOnResult, groupsResult, modelsResult] = await Promise.all([
     getSiteSettings(),
     getClientSettings(),
