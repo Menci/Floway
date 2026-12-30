@@ -84,6 +84,12 @@ const rawStringToBytes = (value: string): Uint8Array => {
   return bytes;
 };
 
+const applyCodeUnits: <T, R>(
+  target: (this: T, ...codes: number[]) => R,
+  thisArg: T,
+  units: Uint16Array,
+) => R = Reflect.apply;
+
 const rawStringFromBytes = (bytes: Uint8Array): string => {
   if (bytes.length % 2 !== 0) throw new TypeError('Raw opaque value has an odd byte length');
 
@@ -97,7 +103,7 @@ const rawStringFromBytes = (bytes: Uint8Array): string => {
       const byteOffset = offset + index * 2;
       codeUnits[index] = (bytes[byteOffset] << 8) | bytes[byteOffset + 1];
     }
-    chunks.push(String.fromCharCode(...codeUnits.subarray(0, length)));
+    chunks.push(applyCodeUnits(String.fromCharCode, String, codeUnits.subarray(0, length)));
   }
   return chunks.join('');
 };
