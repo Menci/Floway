@@ -328,6 +328,90 @@ describe('parsePluginManifest', () => {
       contributions: { upstream: [] },
     })).toThrow();
   });
+
+  test('validates contributions.scheduledJobs ownership, intervalMs, non-emptiness, uniqueness, strictness, and server entry requirement', () => {
+    const { web: _web, ...serverOnlyBase } = validManifest();
+    const parsed = parsePluginManifest({
+      ...serverOnlyBase,
+      contributions: {
+        scheduledJobs: [
+          {
+            id: 'acme.custom-upstream:refresh-cache',
+            intervalMs: 60_000,
+          },
+          {
+            id: 'acme.custom-upstream:prune',
+            intervalMs: 1,
+          },
+        ],
+      },
+    });
+    expect(parsed.contributions.scheduledJobs).toEqual([
+      {
+        id: 'acme.custom-upstream:refresh-cache',
+        intervalMs: 60_000,
+      },
+      {
+        id: 'acme.custom-upstream:prune',
+        intervalMs: 1,
+      },
+    ]);
+
+    expect(() => parsePluginManifest({
+      ...serverOnlyBase,
+      contributions: { scheduledJobs: [] },
+    })).toThrow();
+
+    const bareIdResult = pluginManifestSchema.safeParse({
+      ...serverOnlyBase,
+      contributions: { scheduledJobs: [{ id: 'refresh-cache', intervalMs: 60_000 }] },
+    });
+    expect(bareIdResult.success).toBe(false);
+    expect(bareIdResult.error?.issues).toHaveLength(1);
+    expect(bareIdResult.error?.issues[0]?.path).toEqual(['contributions', 'scheduledJobs', 0, 'id']);
+
+    const foreignIdResult = pluginManifestSchema.safeParse({
+      ...serverOnlyBase,
+      contributions: { scheduledJobs: [{ id: 'other.plugin:refresh-cache', intervalMs: 60_000 }] },
+    });
+    expect(foreignIdResult.success).toBe(false);
+    expect(foreignIdResult.error?.issues).toHaveLength(1);
+    expect(foreignIdResult.error?.issues[0]?.path).toEqual(['contributions', 'scheduledJobs', 0, 'id']);
+
+    expect(() => parsePluginManifest({
+      ...serverOnlyBase,
+      contributions: {
+        scheduledJobs: [
+          { id: 'acme.custom-upstream:dup', intervalMs: 60_000 },
+          { id: 'acme.custom-upstream:dup', intervalMs: 120_000 },
+        ],
+      },
+    })).toThrow();
+
+    for (const badInterval of [0, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(() => parsePluginManifest({
+        ...serverOnlyBase,
+        contributions: {
+          scheduledJobs: [{ id: 'acme.custom-upstream:bad-interval', intervalMs: badInterval }],
+        },
+      })).toThrow();
+    }
+
+    expect(() => parsePluginManifest({
+      ...serverOnlyBase,
+      contributions: {
+        scheduledJobs: [{ id: 'acme.custom-upstream:extra', intervalMs: 1_000, description: 'Not allowed' }],
+      },
+    })).toThrow();
+
+    const { server: _server, ...webOnlyBase } = validManifest();
+    expect(() => parsePluginManifest({
+      ...webOnlyBase,
+      contributions: {
+        scheduledJobs: [{ id: 'acme.custom-upstream:no-server', intervalMs: 1_000 }],
+      },
+    })).toThrow();
+  });
 });
 
 describe('readUnsupportedManifestSchemaVersion', () => {

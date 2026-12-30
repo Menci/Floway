@@ -15,11 +15,13 @@ import {
   initGatewayRuntimeBindingsResolver,
   type GatewayRuntimeBindings,
 } from '@floway-dev/gateway-runtime';
+import { runScheduledMaintenance } from '@floway-dev/gateway-scheduled';
 import {
   initEnv,
   initExternalResourceFetcher,
   initFetch,
   initFileStore,
+  initImageCacheStore,
   type FileStore,
 } from '@floway-dev/platform';
 import { MemoryFileStore } from '@floway-dev/test-utils';
@@ -211,6 +213,7 @@ instrumentPluginsRepo(repo);
 
 initRepo(repo);
 initFileStore(fileStore);
+initImageCacheStore({ async get() { return null; }, async put() {}, async sweepExpired() {} });
 initDumpBroker({
   publish: async () => {},
   async *subscribe() {},
@@ -237,7 +240,7 @@ const createBindings = (): GatewayRuntimeBindings => ({
 let bindings: GatewayRuntimeBindings = createBindings();
 initGatewayRuntimeBindingsResolver(() => bindings);
 
-const { app, pluginManager } = createApp({
+const { app, pluginManager, createPluginScheduledJobExecutor } = createApp({
   pluginManagerOptions: {
     activationMode: 'lazy',
     maxActiveServerPlugins: 2,
@@ -306,6 +309,21 @@ export const subjectWorker = {
       });
       return Response.json({ ok: true });
     }
+    if (url.pathname === '/__test/run-scheduled') {
+      const location = url.searchParams.get('location') ?? 'SJC';
+      const executePluginScheduledJob = createPluginScheduledJobExecutor({ repo, fileStore });
+      await runScheduledMaintenance(location, promise => ctx.waitUntil(promise), {
+        executePluginScheduledJob,
+      });
+      return Response.json({
+        activePlugins: pluginManager.getActiveServerPluginIdsForTesting(),
+        runs: (await repo.pluginStorage.kvGet('example.cron', 'runs', Date.now()))?.valueJson ?? null,
+        lastLocation: (await repo.pluginStorage.kvGet('example.cron', 'lastLocation', Date.now()))?.valueJson ?? null,
+        job: (await repo.pluginScheduledJobs.listAll()).find(
+          row => row.pluginId === 'example.cron' && row.jobId === 'example.cron:heartbeat',
+        ) ?? null,
+      });
+    }
     if (url.pathname === '/__test/state') {
       const kind = url.searchParams.get('kind');
       return Response.json({
@@ -370,7 +388,7 @@ const createApiKey = async (env: RunnerEnv, name: string): Promise<string> => {
   return body.key;
 };
 
-const THIRD_PARTY_ARCHIVE_KEYS = new Set(['acme', 'beta', 'gamma', 'delta', 'crasher', 'vendorEnricher']);
+const THIRD_PARTY_ARCHIVE_KEYS = new Set(['acme', 'beta', 'gamma', 'delta', 'crasher', 'vendorEnricher', 'cron']);
 
 const fetchSubject = async (
   env: RunnerEnv,
@@ -852,5 +870,33 @@ export const customModelMetadataLazyAndKvPersistenceInWorkerd = {
     const secondById = new Map(secondList.data.data.map(m => [m.upstreamModelId as string, m]));
     assert.deepEqual(secondById.get('acme/nova-pro')?.display_name, 'Acme Nova Pro (hit)');
     assert.deepEqual(secondById.get('acme/nova-pro')?.limits, { max_context_window_tokens: 200_000 });
+  },
+};
+
+export const scheduledJobRunsViaLazyLeaseAndPersistsKvInWorkerd = {
+  async test(_ctrl: unknown, env: RunnerEnv): Promise<void> {
+    await fetchSubject(env, '/__test/reset-all');
+    const archives = loadArchiveMap(env);
+
+    const installed = await uploadPlugin(env, archives.cron!);
+    assert.equal(installed.status, 'active');
+    assert.equal(installed.serverStatus, 'standby');
+
+    const { data: state } = await fetchSubjectJson<{ activePlugins: string[] }>(env, '/__test/state');
+    assert.deepEqual(state.activePlugins, []);
+
+    const tick1 = await fetchSubjectJson<{
+      activePlugins: string[];
+      runs: string | null;
+      lastLocation: string | null;
+      job: { lastRunAt: number | null; lockedUntil: number | null; lastError: string | null } | null;
+    }>(env, '/__test/run-scheduled?location=SJC');
+    assert.equal(tick1.status, 200);
+    assert.deepEqual(tick1.data.activePlugins, ['example.cron']);
+    assert.equal(tick1.data.runs, '1');
+    assert.equal(tick1.data.lastLocation, '"SJC"');
+    assert.ok(tick1.data.job !== null && tick1.data.job.lastRunAt !== null);
+    assert.equal(tick1.data.job.lockedUntil, null);
+    assert.equal(tick1.data.job.lastError, null);
   },
 };

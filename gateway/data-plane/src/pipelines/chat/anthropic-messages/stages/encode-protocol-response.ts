@@ -34,18 +34,21 @@ const encodeAnthropicSseFailure = (
 export const encodeAnthropicMessagesResponseStage = createEncodeInboundProtocolResponseStage({
   name: 'gateway:anthropic-messages:encode-protocol-response',
   wrapNonJson: wrapNonJsonAnthropicMessagesError,
-  keepAliveFrame: KEEP_ALIVE_FRAME,
-  createSseHandlers: () => ({
-    panicLogMessage: 'Mid-stream panic while encoding Anthropic Messages SSE response',
-    onEvent: (event: AnthropicMessagesStreamEventEx, producer) => {
-      const frame = eventFrame(event);
-      producer.services.dump?.frame(frame);
-      if (event.type === 'error') {
-        producer.services.dump?.failed('Upstream SSE reported an error');
-      }
-      const sse = anthropicMessagesProtocolFrameToSSEFrame(frame);
-      return sse === null ? [] : [sse];
-    },
-    onError: (error, producer) => [encodeAnthropicSseFailure(error, producer.services.dump)],
-  }),
+  stream: {
+    kind: 'sse',
+    keepAliveFrame: KEEP_ALIVE_FRAME,
+    createHandlers: () => ({
+      panicLogMessage: 'Mid-stream panic while encoding Anthropic Messages SSE response',
+      onEvent: (event: AnthropicMessagesStreamEventEx, producer) => {
+        const frame = eventFrame(event);
+        producer.services.dump?.frame(frame);
+        if (event.type === 'error') {
+          producer.services.dump?.failed('Upstream SSE reported an error');
+        }
+        const sse = anthropicMessagesProtocolFrameToSSEFrame(frame);
+        return sse === null ? [] : [sse];
+      },
+      onError: (error, producer) => [encodeAnthropicSseFailure(error, producer.services.dump)],
+    }),
+  },
 });

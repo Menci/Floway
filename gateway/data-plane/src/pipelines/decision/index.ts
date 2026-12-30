@@ -6,7 +6,6 @@ import {
   createResolveCandidatesStage,
   createRetainOnClientDisconnectStage,
   defineHttpRoute,
-  encodeHttpStage,
   GATEWAY_CORE_REQUEST,
   GATEWAY_CORE_RESPONSE,
   GATEWAY_TARGET_REQUEST,
@@ -117,7 +116,6 @@ const createDecisionRoute = (sourceProtocol: DecisionProtocol) => {
       stages: [
         readHttpRequestStage,
         createParseDecisionHttpStage(sourceProtocol),
-        encodeHttpStage,
         createEncodeProtocolResponseStage({
           name: `gateway:decision:${sourceProtocol}:encode-protocol-response`,
           wrapNonJson: decisionWrapNonJsonError(sourceProtocol),

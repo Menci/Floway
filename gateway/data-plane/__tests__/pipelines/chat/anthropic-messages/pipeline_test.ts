@@ -8,7 +8,6 @@ import {
 import {
   DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS,
   protocolError,
-  serializeBufferedHttpResponseBody,
   type CompiledGatewayHttpRoute,
   type GatewayServices,
   type InboundHttpRequestBody,
@@ -19,6 +18,7 @@ import {
   makeTestApiKey,
   makeTestUpstreamModel,
   rawHttpBodyFromInboundBody,
+  readInboundHttpResponseText,
   withUpstreamHandlers,
 } from '../../common/test-fixtures.ts';
 import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-catalog';
@@ -41,7 +41,6 @@ import type {
   AnthropicMessagesPayload,
   AnthropicMessagesStreamEventEx,
 } from '@floway-dev/protocols/anthropic-messages';
-import { serializeSseFrame } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
 import { withMockedFetch } from '@floway-dev/test-utils';
 import {
@@ -51,7 +50,6 @@ import {
 } from '@floway-dev/upstream';
 import { stubUpstreamOptions } from '@floway-dev/upstream/testing';
 
-const textDecoder = new TextDecoder();
 const jsonBody = (value: unknown): InboundHttpRequestBody => ({ kind: 'json', value });
 
 const makeUpstreamRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => ({
@@ -216,17 +214,8 @@ const runHttpEntry = async (
   }, services);
 
   const res = await call;
-  let bodyText: string;
   const { head, body } = res['inbound.http.response'];
-  if (body.kind === 'sse') {
-    const parts: string[] = [];
-    for await (const item of host.open(body.stream)) {
-      if (item.ok) parts.push(serializeSseFrame(item.value));
-    }
-    bodyText = parts.join('');
-  } else {
-    bodyText = textDecoder.decode(serializeBufferedHttpResponseBody(body) ?? new Uint8Array(0));
-  }
+  const bodyText = await readInboundHttpResponseText(host, body);
   host.cancel(call);
   host.close();
   await Promise.allSettled(bg);
@@ -430,9 +419,10 @@ describe('chat/anthropic-messages pipeline', () => {
 
       const preHeaderPanic = getCompiledDataPlane().httpRoutes.anthropicMessages.renderHostError({ kind: 'panic', error: new Error('pre-header crash') })['inbound.http.response'];
       expect(preHeaderPanic.head.status).toBe(500);
-      expect(preHeaderPanic.body).toMatchObject({
-        kind: 'json',
-        value: { type: 'error', error: { message: 'pre-header crash' } },
+      expect(preHeaderPanic.body).toBeInstanceOf(Uint8Array);
+      expect(JSON.parse(new TextDecoder().decode(preHeaderPanic.body!))).toMatchObject({
+        type: 'error',
+        error: { message: 'pre-header crash' },
       });
       const transportPanic = getCompiledDataPlane().httpRoutes.anthropicMessages.renderHostError({ kind: 'panic', error: new HttpTransportError(new Error('dial reset')) })['inbound.http.response'];
       expect(transportPanic.head.status).toBe(502);

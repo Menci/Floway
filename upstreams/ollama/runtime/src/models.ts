@@ -24,6 +24,11 @@ const GENERATION_ENDPOINTS: ModelEndpoints = {
   anthropicMessages: {},
 };
 const EMBEDDING_ENDPOINTS: ModelEndpoints = { openaiEmbeddings: {} };
+// Ollama serves speech models over POST /v1/audio/speech when `/api/show`
+// reports `speech` (`model.CapabilitySpeech`).
+// https://github.com/ollama/ollama/blob/16d307bab08134bb7c56d7b13aee7c225b4172b7/types/model/capability.go#L15
+// https://github.com/ollama/ollama/blob/16d307bab08134bb7c56d7b13aee7c225b4172b7/server/speech.go#L69-L74
+const SPEECH_ENDPOINTS: ModelEndpoints = { openaiAudioSpeech: {} };
 // Ollama serves decision models over the System One contract.
 // https://docs.ollama.com/capabilities/decision
 const DECISION_ENDPOINTS: ModelEndpoints = { decision: {} };
@@ -36,7 +41,9 @@ const finalizeOllamaModels = (
   for (const raw of catalog.data) {
     const endpoints = raw.capabilities.has('embedding')
       ? EMBEDDING_ENDPOINTS
-      : raw.capabilities.has('decision') ? DECISION_ENDPOINTS : GENERATION_ENDPOINTS;
+      : raw.capabilities.has('speech')
+        ? SPEECH_ENDPOINTS
+        : raw.capabilities.has('decision') ? DECISION_ENDPOINTS : GENERATION_ENDPOINTS;
     const limits: UpstreamModel['limits'] = {};
     if (raw.contextLength !== undefined) limits.max_context_window_tokens = raw.contextLength;
     const model: UpstreamModel = {

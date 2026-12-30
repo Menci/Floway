@@ -17,7 +17,6 @@ import { compose } from '@floway-dev/pipeline';
 import {
   createDecodeProtocolResponseStage,
   protocolOpSpaces,
-  readHttpResponseStage,
   sendHttpStage,
   PROTOCOL_OPS,
   OPERATION_RESPONSE,
@@ -49,9 +48,8 @@ export const copilotOpenAIChatCompletionsPipeline = compose({
       };
     }),
     copilotOpenAIChatCompletionsGuardWhitespaceStage,
-    createDecodeProtocolResponseStage('openaiChatCompletions'),
     copilotCaptureQuotaStage,
-    readHttpResponseStage,
+    createDecodeProtocolResponseStage('openaiChatCompletions'),
     sendHttpStage,
   ],
 });

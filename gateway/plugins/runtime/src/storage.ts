@@ -544,6 +544,15 @@ const createPluginFileStore = (
   },
 });
 
+const alwaysActive = (): boolean => true;
+
+export const createPluginStorage = (
+  pluginId: string,
+): Pick<PluginServerContext, 'kv' | 'files'> => ({
+  kv: createPluginKvStore(pluginId, alwaysActive),
+  files: createPluginFileStore(pluginId, alwaysActive),
+});
+
 // Gates storage handles behind an activation latch so `setup(ctx)` can capture
 // `ctx.kv` / `ctx.files` into closures while rejecting any I/O during dry-run
 // preflight or before live activation succeeds.

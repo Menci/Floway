@@ -45,6 +45,7 @@ export {
   type PluginHostCompat,
   type PluginInternalHostModules,
   type PluginManifest,
+  type PluginScheduledJobContribution,
   type PluginServerEntry,
   type PluginUpstreamContribution,
   type PluginWebEntry,
@@ -71,6 +72,10 @@ export {
   parsePluginSdkMeta,
   type PluginSdkMeta,
 } from './sdk-meta.ts';
+export type {
+  PluginScheduledJobHandler,
+  ScheduledJobRunContext,
+} from './scheduled-jobs.ts';
 export {
   formatNamespacedContributionId,
   parseOwnedContributionSlug,

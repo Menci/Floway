@@ -1,6 +1,7 @@
-import { redirect } from 'react-router';
+import { replace } from 'react-router';
 
 import { login as loginWithPassword } from '../api/auth';
+import { readPostLoginTarget } from '../auth/return-to';
 import { getSessionToken } from '../auth/session';
 import { LoginForm, type LoginActionData } from '../components/login-form';
 import { useAuthStore } from '../stores/auth-store';
@@ -8,8 +9,8 @@ import type { Route } from './+types/home';
 import { SCROLLPORT_FILL_CLASS } from '@floway-dev/web-ui';
 import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
 
-export async function clientLoader() {
-  if (getSessionToken()) throw redirect('/dashboard/playground');
+export async function clientLoader({ request }: Route.ClientLoaderArgs) {
+  if (getSessionToken()) throw replace(readPostLoginTarget(new URL(request.url).searchParams));
   return null;
 }
 
@@ -31,7 +32,7 @@ export async function clientAction({
   }
 
   useAuthStore.getState().primeFromLogin(result.data);
-  throw redirect('/dashboard/playground');
+  throw replace(readPostLoginTarget(new URL(request.url).searchParams));
 }
 
 export default function Home() {

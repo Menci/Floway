@@ -24,7 +24,6 @@ export function OutcomeMessageBar({
   children,
   className,
   intent = 'error',
-  layout,
   onDismiss,
   title,
 }: {
@@ -32,7 +31,6 @@ export function OutcomeMessageBar({
   children: ReactNode;
   className?: string | undefined;
   intent?: 'error' | 'warning' | 'success' | 'info' | undefined;
-  layout?: 'auto' | 'multiline' | 'singleline' | undefined;
   onDismiss?: (() => void) | undefined;
   title?: string | undefined;
 }) {
@@ -40,7 +38,7 @@ export function OutcomeMessageBar({
   const dismissLabel = t('ui.dismiss');
 
   return (
-    <MessageBar className={className} intent={intent} {...(layout !== undefined ? { layout } : {})}>
+    <MessageBar className={className} intent={intent}>
       <MessageBarBody>
         {title && <MessageBarTitle>{title}</MessageBarTitle>}
         <MessageBarContent>{children}</MessageBarContent>

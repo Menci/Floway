@@ -9,9 +9,13 @@ import {
 } from '@floway-dev/gateway-data-plane';
 import {
   PluginManager,
+  ScheduledJobsPluginDriver,
   type PluginManagerOptions,
+  type PluginScheduledJobExecutor,
 } from '@floway-dev/gateway-plugins';
+import type { Repo } from '@floway-dev/gateway-repo';
 import { controlPlaneAuthMiddleware } from '@floway-dev/gateway-runtime';
+import type { FileStore } from '@floway-dev/platform';
 import { createUpstreamControlPlaneRegistry } from '@floway-dev/upstream-control-plane';
 
 // Control-plane Hono app type bound to the built-in upstream registrations so
@@ -28,10 +32,12 @@ export interface CreateAppOptions {
 // through the Hono RPC client.
 export const createApp = (options?: CreateAppOptions) => {
   const registry = createUpstreamControlPlaneRegistry(BUILTIN_UPSTREAM_REGISTRATIONS);
+  const scheduledJobsDriver = new ScheduledJobsPluginDriver();
   const pluginManager = new PluginManager(
     [
       new UpstreamPluginDriver(registry),
       new CustomModelMetadataPluginDriver(),
+      scheduledJobsDriver,
     ],
     {
       ...options?.pluginManagerOptions,
@@ -44,8 +50,12 @@ export const createApp = (options?: CreateAppOptions) => {
       ? (kind, bindings, fn) => pluginManager.withPluginLease({ upstreams: [kind] }, () => bindings, fn)
       : undefined;
   mountDataPlane(app, withUpstreamKind === undefined ? undefined : { withUpstreamKind });
+  const createPluginScheduledJobExecutor = (
+    bindings: { readonly repo: Repo; readonly fileStore: FileStore },
+  ): PluginScheduledJobExecutor =>
+    scheduledJobsDriver.createExecutor(pluginManager, bindings);
   // Require credentials before reporting 404 on unmatched paths so
   // unauthenticated probes cannot enumerate routes.
   app.all('*', controlPlaneAuthMiddleware, c => c.notFound());
-  return { app, pluginManager };
+  return { app, pluginManager, createPluginScheduledJobExecutor };
 };

@@ -129,7 +129,7 @@ const parsePricing = (value: unknown): ModelPricing | undefined => {
 };
 
 const parseKind = (value: unknown): ModelKind | undefined => {
-  if (value === 'generation' || value === 'embedding' || value === 'rerank' || value === 'transcription' || value === 'decision') return value;
+  if (value === 'generation' || value === 'embedding' || value === 'rerank' || value === 'transcription' || value === 'speech' || value === 'decision') return value;
   return undefined;
 };
 

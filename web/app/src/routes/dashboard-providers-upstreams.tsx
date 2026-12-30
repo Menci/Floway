@@ -188,8 +188,8 @@ const loadPageData = async (
 
 export const handle = dashboardSubpageHandle('/dashboard/providers/upstreams');
 
-export async function clientLoader(): Promise<LoaderData> {
-  const user = await requireDashboardUser();
+export async function clientLoader({ request }: Route.ClientLoaderArgs): Promise<LoaderData> {
+  const user = await requireDashboardUser(request);
   return await loadPageData(undefined, { includeCreatablePlugins: user.isAdmin });
 }
 

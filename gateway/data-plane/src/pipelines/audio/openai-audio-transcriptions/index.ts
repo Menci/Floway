@@ -5,7 +5,6 @@ import {
   createResolveCandidatesStage,
   createRetainOnClientDisconnectStage,
   defineHttpRoute,
-  encodeHttpStage,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
   INBOUND_HTTP_RESPONSE,
@@ -36,7 +35,6 @@ export const openaiAudioTranscriptionsRoute = defineHttpRoute(
     stages: [
       readHttpRequestStage,
       parseOpenAIAudioTranscriptionsHttpStage,
-      encodeHttpStage,
       encodeOpenAIAudioTranscriptionsResponseStage,
       createEarlyStreamStage('openaiAudioTranscriptions', {
         toErrorEvent: error => {

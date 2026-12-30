@@ -95,7 +95,7 @@ function CustomMetadataProvidersFieldContent({
       <Text className="floway-control-label" id={labelId}>
         {t('upstreamVendors.custom.editor.fields.metadataProviders')}
       </Text>
-      {loadError !== null && <OutcomeMessageBar layout="multiline">{loadError}</OutcomeMessageBar>}
+      {loadError !== null && <OutcomeMessageBar>{loadError}</OutcomeMessageBar>}
       {(visibleAvailable.length > 0 || orphanedIds.length > 0) && (
         <div className={`grid grid-cols-[minmax(0,1fr)] min-w-0 ${CHECKBOX_LIST_CLASS}`}>
           {visibleAvailable.map(option => {

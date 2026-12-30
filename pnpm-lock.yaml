@@ -788,6 +788,9 @@ importers:
       '@floway-dev/gateway-dump':
         specifier: workspace:*
         version: link:../dump
+      '@floway-dev/gateway-plugins':
+        specifier: workspace:*
+        version: link:../plugins/runtime
       '@floway-dev/gateway-plugins-shared':
         specifier: workspace:*
         version: link:../plugins/shared
@@ -816,6 +819,9 @@ importers:
       '@floway-dev/test-utils':
         specifier: workspace:*
         version: link:../../libs/test-utils
+      fflate:
+        specifier: ^0.8.4
+        version: 0.8.4
 
   gateway/web-search:
     dependencies:

@@ -80,31 +80,64 @@ const pluginCustomModelMetadataContributionSchema = z.object({
   displayName: pluginLocalizedTextSchema,
 }).strict();
 
+const pluginScheduledJobContributionSchema = z.object({
+  id: z.string().refine(
+    isNamespacedContributionId,
+    'Scheduled job id must be "<pluginId>:<slug>"',
+  ),
+  intervalMs: z.number().refine(
+    value => Number.isSafeInteger(value) && value >= 1,
+    'Scheduled job intervalMs must be a positive safe integer',
+  ),
+}).strict();
+
 const pluginContributionsSchema = z.object({
   upstreams: z.array(pluginUpstreamContributionSchema).exactOptional(),
   customModelMetadata: z.array(pluginCustomModelMetadataContributionSchema)
     .min(1, 'contributions.customModelMetadata must contain at least one entry when provided')
     .exactOptional(),
-}).strict()
-  .refine(
-    contributions => contributions.upstreams === undefined || hasUniqueKeys(contributions.upstreams, upstream => upstream.kind),
-    { message: 'contributions.upstreams contains duplicate upstream kinds' },
-  )
-  .refine(
-    contributions => contributions.customModelMetadata === undefined
-      || hasUniqueKeys(contributions.customModelMetadata, provider => provider.id),
-    { message: 'contributions.customModelMetadata contains duplicate provider ids' },
-  );
+  scheduledJobs: z.array(pluginScheduledJobContributionSchema)
+    .min(1, 'contributions.scheduledJobs must contain at least one job when provided')
+    .exactOptional(),
+}).strict().superRefine((contributions, ctx) => {
+  if (
+    contributions.upstreams !== undefined
+    && !hasUniqueKeys(contributions.upstreams, upstream => upstream.kind)
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['upstreams'],
+      message: 'contributions.upstreams contains duplicate upstream kinds',
+    });
+  }
+  if (
+    contributions.customModelMetadata !== undefined
+    && !hasUniqueKeys(contributions.customModelMetadata, provider => provider.id)
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['customModelMetadata'],
+      message: 'contributions.customModelMetadata contains duplicate provider ids',
+    });
+  }
+  if (
+    contributions.scheduledJobs !== undefined
+    && !hasUniqueKeys(contributions.scheduledJobs, job => job.id)
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['scheduledJobs'],
+      message: 'contributions.scheduledJobs contains duplicate job ids',
+    });
+  }
+});
 
 export const validatePluginContributions = (
-  input: {
-    readonly id: string;
-    readonly contributions: PluginContributions;
-    readonly server?: unknown;
-  },
+  pluginId: string,
+  contributions: PluginContributions,
+  hasServerEntry: boolean,
   ctx: z.RefinementCtx,
 ): void => {
-  const { id: pluginId, contributions } = input;
   for (const [index, upstream] of (contributions.upstreams ?? []).entries()) {
     if (!PLUGIN_CONTRIBUTION_ID_PATTERN.test(upstream.kind)) continue;
     if (upstream.overridesBuiltin === true) {
@@ -127,7 +160,15 @@ export const validatePluginContributions = (
     }
   }
 
-  for (const [index, provider] of (contributions.customModelMetadata ?? []).entries()) {
+  const customModelMetadata = contributions.customModelMetadata ?? [];
+  if (customModelMetadata.length > 0 && !hasServerEntry) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['contributions', 'customModelMetadata'],
+      message: 'contributions.customModelMetadata requires a server entry.',
+    });
+  }
+  for (const [index, provider] of customModelMetadata.entries()) {
     if (!isNamespacedContributionId(provider.id)) continue;
     if (!isOwnedNamespacedContributionId(pluginId, provider.id)) {
       ctx.addIssue({
@@ -138,12 +179,23 @@ export const validatePluginContributions = (
     }
   }
 
-  if ((contributions.customModelMetadata?.length ?? 0) > 0 && input.server === undefined) {
+  const scheduledJobs = contributions.scheduledJobs ?? [];
+  if (scheduledJobs.length > 0 && !hasServerEntry) {
     ctx.addIssue({
       code: 'custom',
-      path: ['contributions', 'customModelMetadata'],
-      message: 'contributions.customModelMetadata requires a server entry.',
+      path: ['contributions', 'scheduledJobs'],
+      message: 'contributions.scheduledJobs requires a server entry',
     });
+  }
+  for (const [index, job] of scheduledJobs.entries()) {
+    if (!isNamespacedContributionId(job.id)) continue;
+    if (!isOwnedNamespacedContributionId(pluginId, job.id)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['contributions', 'scheduledJobs', index, 'id'],
+        message: `Scheduled job id "${job.id}" must be namespaced as "${pluginId}:<slug>".`,
+      });
+    }
   }
 };
 
@@ -192,9 +244,16 @@ export interface PluginCustomModelMetadataContribution {
   readonly id: string;
   readonly displayName: PluginLocalizedText;
 }
+export interface PluginScheduledJobContribution {
+  /** Namespaced job identifier (`<pluginId>:<slug>`), matched during server `setup(ctx)`. */
+  readonly id: string;
+  /** Minimum delay in milliseconds after a finished run before the next claim (positive safe integer). */
+  readonly intervalMs: number;
+}
 export interface PluginContributions {
   readonly upstreams?: readonly PluginUpstreamContribution[];
   readonly customModelMetadata?: readonly PluginCustomModelMetadataContribution[];
+  readonly scheduledJobs?: readonly PluginScheduledJobContribution[];
 }
 export type PluginHostCompat = {
   readonly hostContractEpoch: number;
@@ -238,7 +297,7 @@ export const pluginManifestSchema = z.object({
   web: pluginWebEntrySchema.exactOptional(),
 }).strict()
   .superRefine((manifest, ctx) => {
-    validatePluginContributions(manifest, ctx);
+    validatePluginContributions(manifest.id, manifest.contributions, manifest.server !== undefined, ctx);
   })
   .refine(
     manifest => manifest.server !== undefined || manifest.web !== undefined,

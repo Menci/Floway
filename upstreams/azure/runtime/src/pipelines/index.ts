@@ -27,7 +27,6 @@ import {
   OPERATION_RESPONSE,
   PROTOCOL_OPS,
   protocolOpSpaces,
-  readHttpResponseStage,
   requireDecisionTarget,
   sendHttpStage,
   toWebSocketUrl,
@@ -86,7 +85,6 @@ export const azurePipelines = {
         body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
       })),
       createDecodeProtocolResponseStage('openaiCompletions'),
-      readHttpResponseStage,
       sendHttpStage,
     ],
   }),
@@ -104,7 +102,6 @@ export const azurePipelines = {
         body: { kind: 'json', value: { ...payload, stream: true, model: model.upstreamModelId } },
       })),
       createDecodeProtocolResponseStage('openaiChatCompletions'),
-      readHttpResponseStage,
       sendHttpStage,
     ],
   }),
@@ -170,7 +167,6 @@ export const azurePipelines = {
               };
             }),
             createDecodeOpenAIResponsesStage(),
-            readHttpResponseStage,
             sendHttpStage,
           ],
         }),
@@ -192,7 +188,6 @@ export const azurePipelines = {
       })),
       attachAnthropicBetaHeaderStage,
       createDecodeProtocolResponseStage('anthropicMessages'),
-      readHttpResponseStage,
       sendHttpStage,
     ],
   }),
@@ -211,7 +206,6 @@ export const azurePipelines = {
       })),
       attachAnthropicBetaHeaderStage,
       createDecodeProtocolResponseStage('anthropicMessagesCountTokens'),
-      readHttpResponseStage,
       sendHttpStage,
     ],
   }),
@@ -229,7 +223,6 @@ export const azurePipelines = {
         body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
       })),
       createDecodeProtocolResponseStage('openaiEmbeddings'),
-      readHttpResponseStage,
       sendHttpStage,
     ],
   }),
@@ -247,7 +240,6 @@ export const azurePipelines = {
         body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
       })),
       createDecodeProtocolResponseStage('openaiImagesGenerations'),
-      readHttpResponseStage,
       sendHttpStage,
     ],
   }),
@@ -268,7 +260,28 @@ export const azurePipelines = {
         };
       }),
       createDecodeProtocolResponseStage('openaiImagesEdits'),
-      readHttpResponseStage,
+      sendHttpStage,
+    ],
+  }),
+
+  openaiAudioSpeech: compose({
+    name: `azure:${PROTOCOL_OPS.openaiAudioSpeech.slug}`,
+    spaces: [upstreamSpace, protocolOpSpaces.openaiAudioSpeech],
+    request: UPSTREAM_REQUEST,
+    response: OPERATION_RESPONSE,
+    stages: [
+      buildAzureHttpRequest('openaiAudioSpeech', ({ model, payload }, config) => ({
+        // Azure OpenAI v1 exposes POST /openai/v1/audio/speech directly with
+        // the deployment id in the JSON `model` field and supports both raw
+        // audio and `stream_format: 'sse'`.
+        // https://github.com/Azure/azure-rest-api-specs/blob/fd8d35ac5f44a6102549eaa3f9f2a2c3f74b130e/specification/ai-foundry/data-plane/Foundry/src/openai/audio/routes.generated.tsp#L13-L48
+        // https://github.com/Azure/azure-rest-api-specs/blob/fd8d35ac5f44a6102549eaa3f9f2a2c3f74b130e/specification/ai-foundry/data-plane/Foundry/src/openai/audio/routes.meta.tsp#L11-L147
+        url: azureOpenAiV1Url(config.endpoint, '/audio/speech'),
+        method: 'POST',
+        headers: openAIHeaders(config),
+        body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
+      })),
+      createDecodeProtocolResponseStage('openaiAudioSpeech'),
       sendHttpStage,
     ],
   }),
@@ -289,7 +302,6 @@ export const azurePipelines = {
         };
       }),
       createDecodeProtocolResponseStage('openaiAudioTranscriptions'),
-      readHttpResponseStage,
       sendHttpStage,
     ],
   }),
@@ -311,7 +323,6 @@ export const azurePipelines = {
         };
       }),
       createDecodeProtocolResponseStage('decision'),
-      readHttpResponseStage,
       sendHttpStage,
     ],
   }),

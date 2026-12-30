@@ -3,7 +3,7 @@ import * as oauth from 'oauth4webapi';
 import { emailSchema } from '../../schemas.ts';
 import type { OidcConfig } from './config.ts';
 import { SignInFailure, type SignInFailureCode } from './failure.ts';
-import type { SignInTransaction } from './transaction.ts';
+import type { AuthorizationTransaction } from './transaction.ts';
 import { getFetch, type BackgroundScheduler } from '@floway-dev/platform';
 
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -137,9 +137,9 @@ const discover = async (config: OidcConfig, schedule: BackgroundScheduler): Prom
 export const beginAuthorization = async (
   config: OidcConfig,
   schedule: BackgroundScheduler,
-): Promise<{ url: string; transaction: SignInTransaction }> => {
+): Promise<{ url: string; transaction: AuthorizationTransaction }> => {
   const server = await discover(config, schedule);
-  const transaction: SignInTransaction = {
+  const transaction: AuthorizationTransaction = {
     state: oauth.generateRandomState(),
     nonce: oauth.generateRandomNonce(),
     codeVerifier: oauth.generateRandomCodeVerifier(),
@@ -181,7 +181,7 @@ const tokenFailureCode = (error: unknown): SignInFailureCode => {
 export const completeAuthorization = async (
   config: OidcConfig,
   callback: URLSearchParams,
-  transaction: SignInTransaction,
+  transaction: AuthorizationTransaction,
   schedule: BackgroundScheduler,
 ): Promise<ProviderAccount> => {
   const server = await discover(config, schedule);

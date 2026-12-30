@@ -16,12 +16,16 @@ interface CustomPluginContext extends PluginBaseContext {
 describe('host module exposure levels', () => {
   test('classifies whitelisted server and web host modules and ignores prototype keys', () => {
     expect(getHostModuleLevel('server', '@floway-dev/pipeline')).toBe('standard');
+    expect(getHostModuleLevel('server', '@floway-dev/plugin-contracts')).toBe('standard');
+    expect(getHostModuleLevel('web', '@floway-dev/plugin-contracts')).toBe('standard');
     expect(getHostModuleLevel('web', '@floway-dev/web-lib')).toBe('standard');
     expect(getHostModuleLevel('server', '@floway-dev/http')).toBe('internal');
     expect(getHostModuleLevel('server', 'toString')).toBeNull();
 
     expect(isInternalHostModule('server', '@floway-dev/http')).toBe(true);
     expect(isInternalHostModule('server', '@floway-dev/pipeline')).toBe(false);
+    expect(isInternalHostModule('server', '@floway-dev/plugin-contracts')).toBe(false);
+    expect(isInternalHostModule('web', '@floway-dev/plugin-contracts')).toBe(false);
   });
 });
 

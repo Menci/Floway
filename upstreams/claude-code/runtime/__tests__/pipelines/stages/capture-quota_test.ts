@@ -3,19 +3,20 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { claudeCodeCaptureQuotaStage } from '../../../src/pipelines/stages/capture-quota.ts';
 import {
   compose,
+  createStream,
   defineTerminal,
-  err,
-  ok,
   required,
   type HttpHeaders,
-  type Result,
 } from '@floway-dev/pipeline';
 import { runPipeline } from '@floway-dev/test-utils';
 import {
+  operationOk,
+  protocolOpSpaces,
+  rawError,
   toUpstreamSnapshot,
+  transportError,
   upstreamSpace,
-  type HttpTransportFailure,
-  type OutboundHttpFramedResponse,
+  type ProtocolOperationResult,
   type UpstreamRecord,
   type UpstreamRuntimeRepo,
 } from '@floway-dev/upstream';
@@ -63,24 +64,33 @@ const makeRecord = (state: ClaudeCodeUpstreamState): UpstreamRecord & { version:
   version: 1,
 });
 
-const makeQuotaPipeline = (framed: Result<OutboundHttpFramedResponse, HttpTransportFailure>) =>
+type AnthropicOperationResult = ProtocolOperationResult<'anthropicMessages'>;
+
+const makeQuotaPipeline = (
+  buildResponse: (scope: Parameters<typeof createStream>[0]) => AnthropicOperationResult,
+) =>
   compose({
     name: 'test:claude-code-capture-quota',
-    spaces: [upstreamSpace],
+    spaces: [upstreamSpace, protocolOpSpaces.anthropicMessages],
     request: {
       upstream: required,
       model: required,
     },
-    response: { 'outbound.http.framed': required },
+    response: { response: required },
     stages: [
       claudeCodeCaptureQuotaStage,
       defineTerminal({
-        name: 'test:emit-framed',
-        response: { 'outbound.http.framed': required<Result<OutboundHttpFramedResponse, HttpTransportFailure>>() },
-        execute: async () => ({ 'outbound.http.framed': framed }),
+        name: 'test:emit-response',
+        response: { response: required<AnthropicOperationResult>() },
+        execute: async (_req, scope) => ({ response: buildResponse(scope) }),
       }),
     ],
   });
+
+const okAnthropicResponse = (
+  headers: HttpHeaders,
+) => (scope: Parameters<typeof createStream>[0]): AnthropicOperationResult =>
+  operationOk({ status: 200, headers }, createStream(scope, () => (async function* () {})()));
 
 let currentRecord: UpstreamRecord & { version: number };
 let saveStateSpy: ReturnType<typeof vi.fn<UpstreamRuntimeRepo['upstreams']['saveState']>>;
@@ -105,21 +115,14 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('claudeCodeCaptureQuotaStage', () => {
-  test('persists quota snapshot via detach on 2xx ok and 429 error-body responses', async () => {
+  test('persists quota snapshot via detach on 2xx ok and 429 raw/protocol responses', async () => {
     expect(claudeCodeCaptureQuotaStage.name).toBe('claude-code:capture-quota');
 
     const res = await runPipeline(
-      makeQuotaPipeline(ok({
-        kind: 'ok',
-        head: {
-          status: 200,
-          headers: [
-            ['anthropic-ratelimit-unified-status', 'allowed'],
-            ['anthropic-ratelimit-unified-5h-utilization', '0.25'],
-          ] as HttpHeaders,
-        },
-        body: { kind: 'none' },
-      })),
+      makeQuotaPipeline(okAnthropicResponse([
+        ['anthropic-ratelimit-unified-status', 'allowed'],
+        ['anthropic-ratelimit-unified-5h-utilization', '0.25'],
+      ])),
       {
         upstream: toUpstreamSnapshot(currentRecord),
         model: sonnetModel,
@@ -132,17 +135,16 @@ describe('claudeCodeCaptureQuotaStage', () => {
     expect(currentState().accounts[0].quotaSnapshot?.data.status).toBe('allowed');
 
     const res429 = await runPipeline(
-      makeQuotaPipeline(ok({
-        kind: 'error-body',
-        head: {
+      makeQuotaPipeline(() => rawError(
+        {
           status: 429,
           headers: [
             ['anthropic-ratelimit-unified-status', 'rejected'],
             ['anthropic-ratelimit-unified-5h-utilization', '1.0'],
           ] as HttpHeaders,
         },
-        body: { kind: 'text', text: 'rate limited' },
-      })),
+        { kind: 'text', text: 'rate limited' },
+      )),
       {
         upstream: toUpstreamSnapshot(currentRecord),
         model: sonnetModel,
@@ -154,37 +156,15 @@ describe('claudeCodeCaptureQuotaStage', () => {
     expect(currentState().accounts[0].quotaSnapshot?.data.status).toBe('rejected');
   });
 
-  test('skips detach on headerless 200, 401/500 responses, body-error outcomes, and transport failures', async () => {
-    for (const framed of [
-      ok<OutboundHttpFramedResponse>({
-        kind: 'ok',
-        head: { status: 200, headers: [['content-type', 'text/event-stream']] as HttpHeaders },
-        body: { kind: 'none' },
-      }),
-      ok<OutboundHttpFramedResponse>({
-        kind: 'error-body',
-        head: { status: 401, headers: [['anthropic-ratelimit-unified-status', 'allowed']] as HttpHeaders },
-        body: { kind: 'none' },
-      }),
-      ok<OutboundHttpFramedResponse>({
-        kind: 'error-body',
-        head: { status: 500, headers: [['anthropic-ratelimit-unified-status', 'allowed']] as HttpHeaders },
-        body: { kind: 'none' },
-      }),
-      ok<OutboundHttpFramedResponse>({
-        kind: 'body-error',
-        head: { status: 200, headers: [['anthropic-ratelimit-unified-status', 'allowed']] as HttpHeaders },
-        error: { kind: 'transport', error: new Error('truncated body') },
-      }),
-      ok<OutboundHttpFramedResponse>({
-        kind: 'body-error',
-        head: { status: 429, headers: [['anthropic-ratelimit-unified-status', 'rejected']] as HttpHeaders },
-        error: { kind: 'transport', error: new Error('truncated body') },
-      }),
-      err<HttpTransportFailure>({ kind: 'transport' as const, error: new Error('reset') }),
-    ]) {
+  test('skips detach on headerless 200, 401/500 responses, and transport/aborted failures', async () => {
+    for (const buildResponse of [
+      okAnthropicResponse([['content-type', 'text/event-stream']]),
+      () => rawError({ status: 401, headers: [['anthropic-ratelimit-unified-status', 'allowed']] as HttpHeaders }, { kind: 'none' }),
+      () => rawError({ status: 500, headers: [['anthropic-ratelimit-unified-status', 'allowed']] as HttpHeaders }, { kind: 'none' }),
+      () => transportError(new Error('truncated body'), { status: 429, headers: [['anthropic-ratelimit-unified-status', 'rejected']] as HttpHeaders }),
+    ] as Array<(scope: Parameters<typeof createStream>[0]) => AnthropicOperationResult>) {
       const res = await runPipeline(
-        makeQuotaPipeline(framed),
+        makeQuotaPipeline(buildResponse),
         {
           upstream: toUpstreamSnapshot(currentRecord),
           model: sonnetModel,
@@ -201,14 +181,9 @@ describe('claudeCodeCaptureQuotaStage', () => {
     saveStateSpy.mockRejectedValueOnce(new Error('D1 quota write conflict'));
 
     const res = await runPipeline(
-      makeQuotaPipeline(ok({
-        kind: 'ok',
-        head: {
-          status: 200,
-          headers: [['anthropic-ratelimit-unified-status', 'allowed']] as HttpHeaders,
-        },
-        body: { kind: 'none' },
-      })),
+      makeQuotaPipeline(okAnthropicResponse([
+        ['anthropic-ratelimit-unified-status', 'allowed'],
+      ])),
       {
         upstream: toUpstreamSnapshot(currentRecord),
         model: sonnetModel,

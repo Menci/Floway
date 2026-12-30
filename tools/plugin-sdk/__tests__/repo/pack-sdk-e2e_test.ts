@@ -510,7 +510,79 @@ describe('packSdkDistribution end-to-end workflow', () => {
         `file:./.floway/${packed3.meta.filename}`,
       );
 
-      expect(serverRequests).toContain('POST /api/plugins/validate');
+      const cronDir = join(pluginDir, 'cron-plugin');
+      mkdirSync(join(cronDir, 'src/server'), { recursive: true });
+      writeFileSync(
+        join(cronDir, 'tsconfig.json'),
+        JSON.stringify({
+          extends: '@floway-dev/plugin-sdk/tsconfig.json',
+          include: ['floway.plugin.ts', 'src'],
+        }, null, 2),
+        'utf8',
+      );
+      writeFileSync(
+        join(cronDir, 'floway.plugin.ts'),
+        [
+          "import { defineFlowayPlugin } from '@floway-dev/plugin-sdk';",
+          '',
+          'export default defineFlowayPlugin({',
+          "  id: 'acme.snapshot-cron',",
+          "  name: 'Acme Snapshot Cron',",
+          "  version: '0.1.0',",
+          "  description: 'Rolls up pending KV events into JSON digests.',",
+          '  contributions: {',
+          '    scheduledJobs: [',
+          "      { id: 'acme.snapshot-cron:rollup-digest', intervalMs: 600_000 },",
+          '    ],',
+          '  },',
+          "  server: { entry: './src/server/index.ts' },",
+          '});',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+      writeFileSync(
+        join(cronDir, 'src/server/index.ts'),
+        [
+          "import { z } from 'zod';",
+          "import type { ScheduledJobRunContext, ServerPluginContext } from '@floway-dev/plugin-sdk';",
+          '',
+          'const eventSchema = z.object({ weight: z.number().finite() });',
+          '',
+          'const runRollup = async (runCtx: ScheduledJobRunContext): Promise<void> => {',
+          '  if (runCtx.signal.aborted) return;',
+          "  const { items: entries } = await runCtx.kv.list({ prefix: 'pending:' });",
+          '  let totalWeight = 0;',
+          '  for (const entry of entries) {',
+          '    const parsed = eventSchema.safeParse(entry.value);',
+          '    if (parsed.success) totalWeight += parsed.data.weight;',
+          '    await runCtx.kv.delete(entry.key);',
+          '  }',
+          "  const runs = await runCtx.kv.increment('stats:runs', 1);",
+          "  await runCtx.files.put('digests/latest.json', JSON.stringify({",
+          '    pluginId: runCtx.pluginId,',
+          '    runs,',
+          '    totalWeight,',
+          '    location: runCtx.runtimeLocation,',
+          "  }), { contentType: 'application/json', ttlMs: 86_400_000 });",
+          '};',
+          '',
+          'export const setup = (ctx: ServerPluginContext): void => {',
+          "  ctx.registerScheduledJob('acme.snapshot-cron:rollup-digest', runRollup);",
+          '};',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+
+      await run('pnpm', ['exec', 'tsc', '-p', 'cron-plugin/tsconfig.json', '--noEmit']);
+      await run('pnpm', ['exec', 'floway-plugin', 'build', '--config', 'cron-plugin/floway.plugin.ts', '--out', 'cron-plugin/dist']);
+      const cronArchive = 'cron-plugin/dist/acme.snapshot-cron-0.1.0.flwplg';
+      await run('pnpm', ['exec', 'floway-plugin', 'check', cronArchive]);
+      const cronDryRun = await run('pnpm', ['exec', 'floway-plugin', 'upload', cronArchive, '--dry-run']);
+      expect(cronDryRun.stdout).toContain('acme.snapshot-cron');
+
+      expect(serverRequests.filter(req => req === 'POST /api/plugins/validate')).toHaveLength(2);
       expect(serverRequests.filter(req => req === 'POST /api/plugins')).toHaveLength(2);
     } finally {
       await new Promise<void>(resolveClose => server.close(() => resolveClose()));

@@ -38,7 +38,7 @@ test('dashboard navigation refreshes capability fields from auth/me without eage
     throw new Error(`Unexpected dashboard layout fetch: ${pathname}`);
   }));
 
-  await clientLoader();
+  await clientLoader({ request: new Request('http://localhost/dashboard/providers/upstreams') } as never);
   expect(useAuthStore.getState().session?.user.canViewUpstreams).toBe(true);
   expect(requestedPaths).toEqual(['/auth/me']);
 });

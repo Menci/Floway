@@ -38,10 +38,10 @@ initGatewayRuntimeBindingsResolver(c => {
   return bindings;
 });
 
-// Lazy post-auth kind-scoped activation with bounded LRU caches keeps Workers
+// Lazy lease-scoped activation with bounded LRU caches keeps Workers
 // isolates well within the 128 MB per-isolate memory limit.
 // https://developers.cloudflare.com/workers/platform/limits/#memory
-const { app, pluginManager } = createApp({
+const { app, pluginManager, createPluginScheduledJobExecutor } = createApp({
   pluginManagerOptions: {
     activationMode: 'lazy',
     maxActiveServerPlugins: 3,
@@ -74,9 +74,13 @@ export default {
     initRepo(repo);
     const withPluginLease: WithPluginLease = (requirements, fn) =>
       pluginManager.withPluginLease(requirements, () => ({ repo, fileStore }), fn);
+    const executePluginScheduledJob = createPluginScheduledJobExecutor({ repo, fileStore });
     ctx.waitUntil((async () => {
       const runtimeLocation = await resolveScheduledRuntimeLocation();
-      await runScheduledMaintenance(runtimeLocation, promise => ctx.waitUntil(promise), withPluginLease);
+      await runScheduledMaintenance(runtimeLocation, promise => ctx.waitUntil(promise), {
+        withPluginLease,
+        executePluginScheduledJob,
+      });
     })());
   },
 };

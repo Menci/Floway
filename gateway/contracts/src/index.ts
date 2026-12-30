@@ -193,9 +193,16 @@ export {
 } from './public-origin.ts';
 export {
   hasOpenIdScope,
+  SINGLE_SIGN_ON_ERROR_PARAM,
   SINGLE_SIGN_ON_PROVIDER_NAME_MAX_LENGTH,
   SINGLE_SIGN_ON_SESSION_MAX_HOURS,
 } from './single-sign-on.ts';
+export {
+  MAX_RETURN_TO_BYTES,
+  parseReturnTo,
+  RETURN_TO_PARAM,
+  signInPath,
+} from './sign-in-redirect.ts';
 export type { UpstreamMetricRecord } from './upstream-metric-types.ts';
 export {
   type DisplayUsageByUserRecord,

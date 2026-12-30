@@ -96,6 +96,8 @@ export {
   type PluginModule,
   type PluginOverallStatus,
   type PluginRuntimeReport,
+  type PluginScheduledJobContribution,
+  type PluginScheduledJobHandler,
   type PluginSdkMeta,
   type PluginServerContext,
   type PluginServerStatus,
@@ -106,6 +108,7 @@ export {
   type PluginUpstreamContribution,
   type PluginUsageRef,
   type PluginWebStatus,
+  type ScheduledJobRunContext,
 } from '@floway-dev/gateway-plugins-shared';
 export type {
   CustomAuthStyle,
