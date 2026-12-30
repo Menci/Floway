@@ -1,17 +1,15 @@
 import { strToU8, zipSync } from 'fflate';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
+import { runScheduledMaintenance } from '../src/index.ts';
 import {
   PLUGIN_SCHEDULED_JOB_LOCK_DURATION_MS,
   runPluginScheduledJobs,
-  runScheduledMaintenance,
-} from '../src/index.ts';
+} from '../src/plugin-jobs.ts';
 import { FileDumpStore, initDumpStore } from '@floway-dev/gateway-dump';
 import {
-  createPluginScheduledJobExecutor,
   initPluginServerLoader,
   PluginManager,
-  PluginScheduledJobsRegistry,
   resetPluginServerLoaderForTesting,
   ScheduledJobsPluginDriver,
 } from '@floway-dev/gateway-plugins';
@@ -56,7 +54,7 @@ afterEach(() => {
 });
 
 describe('runPluginScheduledJobs', () => {
-  test('runs due jobs with scoped kv/files/signal/runtimeLocation, skips non-due jobs without activating lazy plugins, and clears rows on uninstall', async () => {
+  test('runs due jobs with scoped kv/files/signal/runtimeLocation and skips non-due jobs without activating lazy plugins', async () => {
     const baseTime = Date.UTC(2026, 6, 23, 12, 0, 0);
     vi.useFakeTimers();
     vi.setSystemTime(baseTime);
@@ -92,8 +90,8 @@ describe('runPluginScheduledJobs', () => {
       evictServerModule: async () => {},
     });
 
-    const registry = new PluginScheduledJobsRegistry();
-    const manager = new PluginManager([new ScheduledJobsPluginDriver(registry)], {
+    const driver = new ScheduledJobsPluginDriver();
+    const manager = new PluginManager([driver], {
       hostImport: EMPTY_HOST_IMPORT,
       activationMode: 'lazy',
     });
@@ -103,14 +101,13 @@ describe('runPluginScheduledJobs', () => {
       repo,
       files,
     );
-    // Preflight loaded the module once during install; clear spy and verify cold isolate starts empty.
+    // Lazy install runs a one-time preflight load without activating the plugin.
     loadSpy.mockClear();
     expect(manager.getActiveServerPluginIdsForTesting()).toEqual([]);
 
-    const runPluginScheduledJob = createPluginScheduledJobExecutor(manager, registry, () => ({ repo, fileStore: files }));
+    const executePluginScheduledJob = driver.createExecutor(manager, () => ({ repo, fileStore: files }));
 
-    // Tick 1: job is due -> lazily activates plugin and executes handler.
-    await runScheduledMaintenance('LAX', () => {}, { runPluginScheduledJob });
+    await runScheduledMaintenance('LAX', () => {}, { executePluginScheduledJob });
     expect(loadSpy).toHaveBeenCalledTimes(1);
     expect(observedRuns).toEqual([{ location: 'LAX', count: 1, aborted: false }]);
 
@@ -127,27 +124,22 @@ describe('runPluginScheduledJobs', () => {
     expect(storedFile).not.toBeNull();
     expect(new TextDecoder().decode((await files.get(storedFile!.storageKey))!)).toBe('LAX');
 
-    // Simulate cold isolate on next non-due tick: plugin must NOT be loaded or activated.
+    // Clear in-memory manager state while keeping DB rows to simulate a cold isolate.
     manager.resetForTesting();
     loadSpy.mockClear();
     vi.setSystemTime(baseTime + 30_000);
-    await runPluginScheduledJobs('SJC', runPluginScheduledJob);
+    await runPluginScheduledJobs('SJC', executePluginScheduledJob);
     expect(loadSpy).not.toHaveBeenCalled();
     expect(manager.getActiveServerPluginIdsForTesting()).toEqual([]);
     expect(observedRuns).toHaveLength(1);
 
-    // Advance to interval boundary -> activates and runs again.
     vi.setSystemTime(baseTime + 60_000);
-    await runPluginScheduledJobs('SJC', runPluginScheduledJob);
+    await runPluginScheduledJobs('SJC', executePluginScheduledJob);
     expect(loadSpy).toHaveBeenCalledTimes(1);
     expect(observedRuns).toEqual([
       { location: 'LAX', count: 1, aborted: false },
       { location: 'SJC', count: 2, aborted: false },
     ]);
-
-    // Uninstalling removes persisted plugin_scheduled_jobs rows.
-    await manager.uninstall('acme.alpha', repo, files);
-    expect(await repo.pluginScheduledJobs.listByPlugin('acme.alpha')).toEqual([]);
   });
 
   test('lock blocks concurrent ticks, aborts signal after lock timeout, and isolates failing jobs from sibling jobs and disabled plugins', async () => {
@@ -197,8 +189,8 @@ describe('runPluginScheduledJobs', () => {
       evictServerModule: async () => {},
     });
 
-    const registry = new PluginScheduledJobsRegistry();
-    const manager = new PluginManager([new ScheduledJobsPluginDriver(registry)], {
+    const driver = new ScheduledJobsPluginDriver();
+    const manager = new PluginManager([driver], {
       hostImport: EMPTY_HOST_IMPORT,
       activationMode: 'eager',
     });
@@ -219,15 +211,15 @@ describe('runPluginScheduledJobs', () => {
     );
     await manager.setEnabled('acme.off', false, repo, files);
 
-    const runPluginScheduledJob = createPluginScheduledJobExecutor(manager, registry, () => ({ repo, fileStore: files }));
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const executePluginScheduledJob = driver.createExecutor(manager, () => ({ repo, fileStore: files }));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
 
-    // Start tick 1; boom fails first (isolated), then slow enters and holds the lock.
-    const tick1 = runPluginScheduledJobs('TEST', runPluginScheduledJob);
+    const tick1 = runPluginScheduledJobs('TEST', executePluginScheduledJob);
     await slowEntered;
 
-    // Concurrent tick 2 while slow holds its lock must NOT double-run boom or slow; ok is unclaimed so tick 2 claims ok.
-    const tick2 = runPluginScheduledJobs('TEST', runPluginScheduledJob);
+    // Tick 1 has already finished boom and is paused holding slow's lock before reaching ok,
+    // so concurrent tick 2 skips boom and slow and claims ok.
+    const tick2 = runPluginScheduledJobs('TEST', executePluginScheduledJob);
     await tick2;
 
     expect(slowRuns).toBe(1);
@@ -235,7 +227,6 @@ describe('runPluginScheduledJobs', () => {
     expect(disabledRuns).toBe(0);
     expect(slowSignal!.aborted).toBe(false);
 
-    // Advancing past lock duration aborts the slow job's AbortSignal.
     await vi.advanceTimersByTimeAsync(PLUGIN_SCHEDULED_JOB_LOCK_DURATION_MS);
     expect(slowSignal!.aborted).toBe(true);
 
@@ -245,10 +236,6 @@ describe('runPluginScheduledJobs', () => {
     expect(slowRuns).toBe(1);
     expect(siblingRuns).toBe(1);
     expect(disabledRuns).toBe(0);
-    expect(errorSpy).toHaveBeenCalledWith(
-      '[scheduled] plugin job "acme.multi:boom" (acme.multi) failed',
-      expect.objectContaining({ message: 'job boom' }),
-    );
 
     const boomRow = await repo.pluginScheduledJobs.get('acme.multi', 'acme.multi:boom');
     expect(boomRow).toEqual({

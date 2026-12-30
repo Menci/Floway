@@ -48,6 +48,15 @@ export interface PluginContributionDriver<TRepo = Repo> {
   ): ContributionSetupSession;
   deactivate(pluginId: string): boolean;
   commitChanges(): void;
+  onPluginUpdated?(
+    pluginId: string,
+    nextManifest: PluginManifest,
+    repo: TRepo,
+  ): Promise<void>;
+  onPluginUninstalled?(
+    pluginId: string,
+    repo: TRepo,
+  ): Promise<void>;
   resolveMatchingPluginIds(
     records: readonly PluginManifestEntry[],
     repo: TRepo,

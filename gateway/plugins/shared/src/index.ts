@@ -37,7 +37,6 @@ export {
   PLUGIN_MANIFEST_SCHEMA_VERSION,
   pluginManifestSchema,
   pluginMetadataFields,
-  pluginScheduledJobContributionSchema,
   pluginUpstreamContributionSchema,
   readUnsupportedManifestSchemaVersion,
   validatePluginContributionsOwnership,

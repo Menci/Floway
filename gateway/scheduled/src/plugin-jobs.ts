@@ -1,10 +1,7 @@
 import {
-  createPluginFileStore,
-  createPluginKvStore,
   parseStoredManifest,
   type PluginScheduledJobExecutor,
 } from '@floway-dev/gateway-plugins';
-import type { PluginScheduledJobContext } from '@floway-dev/gateway-plugins-shared';
 import { getRepo } from '@floway-dev/gateway-repo';
 
 export const PLUGIN_SCHEDULED_JOB_LOCK_DURATION_MS = 5 * 60 * 1000;
@@ -32,9 +29,8 @@ export const runPluginScheduledJobs = async (
   for (const record of plugins) {
     if (!record.enabled || record.archiveIncompatible) continue;
     const { manifest } = parseStoredManifest(record.manifestJson);
-    if (manifest?.server === undefined) continue;
-    const jobs = manifest.contributions.scheduledJobs;
-    if (jobs === undefined || jobs.length === 0) continue;
+    const jobs = manifest?.contributions.scheduledJobs;
+    if (jobs === undefined) continue;
 
     for (const job of jobs) {
       const claimNowMs = Date.now();
@@ -58,16 +54,12 @@ export const runPluginScheduledJobs = async (
       }, PLUGIN_SCHEDULED_JOB_LOCK_DURATION_MS);
       unrefTimer(timer);
 
-      const jobCtx: PluginScheduledJobContext = {
-        signal: controller.signal,
-        runtimeLocation,
-        kv: createPluginKvStore(record.id),
-        files: createPluginFileStore(record.id),
-      };
-
       let jobError: string | null = null;
       try {
-        await executeJob(record.id, job.id, jobCtx);
+        await executeJob(record.id, job.id, {
+          signal: controller.signal,
+          runtimeLocation,
+        });
       } catch (err) {
         jobError = formatJobError(err);
         console.error(`[scheduled] plugin job "${job.id}" (${record.id}) failed`, err);

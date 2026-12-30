@@ -92,10 +92,6 @@ export class SqlPluginScheduledJobsRepo implements PluginScheduledJobsRepo {
   }
 
   async deleteStaleJobs(pluginId: string, activeJobIds: readonly string[]): Promise<void> {
-    if (activeJobIds.length === 0) {
-      await this.deleteAllForPlugin(pluginId);
-      return;
-    }
     await this.db
       .prepare(
         `DELETE FROM plugin_scheduled_jobs

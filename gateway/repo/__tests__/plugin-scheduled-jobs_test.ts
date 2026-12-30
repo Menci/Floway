@@ -12,7 +12,6 @@ const runSharedContract = (label: string, createRepo: () => Promise<Repo>) => {
 
       expect(await repo.pluginScheduledJobs.get('plugin.a', 'plugin.a:sync')).toBeNull();
 
-      // Initial claim creates row with locked_until set and last_run_at null.
       expect(await repo.pluginScheduledJobs.tryClaim('plugin.a', 'plugin.a:sync', 10_000, 20_000, 60_000)).toBe(true);
       expect(await repo.pluginScheduledJobs.get('plugin.a', 'plugin.a:sync')).toEqual({
         pluginId: 'plugin.a',
@@ -22,10 +21,8 @@ const runSharedContract = (label: string, createRepo: () => Promise<Repo>) => {
         lastError: null,
       });
 
-      // Active lock blocks concurrent claims before lock expiry.
       expect(await repo.pluginScheduledJobs.tryClaim('plugin.a', 'plugin.a:sync', 19_999, 29_999, 60_000)).toBe(false);
 
-      // Expired lock recovers cleanly at locked_until === nowMs.
       expect(await repo.pluginScheduledJobs.tryClaim('plugin.a', 'plugin.a:sync', 20_000, 30_000, 60_000)).toBe(true);
       expect(await repo.pluginScheduledJobs.get('plugin.a', 'plugin.a:sync')).toEqual({
         pluginId: 'plugin.a',
@@ -35,7 +32,6 @@ const runSharedContract = (label: string, createRepo: () => Promise<Repo>) => {
         lastError: null,
       });
 
-      // markFinished records error, advances lastRunAt, and releases lock.
       await repo.pluginScheduledJobs.markFinished('plugin.a', 'plugin.a:sync', 20_500, 'upstream 503');
       expect(await repo.pluginScheduledJobs.get('plugin.a', 'plugin.a:sync')).toEqual({
         pluginId: 'plugin.a',
@@ -45,10 +41,8 @@ const runSharedContract = (label: string, createRepo: () => Promise<Repo>) => {
         lastError: 'upstream 503',
       });
 
-      // Not due until intervalMs has elapsed since lastRunAt.
       expect(await repo.pluginScheduledJobs.tryClaim('plugin.a', 'plugin.a:sync', 80_499, 90_499, 60_000)).toBe(false);
 
-      // Due at exact boundary (lastRunAt <= nowMs - intervalMs); previous lastError stays visible until markFinished.
       expect(await repo.pluginScheduledJobs.tryClaim('plugin.a', 'plugin.a:sync', 80_500, 90_500, 60_000)).toBe(true);
       expect(await repo.pluginScheduledJobs.get('plugin.a', 'plugin.a:sync')).toEqual({
         pluginId: 'plugin.a',
@@ -58,7 +52,6 @@ const runSharedContract = (label: string, createRepo: () => Promise<Repo>) => {
         lastError: 'upstream 503',
       });
 
-      // Subsequent success clears lastError.
       await repo.pluginScheduledJobs.markFinished('plugin.a', 'plugin.a:sync', 80_750, null);
       expect(await repo.pluginScheduledJobs.get('plugin.a', 'plugin.a:sync')).toEqual({
         pluginId: 'plugin.a',
@@ -68,7 +61,6 @@ const runSharedContract = (label: string, createRepo: () => Promise<Repo>) => {
         lastError: null,
       });
 
-      // markFinished does not resurrect deleted or non-existent rows.
       await repo.pluginScheduledJobs.markFinished('plugin.a', 'plugin.a:missing', 90_000, null);
       expect(await repo.pluginScheduledJobs.get('plugin.a', 'plugin.a:missing')).toBeNull();
     });

@@ -6,58 +6,26 @@ import type {
   PluginManifestEntry,
 } from './contribution-driver.ts';
 import type { PluginManager } from './manager.ts';
+import { createPluginFileStore, createPluginKvStore } from './storage.ts';
 import type {
   PluginDiagnosticItem,
   PluginManifest,
-  PluginScheduledJobContext,
   PluginScheduledJobHandler,
   PluginUsageRef,
 } from '@floway-dev/gateway-plugins-shared';
 import type { Repo } from '@floway-dev/gateway-repo';
 import type { FileStore } from '@floway-dev/platform';
 
+export interface PluginScheduledJobInvocation {
+  readonly signal: AbortSignal;
+  readonly runtimeLocation: string | null;
+}
+
 export type PluginScheduledJobExecutor = (
   pluginId: string,
   jobId: string,
-  ctx: PluginScheduledJobContext,
+  invocation: PluginScheduledJobInvocation,
 ) => Promise<void>;
-
-export class PluginScheduledJobsRegistry {
-  private readonly jobsByPlugin = new Map<string, Map<string, PluginScheduledJobHandler>>();
-
-  setPluginJobs(
-    pluginId: string,
-    jobs: ReadonlyMap<string, PluginScheduledJobHandler>,
-  ): boolean {
-    if (jobs.size === 0) {
-      return this.clearPlugin(pluginId);
-    }
-
-    const previous = this.jobsByPlugin.get(pluginId);
-    if (
-      previous !== undefined
-      && previous.size === jobs.size
-      && [...jobs.entries()].every(([jobId, handler]) => previous.get(jobId) === handler)
-    ) {
-      return false;
-    }
-
-    this.jobsByPlugin.set(pluginId, new Map(jobs));
-    return true;
-  }
-
-  clearPlugin(pluginId: string): boolean {
-    return this.jobsByPlugin.delete(pluginId);
-  }
-
-  get(pluginId: string, jobId: string): PluginScheduledJobHandler | null {
-    return this.jobsByPlugin.get(pluginId)?.get(jobId) ?? null;
-  }
-
-  listJobIds(pluginId: string): readonly string[] {
-    return [...(this.jobsByPlugin.get(pluginId)?.keys() ?? [])];
-  }
-}
 
 interface RawScheduledJobRegistration {
   readonly id: unknown;
@@ -143,10 +111,9 @@ const stagePluginScheduledJobs = (
   };
 };
 
-export class ScheduledJobsPluginDriver implements PluginContributionDriver<unknown> {
+export class ScheduledJobsPluginDriver implements PluginContributionDriver<Pick<Repo, 'pluginScheduledJobs'>> {
   readonly type = 'scheduledJobs' as const;
-
-  constructor(private readonly registry: PluginScheduledJobsRegistry) {}
+  private readonly jobsByPlugin = new Map<string, Map<string, PluginScheduledJobHandler>>();
 
   inspectUsage(
     manifests: ReadonlyMap<string, PluginManifest>,
@@ -164,7 +131,6 @@ export class ScheduledJobsPluginDriver implements PluginContributionDriver<unkno
 
   createSetupSession(pluginId: string, manifest: PluginManifest): ContributionSetupSession {
     const registrations: RawScheduledJobRegistration[] = [];
-    const registry = this.registry;
 
     return {
       attachContext(ctx) {
@@ -182,9 +148,9 @@ export class ScheduledJobsPluginDriver implements PluginContributionDriver<unkno
           diagnostics: staged.diagnostics,
         };
       },
-      activate(): ContributionActivationSummary {
+      activate: (): ContributionActivationSummary => {
         const staged = stagePluginScheduledJobs(pluginId, manifest, registrations);
-        const overlayChanged = registry.setPluginJobs(pluginId, staged.healthyJobs);
+        const overlayChanged = this.setPluginJobs(pluginId, staged.healthyJobs);
         return {
           hasDeclaredContributions: staged.declaredCount > 0,
           hasActiveContributions: staged.healthyJobs.size > 0,
@@ -197,14 +163,30 @@ export class ScheduledJobsPluginDriver implements PluginContributionDriver<unkno
   }
 
   deactivate(pluginId: string): boolean {
-    return this.registry.clearPlugin(pluginId);
+    return this.jobsByPlugin.delete(pluginId);
   }
 
   commitChanges(): void {}
 
+  async onPluginUpdated(
+    pluginId: string,
+    nextManifest: PluginManifest,
+    repo: Pick<Repo, 'pluginScheduledJobs'>,
+  ): Promise<void> {
+    const nextJobIds = (nextManifest.contributions.scheduledJobs ?? []).map(job => job.id);
+    await repo.pluginScheduledJobs.deleteStaleJobs(pluginId, nextJobIds);
+  }
+
+  async onPluginUninstalled(
+    pluginId: string,
+    repo: Pick<Repo, 'pluginScheduledJobs'>,
+  ): Promise<void> {
+    await repo.pluginScheduledJobs.deleteAllForPlugin(pluginId);
+  }
+
   resolveMatchingPluginIds(
     records: readonly PluginManifestEntry[],
-    _repo: unknown,
+    _repo: Pick<Repo, 'pluginScheduledJobs'>,
     requirements?: Readonly<Record<string, readonly string[]>>,
   ): Promise<readonly string[]> {
     const requested = requirements?.[this.type];
@@ -222,25 +204,45 @@ export class ScheduledJobsPluginDriver implements PluginContributionDriver<unkno
     }
     return Promise.resolve(matching);
   }
-}
 
-export const createPluginScheduledJobExecutor = (
-  pluginManager: PluginManager,
-  registry: PluginScheduledJobsRegistry,
-  resolveBindings: () => { readonly repo: Repo; readonly fileStore: FileStore },
-): PluginScheduledJobExecutor =>
-  async (pluginId, jobId, ctx) => {
-    await pluginManager.withPluginLease(
-      { scheduledJobs: [jobId] },
-      resolveBindings,
-      async () => {
-        const handler = registry.get(pluginId, jobId);
-        if (handler === null) {
-          throw new Error(
-            `Scheduled job "${jobId}" for plugin "${pluginId}" is not registered on the active server runtime`,
-          );
-        }
-        await handler(ctx);
-      },
-    );
-  };
+  createExecutor(
+    pluginManager: PluginManager,
+    resolveBindings: () => { readonly repo: Repo; readonly fileStore: FileStore },
+  ): PluginScheduledJobExecutor {
+    return async (pluginId, jobId, invocation) => {
+      await pluginManager.withPluginLease(
+        { [this.type]: [jobId] },
+        resolveBindings,
+        async () => {
+          const handler = this.jobsByPlugin.get(pluginId)?.get(jobId) ?? null;
+          if (handler === null) {
+            throw new Error(
+              `Scheduled job "${jobId}" for plugin "${pluginId}" is not registered on the active server runtime`,
+            );
+          }
+          await handler({
+            signal: invocation.signal,
+            runtimeLocation: invocation.runtimeLocation,
+            kv: createPluginKvStore(pluginId),
+            files: createPluginFileStore(pluginId),
+          });
+        },
+      );
+    };
+  }
+
+  getHandlerForTesting(pluginId: string, jobId: string): PluginScheduledJobHandler | null {
+    return this.jobsByPlugin.get(pluginId)?.get(jobId) ?? null;
+  }
+
+  private setPluginJobs(
+    pluginId: string,
+    jobs: ReadonlyMap<string, PluginScheduledJobHandler>,
+  ): boolean {
+    if (jobs.size === 0) {
+      return this.jobsByPlugin.delete(pluginId);
+    }
+    this.jobsByPlugin.set(pluginId, new Map(jobs));
+    return true;
+  }
+}

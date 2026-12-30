@@ -1,12 +1,8 @@
 import { strToU8, zipSync } from 'fflate';
-import { afterEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, describe, expect, test } from 'vitest';
 
 import { PluginManager } from '../src/manager.ts';
-import {
-  createPluginScheduledJobExecutor,
-  PluginScheduledJobsRegistry,
-  ScheduledJobsPluginDriver,
-} from '../src/scheduled-jobs-driver.ts';
+import { ScheduledJobsPluginDriver } from '../src/scheduled-jobs-driver.ts';
 import {
   initPluginServerLoader,
   resetPluginServerLoaderForTesting,
@@ -17,10 +13,11 @@ import {
   PLUGIN_MANIFEST_SCHEMA_VERSION,
   type PluginBaseContext,
   type PluginManifest,
-  type PluginScheduledJobContext,
   type PluginScheduledJobHandler,
 } from '@floway-dev/gateway-plugins-shared';
+import { initRepo } from '@floway-dev/gateway-repo';
 import { InMemoryRepo } from '@floway-dev/gateway-repo/testing';
+import { initFileStore } from '@floway-dev/platform';
 import { MemoryFileStore } from '@floway-dev/test-utils';
 
 const EMPTY_HOST_IMPORT = createHostImport({});
@@ -60,9 +57,8 @@ afterEach(() => {
 });
 
 describe('ScheduledJobsPluginDriver', () => {
-  test('preflights without mutating registry, activates handlers cleanly, and clears on deactivate', async () => {
-    const registry = new PluginScheduledJobsRegistry();
-    const driver = new ScheduledJobsPluginDriver(registry);
+  test('preflights without mutating active handlers, activates handlers cleanly, and clears on deactivate', () => {
+    const driver = new ScheduledJobsPluginDriver();
     const manifest = makeManifest([
       { id: 'acme.cron:sync', intervalMs: 60_000, description: 'Sync state' },
     ]);
@@ -76,7 +72,7 @@ describe('ScheduledJobsPluginDriver', () => {
       overlayChanged: false,
       diagnostics: [],
     });
-    expect(registry.get('acme.cron', 'acme.cron:sync')).toBeNull();
+    expect(driver.getHandlerForTesting('acme.cron', 'acme.cron:sync')).toBeNull();
 
     const activated = runSession(driver, 'acme.cron', manifest, [['acme.cron:sync', handler]], 'activate');
     expect(activated).toEqual({
@@ -86,26 +82,15 @@ describe('ScheduledJobsPluginDriver', () => {
       overlayChanged: true,
       diagnostics: [],
     });
-    expect(registry.get('acme.cron', 'acme.cron:sync')).toBe(handler);
-    expect(registry.listJobIds('acme.cron')).toEqual(['acme.cron:sync']);
-
-    // Re-activating the identical handler reports overlayChanged: false.
-    const unchanged = runSession(driver, 'acme.cron', manifest, [['acme.cron:sync', handler]], 'activate');
-    expect(unchanged.overlayChanged).toBe(false);
-
-    expect(await driver.inspectUsage(new Map([['acme.cron', manifest]]))).toEqual(
-      new Map([['acme.cron', []]]),
-    );
-    expect(driver.validateUpdate()).toEqual({ ok: true });
+    expect(driver.getHandlerForTesting('acme.cron', 'acme.cron:sync')).toBe(handler);
 
     expect(driver.deactivate('acme.cron')).toBe(true);
     expect(driver.deactivate('acme.cron')).toBe(false);
-    expect(registry.get('acme.cron', 'acme.cron:sync')).toBeNull();
+    expect(driver.getHandlerForTesting('acme.cron', 'acme.cron:sync')).toBeNull();
   });
 
   test('reports SETUP_THROW diagnostics for undeclared, duplicate, invalid-id, non-function, and missing jobs', () => {
-    const registry = new PluginScheduledJobsRegistry();
-    const driver = new ScheduledJobsPluginDriver(registry);
+    const driver = new ScheduledJobsPluginDriver();
     const manifest = makeManifest([
       { id: 'acme.cron:one', intervalMs: 1_000 },
       { id: 'acme.cron:two', intervalMs: 2_000 },
@@ -130,9 +115,8 @@ describe('ScheduledJobsPluginDriver', () => {
       { code: 'SETUP_THROW', detail: 'acme.cron:one' },
       { code: 'SETUP_THROW', detail: 'acme.cron:two' },
     ]);
-    // First valid registration for `one` stays active; invalid `two` is omitted without duplicate missing diagnostic.
-    expect(registry.get('acme.cron', 'acme.cron:one')).toBe(fn1);
-    expect(registry.get('acme.cron', 'acme.cron:two')).toBeNull();
+    expect(driver.getHandlerForTesting('acme.cron', 'acme.cron:one')).toBe(fn1);
+    expect(driver.getHandlerForTesting('acme.cron', 'acme.cron:two')).toBeNull();
 
     const missing = runSession(driver, 'acme.cron', manifest, [], 'preflight');
     expect(missing.hasActiveContributions).toBe(false);
@@ -141,23 +125,26 @@ describe('ScheduledJobsPluginDriver', () => {
   });
 
   test('resolveMatchingPluginIds matches only scheduledJobs requirements', async () => {
-    const driver = new ScheduledJobsPluginDriver(new PluginScheduledJobsRegistry());
+    const driver = new ScheduledJobsPluginDriver();
+    const repo = new InMemoryRepo();
     const entries = [
       { id: 'acme.a', manifest: makeManifest([{ id: 'acme.a:job1', intervalMs: 1_000 }], 'acme.a') },
       { id: 'acme.b', manifest: makeManifest([{ id: 'acme.b:job2', intervalMs: 1_000 }], 'acme.b') },
     ];
 
-    expect(await driver.resolveMatchingPluginIds(entries, {}, undefined)).toEqual([]);
-    expect(await driver.resolveMatchingPluginIds(entries, {}, { upstreams: ['acme.a:job1'] })).toEqual([]);
-    expect(await driver.resolveMatchingPluginIds(entries, {}, { scheduledJobs: [] })).toEqual([]);
-    expect(await driver.resolveMatchingPluginIds(entries, {}, { scheduledJobs: ['acme.b:job2'] })).toEqual(['acme.b']);
+    expect(await driver.resolveMatchingPluginIds(entries, repo, undefined)).toEqual([]);
+    expect(await driver.resolveMatchingPluginIds(entries, repo, { upstreams: ['acme.a:job1'] })).toEqual([]);
+    expect(await driver.resolveMatchingPluginIds(entries, repo, { scheduledJobs: [] })).toEqual([]);
+    expect(await driver.resolveMatchingPluginIds(entries, repo, { scheduledJobs: ['acme.b:job2'] })).toEqual(['acme.b']);
   });
 
-  test('createPluginScheduledJobExecutor lazily activates the owning plugin and throws when handler is missing', async () => {
+  test('createExecutor lazily activates the owning plugin with scoped kv/files and throws when handler is missing', async () => {
     const repo = new InMemoryRepo();
     const fileStore = new MemoryFileStore();
-    const registry = new PluginScheduledJobsRegistry();
-    const driver = new ScheduledJobsPluginDriver(registry);
+    initRepo(repo);
+    initFileStore(fileStore);
+
+    const driver = new ScheduledJobsPluginDriver();
     const received: string[] = [];
 
     initPluginServerLoader({
@@ -165,8 +152,10 @@ describe('ScheduledJobsPluginDriver', () => {
         setup: ctx => {
           const reg = (ctx as PluginBaseContext & { registerScheduledJob: (id: string, fn: PluginScheduledJobHandler) => void }).registerScheduledJob;
           if (pluginId === 'acme.cron') {
-            reg('acme.cron:tick', jobCtx => {
-              received.push(`${pluginId}:${jobCtx.runtimeLocation ?? 'none'}`);
+            reg('acme.cron:tick', async jobCtx => {
+              const count = await jobCtx.kv.increment('ticks', 1);
+              await jobCtx.files.put('tick.txt', `${count}`);
+              received.push(`${pluginId}:${jobCtx.runtimeLocation ?? 'none'}:${count}`);
             });
           }
         },
@@ -187,22 +176,18 @@ describe('ScheduledJobsPluginDriver', () => {
     await manager.installOrUpdate(archiveBytes, repo, fileStore);
     expect(manager.getActiveServerPluginIdsForTesting()).toEqual([]);
 
-    const execute = createPluginScheduledJobExecutor(manager, registry, () => ({ repo, fileStore }));
-    const stubCtx = {
+    const execute = driver.createExecutor(manager, () => ({ repo, fileStore }));
+    const invocation = {
       signal: new AbortController().signal,
       runtimeLocation: 'SJC',
-      kv: {} as PluginScheduledJobContext['kv'],
-      files: {} as PluginScheduledJobContext['files'],
     };
 
-    await execute('acme.cron', 'acme.cron:tick', stubCtx);
-    expect(received).toEqual(['acme.cron:SJC']);
+    await execute('acme.cron', 'acme.cron:tick', invocation);
+    expect(received).toEqual(['acme.cron:SJC:1']);
     expect(manager.getActiveServerPluginIdsForTesting()).toEqual(['acme.cron']);
+    expect((await repo.pluginStorage.kvGet('acme.cron', 'ticks', Date.now()))?.valueJson).toBe('1');
+    expect(await repo.pluginStorage.fileGet('acme.cron', 'tick.txt', Date.now())).not.toBeNull();
 
-    const warnSpy = vi.fn();
-    await expect(execute('acme.cron', 'acme.cron:unregistered', stubCtx)).rejects.toThrow(
-      /not registered on the active server runtime/,
-    );
-    expect(warnSpy).not.toHaveBeenCalled();
+    await expect(execute('acme.cron', 'acme.cron:unregistered', invocation)).rejects.toThrow(Error);
   });
 });

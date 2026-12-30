@@ -776,9 +776,6 @@ importers:
       '@floway-dev/gateway-plugins':
         specifier: workspace:*
         version: link:../plugins/runtime
-      '@floway-dev/gateway-plugins-shared':
-        specifier: workspace:*
-        version: link:../plugins/shared
       '@floway-dev/gateway-repo':
         specifier: workspace:*
         version: link:../repo
@@ -789,6 +786,9 @@ importers:
         specifier: workspace:*
         version: link:../../upstreams/core/runtime
     devDependencies:
+      '@floway-dev/gateway-plugins-shared':
+        specifier: workspace:*
+        version: link:../plugins/shared
       '@floway-dev/gateway-runtime':
         specifier: workspace:*
         version: link:../runtime

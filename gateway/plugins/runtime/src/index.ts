@@ -16,10 +16,9 @@ export {
 } from './manager.ts';
 export { parseStoredManifest } from './report.ts';
 export {
-  createPluginScheduledJobExecutor,
-  PluginScheduledJobsRegistry,
   ScheduledJobsPluginDriver,
   type PluginScheduledJobExecutor,
+  type PluginScheduledJobInvocation,
 } from './scheduled-jobs-driver.ts';
 export {
   initPluginServerLoader,
@@ -27,7 +26,3 @@ export {
   type PluginServerLoader,
   type PluginServerLoadInput,
 } from './server-loader.ts';
-export {
-  createPluginFileStore,
-  createPluginKvStore,
-} from './storage.ts';

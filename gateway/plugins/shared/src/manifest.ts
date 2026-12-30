@@ -60,7 +60,7 @@ export const pluginUpstreamContributionSchema = z.object({
   overridesBuiltin: z.boolean().exactOptional(),
 }).strict();
 
-export const pluginScheduledJobContributionSchema = z.object({
+const pluginScheduledJobContributionSchema = z.object({
   id: z.string().regex(
     PLUGIN_NAMESPACED_CONTRIBUTION_ID_PATTERN,
     'Scheduled job id must be "<pluginId>:<slug>"',

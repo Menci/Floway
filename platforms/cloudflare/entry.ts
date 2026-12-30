@@ -11,10 +11,7 @@ import { resolveScheduledRuntimeLocation } from './src/runtime-location.ts';
 import { serveCloudflareSpaFallback } from './src/spa-fallback.ts';
 import { upgradeCloudflareWebSocket } from './src/websocket.ts';
 import { createApp } from '@floway-dev/gateway';
-import {
-  createPluginScheduledJobExecutor,
-  initPluginServerLoader,
-} from '@floway-dev/gateway-plugins';
+import { initPluginServerLoader } from '@floway-dev/gateway-plugins';
 import { initRepo, SqlRepo } from '@floway-dev/gateway-repo';
 import {
   initBackgroundSchedulerResolver,
@@ -40,10 +37,11 @@ initGatewayRuntimeBindingsResolver(c => {
   return bindings;
 });
 
-// Lazy post-auth kind-scoped activation with bounded LRU caches keeps Workers
-// isolates well within the 128 MB per-isolate memory limit.
+// Lazy lease-scoped activation (upstream kinds and claimed scheduled jobs)
+// with bounded LRU caches keeps Workers isolates well within the 128 MB
+// per-isolate memory limit.
 // https://developers.cloudflare.com/workers/platform/limits/#memory
-const { app, pluginManager, scheduledJobsRegistry } = createApp({
+const { app, pluginManager, createPluginScheduledJobExecutor } = createApp({
   pluginManagerOptions: {
     activationMode: 'lazy',
     maxActiveServerPlugins: 3,
@@ -76,16 +74,12 @@ export default {
     initRepo(repo);
     const withUpstreamKind = <T>(kind: string, fn: () => Promise<T>): Promise<T> =>
       pluginManager.withPluginLease({ upstreams: [kind] }, () => ({ repo, fileStore }), fn);
-    const runPluginScheduledJob = createPluginScheduledJobExecutor(
-      pluginManager,
-      scheduledJobsRegistry,
-      () => ({ repo, fileStore }),
-    );
+    const executePluginScheduledJob = createPluginScheduledJobExecutor({ repo, fileStore });
     ctx.waitUntil((async () => {
       const runtimeLocation = await resolveScheduledRuntimeLocation();
       await runScheduledMaintenance(runtimeLocation, promise => ctx.waitUntil(promise), {
         withUpstreamKind,
-        runPluginScheduledJob,
+        executePluginScheduledJob,
       });
     })());
   },

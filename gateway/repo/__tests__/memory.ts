@@ -2723,10 +2723,6 @@ class MemoryPluginScheduledJobsRepo implements PluginScheduledJobsRepo {
   }
 
   deleteStaleJobs(pluginId: string, activeJobIds: readonly string[]): Promise<void> {
-    if (activeJobIds.length === 0) {
-      this.jobs.delete(pluginId);
-      return Promise.resolve();
-    }
     const bucket = this.jobs.get(pluginId);
     if (bucket === undefined) return Promise.resolve();
     const activeSet = new Set(activeJobIds);

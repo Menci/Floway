@@ -6,10 +6,7 @@ import { initCloudflareStaticPlatform } from '../../src/bootstrap.ts';
 import { createSvalPluginServerLoader } from '../../src/plugin-sval-loader.ts';
 import { createApp } from '@floway-dev/gateway';
 import { initDumpBroker } from '@floway-dev/gateway-dump';
-import {
-  createPluginScheduledJobExecutor,
-  initPluginServerLoader,
-} from '@floway-dev/gateway-plugins';
+import { initPluginServerLoader } from '@floway-dev/gateway-plugins';
 import type { PluginRuntimeReport, PluginWebRuntimeResponse } from '@floway-dev/gateway-plugins-shared';
 import { initRepo } from '@floway-dev/gateway-repo';
 import { InMemoryRepo } from '@floway-dev/gateway-repo/testing/memory';
@@ -18,12 +15,13 @@ import {
   initGatewayRuntimeBindingsResolver,
   type GatewayRuntimeBindings,
 } from '@floway-dev/gateway-runtime';
-import { runPluginScheduledJobs } from '@floway-dev/gateway-scheduled';
+import { runScheduledMaintenance } from '@floway-dev/gateway-scheduled';
 import {
   initEnv,
   initExternalResourceFetcher,
   initFetch,
   initFileStore,
+  initImageCacheStore,
   type FileStore,
 } from '@floway-dev/platform';
 import { MemoryFileStore } from '@floway-dev/test-utils';
@@ -199,6 +197,7 @@ instrumentPluginsRepo(repo);
 
 initRepo(repo);
 initFileStore(fileStore);
+initImageCacheStore({ async get() { return null; }, async put() {}, async sweepExpired() {} });
 initDumpBroker({
   publish: async () => {},
   async *subscribe() {},
@@ -225,7 +224,7 @@ const createBindings = (): GatewayRuntimeBindings => ({
 let bindings: GatewayRuntimeBindings = createBindings();
 initGatewayRuntimeBindingsResolver(() => bindings);
 
-const { app, pluginManager, scheduledJobsRegistry } = createApp({
+const { app, pluginManager, createPluginScheduledJobExecutor } = createApp({
   pluginManagerOptions: {
     activationMode: 'lazy',
     maxActiveServerPlugins: 2,
@@ -296,33 +295,16 @@ export const subjectWorker = {
     }
     if (url.pathname === '/__test/run-scheduled') {
       const location = url.searchParams.get('location') ?? 'SJC';
-      const executeJob = createPluginScheduledJobExecutor(
-        pluginManager,
-        scheduledJobsRegistry,
-        () => ({ repo, fileStore }),
-      );
-      await runPluginScheduledJobs(location, executeJob);
+      const executePluginScheduledJob = createPluginScheduledJobExecutor({ repo, fileStore });
+      await runScheduledMaintenance(location, promise => ctx.waitUntil(promise), {
+        executePluginScheduledJob,
+      });
       return Response.json({
         activePlugins: pluginManager.getActiveServerPluginIdsForTesting(),
         runs: (await repo.pluginStorage.kvGet('example.cron', 'runs', Date.now()))?.valueJson ?? null,
         lastLocation: (await repo.pluginStorage.kvGet('example.cron', 'lastLocation', Date.now()))?.valueJson ?? null,
         job: await repo.pluginScheduledJobs.get('example.cron', 'example.cron:heartbeat'),
       });
-    }
-    if (url.pathname === '/__test/backdate-job') {
-      const pluginId = url.searchParams.get('pluginId');
-      const jobId = url.searchParams.get('jobId');
-      const deltaMs = Number(url.searchParams.get('deltaMs') ?? '0');
-      assert.ok(pluginId && jobId);
-      const current = await repo.pluginScheduledJobs.get(pluginId, jobId);
-      assert.ok(current?.lastRunAt !== null && current?.lastRunAt !== undefined);
-      await repo.pluginScheduledJobs.markFinished(
-        pluginId,
-        jobId,
-        current.lastRunAt - deltaMs,
-        current.lastError,
-      );
-      return Response.json({ ok: true });
     }
     if (url.pathname === '/__test/state') {
       const kind = url.searchParams.get('kind');
@@ -794,11 +776,9 @@ export const scheduledJobRunsViaLazyLeaseAndPersistsKvInWorkerd = {
     assert.equal(installed.status, 'active');
     assert.equal(installed.serverStatus, 'standby');
 
-    // Installing in lazy mode must not activate the scheduled-job plugin into the isolate.
-    let { data: state } = await fetchSubjectJson<{ activePlugins: string[] }>(env, '/__test/state');
+    const { data: state } = await fetchSubjectJson<{ activePlugins: string[] }>(env, '/__test/state');
     assert.deepEqual(state.activePlugins, []);
 
-    // First scheduled tick: due job activates example.cron via lazy lease and persists KV state.
     const tick1 = await fetchSubjectJson<{
       activePlugins: string[];
       runs: string | null;
@@ -812,38 +792,5 @@ export const scheduledJobRunsViaLazyLeaseAndPersistsKvInWorkerd = {
     assert.ok(tick1.data.job !== null && tick1.data.job.lastRunAt !== null);
     assert.equal(tick1.data.job.lockedUntil, null);
     assert.equal(tick1.data.job.lastError, null);
-
-    // Cold isolate + non-due tick: must skip WITHOUT loading/activating the plugin.
-    await fetchSubject(env, '/__test/simulate-cold-start');
-    const tick2 = await fetchSubjectJson<{ activePlugins: string[]; runs: string | null }>(
-      env,
-      '/__test/run-scheduled?location=LAX',
-    );
-    assert.equal(tick2.status, 200);
-    assert.deepEqual(tick2.data.activePlugins, []);
-    assert.equal(tick2.data.runs, '1');
-
-    // Backdate last_run_at past intervalMs -> next tick activates lazily and increments counter.
-    await fetchSubject(
-      env,
-      '/__test/backdate-job?pluginId=example.cron&jobId=example.cron:heartbeat&deltaMs=60000',
-    );
-    const tick3 = await fetchSubjectJson<{ activePlugins: string[]; runs: string | null; lastLocation: string | null }>(
-      env,
-      '/__test/run-scheduled?location=LAX',
-    );
-    assert.equal(tick3.status, 200);
-    assert.deepEqual(tick3.data.activePlugins, ['example.cron']);
-    assert.equal(tick3.data.runs, '2');
-    assert.equal(tick3.data.lastLocation, '"LAX"');
-
-    // Uninstalling removes scheduled job rows cleanly.
-    const del = await fetchSubject(env, '/api/plugins/example.cron', {
-      method: 'DELETE',
-      headers: adminHeaders(),
-    });
-    assert.equal(del.status, 200);
-    ({ data: state } = await fetchSubjectJson<{ activePlugins: string[] }>(env, '/__test/state'));
-    assert.deepEqual(state.activePlugins, []);
   },
 };

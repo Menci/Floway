@@ -370,8 +370,9 @@ export class PluginManager {
 
       await this.persistArchiveAndRecord(existing, nextRecord, bytes, repo, fileStore);
       if (existing !== null && unpacked.ok) {
-        const nextJobIds = (unpacked.archive.manifest.contributions.scheduledJobs ?? []).map(job => job.id);
-        await repo.pluginScheduledJobs.deleteStaleJobs(nextRecord.id, nextJobIds);
+        for (const driver of this.drivers) {
+          await driver.onPluginUpdated?.(nextRecord.id, unpacked.archive.manifest, repo);
+        }
       }
 
       let report: PluginRuntimeReport;
@@ -522,7 +523,9 @@ export class PluginManager {
       this.reports.delete(pluginId);
       this.webAssetCache.evictPlugin(pluginId);
       await loader.evictServerModule(existing.id, existing.sha256);
-      await repo.pluginScheduledJobs.deleteAllForPlugin(pluginId);
+      for (const driver of this.drivers) {
+        await driver.onPluginUninstalled?.(pluginId, repo);
+      }
       const storageKeys = await repo.pluginStorage.deleteAllForPlugin(pluginId);
       await fileStore.deleteKeys([existing.archiveKey, ...storageKeys]);
     });
