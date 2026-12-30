@@ -1,5 +1,3 @@
-import { z } from 'zod';
-
 const PLUGIN_LOCALE_KEY_PATTERN = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/;
 
 export type PluginLocalizedTextMap = {
@@ -10,35 +8,48 @@ export type PluginLocalizedTextMap = {
 
 export type PluginLocalizedText = string | PluginLocalizedTextMap;
 
+export interface PluginLocalizedTextIssue {
+  readonly path: readonly string[];
+  readonly message: string;
+}
+
+export type ParsePluginLocalizedTextResult =
+  | { readonly ok: true; readonly value: PluginLocalizedText }
+  | { readonly ok: false; readonly issues: readonly PluginLocalizedTextIssue[] };
+
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-export const pluginLocalizedTextSchema = z.custom<PluginLocalizedText>(
-  value => typeof value === 'string' || isPlainObject(value),
-  {
-    message: 'Localized text must be a non-empty string or a map of BCP-47 locale tags to non-empty strings including "en"',
-  },
-).transform((raw, ctx): PluginLocalizedText => {
+export const parsePluginLocalizedText = (raw: unknown): ParsePluginLocalizedTextResult => {
   if (typeof raw === 'string') {
     const trimmed = raw.trim();
     if (trimmed.length === 0) {
-      ctx.addIssue({
-        code: 'custom',
-        message: 'Localized text must be a non-empty string',
-      });
-      return z.NEVER;
+      return {
+        ok: false,
+        issues: [{ path: [], message: 'Localized text must be a non-empty string' }],
+      };
     }
-    return trimmed;
+    return { ok: true, value: trimmed };
   }
 
+  if (!isPlainObject(raw)) {
+    return {
+      ok: false,
+      issues: [{
+        path: [],
+        message: 'Localized text must be a non-empty string or a map of BCP-47 locale tags to non-empty strings including "en"',
+      }],
+    };
+  }
+
+  const issues: PluginLocalizedTextIssue[] = [];
   const result: Record<string, string> = {};
   const seenLower = new Set<string>();
   let enValue: string | undefined;
 
   for (const [key, value] of Object.entries(raw)) {
     if (!PLUGIN_LOCALE_KEY_PATTERN.test(key)) {
-      ctx.addIssue({
-        code: 'custom',
+      issues.push({
         path: [key],
         message: `Invalid locale key "${key}"; expected a BCP-47 language tag (for example, "en" or "zh-Hans")`,
       });
@@ -47,8 +58,7 @@ export const pluginLocalizedTextSchema = z.custom<PluginLocalizedText>(
 
     const lower = key.toLowerCase();
     if (seenLower.has(lower)) {
-      ctx.addIssue({
-        code: 'custom',
+      issues.push({
         path: [key],
         message: `Duplicate locale key "${key}" differing only in case`,
       });
@@ -57,8 +67,7 @@ export const pluginLocalizedTextSchema = z.custom<PluginLocalizedText>(
     seenLower.add(lower);
 
     if (typeof value !== 'string' || value.trim().length === 0) {
-      ctx.addIssue({
-        code: 'custom',
+      issues.push({
         path: [key],
         message: `Localized text for "${key}" must be a non-empty string`,
       });
@@ -71,16 +80,19 @@ export const pluginLocalizedTextSchema = z.custom<PluginLocalizedText>(
   }
 
   if (enValue === undefined) {
-    ctx.addIssue({
-      code: 'custom',
+    issues.push({
       path: ['en'],
       message: 'Localized text map must include a non-empty "en" entry',
     });
-    return z.NEVER;
+    return { ok: false, issues };
   }
 
-  return { ...result, en: enValue };
-});
+  if (issues.length > 0) {
+    return { ok: false, issues };
+  }
+
+  return { ok: true, value: { ...result, en: enValue } };
+};
 
 const lookupOwnLocale = (map: PluginLocalizedTextMap, tag: string): string | undefined => {
   if (Object.hasOwn(map, tag)) return map[tag];
