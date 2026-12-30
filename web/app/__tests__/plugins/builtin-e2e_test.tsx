@@ -22,6 +22,7 @@ import { upstreamWebRegistry } from '../../src/upstreams';
 import { upstreamRecord } from '../api/upstream-fixture';
 import {
   parsePluginManifest,
+  resolvePluginLocalizedText,
   type PluginManifest,
   type PluginWebRuntimeEntry,
   type PluginWebRuntimeResponse,
@@ -82,7 +83,7 @@ const serveBuiltArchives = (builtArchives: readonly LoadedBuiltArchive[]): void 
 
     plugins.push({
       id: built.manifest.id,
-      name: built.manifest.name,
+      name: resolvePluginLocalizedText(built.manifest.name, 'en'),
       version: built.manifest.version,
       sha256,
       status: 'compatible',

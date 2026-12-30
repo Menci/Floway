@@ -5,6 +5,10 @@
 import { z } from 'zod';
 
 import { pluginArchivePathSchema } from './archive-path.ts';
+import {
+  pluginLocalizedTextSchema,
+  type PluginLocalizedText,
+} from './localized-text.ts';
 
 export const PLUGIN_ARCHIVE_EXTENSION = '.flwplg' as const;
 export const formatPluginArchiveFilename = (pluginId: string, version: string): string => {
@@ -55,7 +59,7 @@ export const pluginUpstreamContributionSchema = z.object({
     PLUGIN_UPSTREAM_KIND_PATTERN,
     'Upstream kind must be "<pluginId>:<slug>" or a bare built-in slug',
   ),
-  displayName: z.string().min(1),
+  displayName: pluginLocalizedTextSchema,
   overridesBuiltin: z.boolean().exactOptional(),
 }).strict();
 
@@ -116,9 +120,9 @@ const pluginWebEntrySchema = z.object({
 
 export const pluginMetadataFields = {
   id: z.string().regex(PLUGIN_ID_PATTERN, 'Plugin id must match /^[a-z0-9][a-z0-9._-]{0,63}$/'),
-  name: z.string().min(1),
+  name: pluginLocalizedTextSchema,
   version: z.string().min(1),
-  description: z.string().exactOptional(),
+  description: pluginLocalizedTextSchema.exactOptional(),
   author: z.string().exactOptional(),
   homepage: z.url({ protocol: /^https?$/ }).exactOptional(),
   contributions: pluginContributionsSchema,
@@ -131,7 +135,7 @@ export interface PluginInternalHostModules {
 }
 export interface PluginUpstreamContribution {
   readonly kind: string;
-  readonly displayName: string;
+  readonly displayName: PluginLocalizedText;
   readonly overridesBuiltin?: boolean;
 }
 export interface PluginContributions {
@@ -151,9 +155,9 @@ export type PluginWebEntry = {
 export type PluginManifest = {
   readonly schemaVersion: typeof PLUGIN_MANIFEST_SCHEMA_VERSION;
   readonly id: string;
-  readonly name: string;
+  readonly name: PluginLocalizedText;
   readonly version: string;
-  readonly description?: string;
+  readonly description?: PluginLocalizedText;
   readonly author?: string;
   readonly homepage?: string;
   readonly hostCompat: PluginHostCompat;
