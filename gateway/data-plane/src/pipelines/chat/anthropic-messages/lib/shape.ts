@@ -15,12 +15,7 @@ import type {
 } from '@floway-dev/protocols/anthropic-messages';
 import type { UpstreamOptionValues } from '@floway-dev/upstream';
 
-export const anthropicMessagesGenerateTargetPicker = chatTargetPicker([
-  'anthropicMessages',
-  'openaiResponses',
-  'openaiChatCompletions',
-  'geminiGenerateContent',
-], 'anthropicMessagesTargetProtocol');
+export const anthropicMessagesGenerateTargetPicker = chatTargetPicker('anthropicMessagesTargetProtocol');
 
 const BILLING_HEADER_LINE_RE = /x-anthropic-billing-header[^\n]*/g;
 const CCH_HASH_RE = /cch=[0-9a-f]{5,};?/gi;

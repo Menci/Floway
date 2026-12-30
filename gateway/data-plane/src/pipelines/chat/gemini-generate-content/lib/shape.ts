@@ -22,12 +22,7 @@ import {
   type ImageEndpointKey,
 } from '@floway-dev/upstream-shared';
 
-const geminiGenerateContentChatTargetPicker = chatTargetPicker([
-  'geminiGenerateContent',
-  'openaiChatCompletions',
-  'anthropicMessages',
-  'openaiResponses',
-], 'geminiGenerateContentTargetProtocol');
+const geminiGenerateContentChatTargetPicker = chatTargetPicker('geminiGenerateContentTargetProtocol');
 
 const geminiImageGenerationTargetPicker = imageTargetPicker(
   'geminiGenerateContent',

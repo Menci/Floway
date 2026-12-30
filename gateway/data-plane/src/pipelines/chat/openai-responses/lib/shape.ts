@@ -18,12 +18,7 @@ import type { UpstreamOptionValues } from '@floway-dev/upstream';
 
 // Covers both generate and compact: every non-Responses target is reachable
 // via the compact shim, which pivots compact to generate dispatch.
-export const openaiResponsesTargetPicker = chatTargetPicker([
-  'openaiResponses',
-  'anthropicMessages',
-  'openaiChatCompletions',
-  'geminiGenerateContent',
-], 'openaiResponsesTargetProtocol');
+export const openaiResponsesTargetPicker = chatTargetPicker('openaiResponsesTargetProtocol');
 
 export const applyOpenAIResponsesForceBreakPrefixCache = <TText extends TextValue = string>(
   payload: CanonicalOpenAIResponsesPayload<TText>,

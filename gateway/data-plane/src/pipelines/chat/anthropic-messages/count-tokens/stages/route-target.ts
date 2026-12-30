@@ -35,11 +35,7 @@ import type {
   UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
-export const anthropicMessagesCountTokensTargetPicker = countTokensTargetPicker([
-  'anthropicMessages',
-  'openaiResponses',
-  'geminiGenerateContent',
-], 'anthropicMessagesTargetProtocol');
+export const anthropicMessagesCountTokensTargetPicker = countTokensTargetPicker('anthropicMessagesTargetProtocol');
 
 const invalidCountResponseError = (message: string) =>
   anthropicMessagesErrorBody('api_error', message);

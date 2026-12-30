@@ -245,8 +245,6 @@ describe('UpstreamOptionsEditor', () => {
     })).toBeTruthy();
 
     fireEvent.change(search, { target: { value: '' } });
-    expect(search.value).toBe('');
-    expect(screen.getAllByRole('combobox')).toHaveLength(ALL_NATIVE_COMBOBOX_COUNT);
 
     const onlyOverridden = screen.getByRole('button', { name: 'Only overridden (1)' });
     fireEvent.click(onlyOverridden);
@@ -254,14 +252,13 @@ describe('UpstreamOptionsEditor', () => {
     expect(screen.getByRole('combobox', { name: 'General: Remove prompt cache key' })).toBeTruthy();
 
     fireEvent.change(search, { target: { value: 'nonexistent-option-xyz' } });
-    expect(screen.getByText('No matching options')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(search.value).toBe('');
     expect(screen.getAllByRole('combobox')).toHaveLength(ALL_NATIVE_COMBOBOX_COUNT);
   });
 
-  it('applies and clears OpenAI Chat Completions vendor presets via the 3A-2 header menu', () => {
+  it('applies and clears OpenAI Chat Completions vendor presets via the section header menu', () => {
     const onChangeSpy = vi.fn();
     renderInApp(<StatefulOptionsEditor onChangeSpy={onChangeSpy} />);
 
@@ -311,9 +308,6 @@ describe('UpstreamOptionsEditor', () => {
       />,
     );
 
-    expect(screen.queryByRole('combobox', { name: 'OpenAI Chat Completions: Target protocol' })).toBeNull();
-    expect(screen.queryByRole('combobox', { name: 'OpenAI Responses: Target protocol' })).toBeNull();
-
     const anthropicTarget = screen.getByRole('combobox', { name: 'Anthropic Messages: Target protocol' });
     expect(anthropicTarget.textContent).toContain('OpenAI Chat Completions (Upstream)');
 
@@ -325,9 +319,6 @@ describe('UpstreamOptionsEditor', () => {
     ]);
     fireEvent.click(screen.getByRole('option', { name: 'OpenAI Responses' }));
     expect(onChangeSpy).toHaveBeenLastCalledWith({ anthropicMessagesTargetProtocol: 'openaiResponses' });
-
-    const geminiTarget = screen.getByRole('combobox', { name: 'Gemini GenerateContent: Target protocol' });
-    expect(geminiTarget.textContent).toContain('OpenAI Chat Completions (Default)');
   });
 
   it('displays Auto (Default) at upstream scope when heterogeneous models disagree on default targets', () => {

@@ -27,15 +27,19 @@ import {
   Timer24Regular,
   WrenchScrewdriver24Regular,
 } from '@fluentui/react-icons';
-import { type ComponentType, type CSSProperties, Fragment, useId, useMemo, useState } from 'react';
+import { type ComponentType, type CSSProperties, Fragment, type ReactNode, useId, useMemo, useState } from 'react';
 
 import { type TFunction, useTranslation } from '../../i18n/translation';
+<<<<<<< HEAD
 import { BudgetToEffortExpander } from './options-budget';
 import {
   ChatCompletionsPresetLink,
   VENDOR_PRESET_OPTION_IDS,
   type VendorPresetValues,
 } from './options-presets';
+=======
+import { ChatCompletionsPresetLink } from './options-presets';
+>>>>>>> feat/protocol-target-routing
 import {
   computeOptionVisibility,
   isTargetProtocolOptionId,
@@ -661,10 +665,9 @@ export function UpstreamOptionsEditor({
     return resolved;
   }, [defaults, inherited]);
 
-  const scope: 'upstream' | 'model' = inherited === undefined ? 'upstream' : 'model';
   const visibility = useMemo(
-    () => computeOptionVisibility(modelProfiles, scope, inherited, value),
-    [inherited, modelProfiles, scope, value],
+    () => computeOptionVisibility(modelProfiles, inherited, value),
+    [inherited, modelProfiles, value],
   );
 
   const visibleOverrideCount = useMemo(() => {
@@ -682,22 +685,6 @@ export function UpstreamOptionsEditor({
     const next: Record<string, unknown> = { ...value };
     if (nextValue === undefined) delete next[id];
     else next[id] = nextValue;
-    onChange(next as UpstreamOptionOverrides);
-  };
-
-  const applyVendorPreset = (presetValues: Readonly<VendorPresetValues>) => {
-    const next: Record<string, unknown> = { ...value };
-    for (const id of VENDOR_PRESET_OPTION_IDS) {
-      next[id] = presetValues[id];
-    }
-    onChange(next as UpstreamOptionOverrides);
-  };
-
-  const clearVendorPresetOverrides = () => {
-    const next: Record<string, unknown> = { ...value };
-    for (const id of VENDOR_PRESET_OPTION_IDS) {
-      delete next[id];
-    }
     onChange(next as UpstreamOptionOverrides);
   };
 
@@ -721,10 +708,9 @@ export function UpstreamOptionsEditor({
       && !isFiltering
       ? (
           <ChatCompletionsPresetLink
-            onApply={applyVendorPreset}
-            onClear={clearVendorPresetOverrides}
+            onChange={onChange}
             overrides={value}
-            parentOptions={parentOptions as Record<(typeof VENDOR_PRESET_OPTION_IDS)[number], ResolvedUpstreamOptionValue<UpstreamOptionValues[(typeof VENDOR_PRESET_OPTION_IDS)[number]]> | null>}
+            parentOptions={parentOptions}
             readOnly={readOnly}
           />
         )
@@ -772,48 +758,53 @@ export function UpstreamOptionsEditor({
               ]))
             : undefined;
 
-          const routeInfo = isTargetProtocolOptionId(optionId) ? visibility.targetRoutes[optionId] : undefined;
-          const control = routeInfo !== undefined
-            ? (() => {
-                const inheritValueLabel = routeInfo.inheritedTarget !== null
-                  ? (enumLabels?.[routeInfo.inheritedTarget] ?? routeInfo.inheritedTarget)
-                  : (enumLabels?.auto ?? 'auto');
-                const inheritLabel = formatInheritedOptionLabel(inheritValueLabel, routeInfo.inheritedSource, t);
-                const rawOverride = value[optionId] as string | undefined;
-                const options: Array<{ value: string; label: string }> = routeInfo.selectableTargets.map(target => ({
-                  value: target,
-                  label: enumLabels?.[target] ?? target,
-                }));
-                if (rawOverride !== undefined && !routeInfo.selectableTargets.includes(rawOverride as never)) {
-                  options.unshift({
-                    value: rawOverride,
-                    label: enumLabels?.[rawOverride] ?? rawOverride,
-                  });
-                }
-                return (
-                  <OverridableEnumControl
-                    ariaLabel={ariaLabel}
-                    inheritLabel={inheritLabel}
-                    onChange={next => setOption(optionId, next as UpstreamOptionValues[typeof optionId] | undefined)}
-                    options={options}
-                    readOnly={readOnly}
-                    value={rawOverride}
-                  />
-                );
-              })()
-            : (
-                <UpstreamOptionControl
-                  ariaLabel={ariaLabel}
-                  enumLabels={enumLabels}
-                  onChange={next => setOption(optionId, next as UpstreamOptionValues[typeof optionId] | undefined)}
-                  parent={parentOptions[optionId] as ResolvedUpstreamOptionValue<ScalarUpstreamOptionValue> | null}
-                  readOnly={readOnly}
-                  spec={spec}
-                  suggestions={optionId === 'openaiResponsesPersistentEffort' ? modelEfforts : undefined}
-                  value={value[optionId] as ScalarUpstreamOptionValue | undefined}
-                  zeroLabel={optionId === 'minMaxTokens' ? t('upstreams.editor.options.entries.minMaxTokens.zeroLabel') : undefined}
-                />
-              );
+          let control: ReactNode;
+          if (isTargetProtocolOptionId(optionId)) {
+            const routeInfo = visibility.targetRoutes[optionId];
+            if (routeInfo === undefined) {
+              throw new Error(`Visible target-protocol option "${optionId}" is missing route metadata.`);
+            }
+            const routeLabels = enumLabels!;
+            const inheritValueLabel = routeInfo.inheritedTarget !== null
+              ? routeLabels[routeInfo.inheritedTarget]!
+              : routeLabels.auto!;
+            const inheritLabel = formatInheritedOptionLabel(inheritValueLabel, routeInfo.inheritedSource, t);
+            const currentOverride = value[optionId];
+            const options = routeInfo.selectableTargets.map(target => ({
+              value: target as string,
+              label: routeLabels[target]!,
+            }));
+            if (currentOverride !== undefined && !options.some(option => option.value === currentOverride)) {
+              options.unshift({
+                value: currentOverride,
+                label: routeLabels[currentOverride]!,
+              });
+            }
+            control = (
+              <OverridableEnumControl
+                ariaLabel={ariaLabel}
+                inheritLabel={inheritLabel}
+                onChange={next => setOption(optionId, next as UpstreamOptionValues[typeof optionId] | undefined)}
+                options={options}
+                readOnly={readOnly}
+                value={currentOverride}
+              />
+            );
+          } else {
+            control = (
+              <UpstreamOptionControl
+                ariaLabel={ariaLabel}
+                enumLabels={enumLabels}
+                onChange={next => setOption(optionId, next as UpstreamOptionValues[typeof optionId] | undefined)}
+                parent={parentOptions[optionId] as ResolvedUpstreamOptionValue<ScalarUpstreamOptionValue> | null}
+                readOnly={readOnly}
+                spec={spec}
+                suggestions={optionId === 'openaiResponsesPersistentEffort' ? modelEfforts : undefined}
+                value={value[optionId] as ScalarUpstreamOptionValue | undefined}
+                zeroLabel={optionId === 'minMaxTokens' ? t('upstreams.editor.options.entries.minMaxTokens.zeroLabel') : undefined}
+              />
+            );
+          }
 
           return (
             <SettingsCard

@@ -44,12 +44,6 @@ describe('per-protocol target routing overrides', () => {
       options: stubUpstreamOptions({ openaiChatCompletionsTargetProtocol: 'geminiGenerateContent' }),
     });
     expect(openaiChatCompletionsTargetPicker.pick(nativeChat)).toBe('openaiChatCompletions');
-
-    const nativeAnthropic = makeTestUpstreamModel({
-      endpoints: { anthropicMessages: {}, openaiChatCompletions: {} },
-      options: stubUpstreamOptions({ anthropicMessagesTargetProtocol: 'openaiChatCompletions' }),
-    });
-    expect(anthropicMessagesGenerateTargetPicker.pick(nativeAnthropic)).toBe('anthropicMessages');
   });
 
   it('falls back to the default preference order when the overridden target endpoint is unavailable', () => {

@@ -15,7 +15,6 @@ import {
 import type {
   OpenAIChatCompletionsPayloadEx,
   OpenAIChatCompletionsMessageEx,
-  OpenAIChatCompletionsStreamOptionsEx,
   OpenAIChatCompletionsToolCall,
   OpenAIChatCompletionsTool,
   OpenAIChatCompletionsUserContentPart,
@@ -293,10 +292,8 @@ export const openaiChatCompletionsHeaderFromIR = (
     // A trip guarantees a streaming request; a request that says otherwise
     // cannot be carried by this side at all.
     stream: requireStreaming(request.settings),
-    // Request final usage; optional `continuous_usage_stats` is attached by the
-    // target pipeline when enabled for the upstream/model.
-    // https://platform.openai.com/docs/api-reference/chat/create
-    stream_options: { include_usage: true } as OpenAIChatCompletionsStreamOptionsEx,
+    // Streaming Chat Completions omits usage unless requested.
+    stream_options: { include_usage: true },
     ...(tools === undefined || tools.length === 0 ? {} : { tools: tools.map(toolFromIR) }),
     ...(choice === undefined ? {} : { tool_choice: toolChoiceFromIR(choice) }),
   };

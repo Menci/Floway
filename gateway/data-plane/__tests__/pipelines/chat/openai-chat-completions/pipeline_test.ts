@@ -2,8 +2,6 @@ import { describe, expect, it } from 'vitest';
 
 import {
   applyOpenAIChatDisableThinkingStyle,
-  applyOpenAIChatJsonSchemaFallback,
-  applyOpenAIChatMaxTokensParam,
   applyOpenAIChatRoleCompatibility,
   applyOpenAIChatStrictFieldWhitelist,
   shapeOpenAIChatCompletionsRequestPayload,
@@ -150,7 +148,7 @@ describe('chat/openai-chat-completions pipeline', () => {
               model: 'gpt-5',
               choices: [{ index: 0, delta: { role: 'assistant', content: 'hi' }, finish_reason: null }],
             });
-            // Upstream attaches usage to a non-empty choice chunk; normalize-stream must split it onto choices:[].
+            // Upstream attaches usage to a non-empty choice chunk; normalize-usage must split it onto choices:[].
             yield ok({
               id: 'chatcmpl_1',
               object: 'chat.completion.chunk' as const,
@@ -387,34 +385,6 @@ describe('chat/openai-chat-completions pipeline', () => {
     expect(qwenOut.reasoning_effort).toBeUndefined();
     expect(qwenOut.enable_thinking).toBe(false);
 
-    const deepseekOut = applyOpenAIChatDisableThinkingStyle(
-      { messages: [{ role: 'user', content: 'hi' }], reasoning_effort: 'none' },
-      stubUpstreamOptions({ openaiChatCompletionsDisableThinkingStyle: 'deepseek-thinking-disabled' }),
-    ) as unknown as Record<string, unknown>;
-    expect(deepseekOut.reasoning_effort).toBeUndefined();
-    expect(deepseekOut.thinking).toEqual({ type: 'disabled' });
-
-    // max_completion_tokens -> max_tokens rewrite
-    const maxTokensOut = applyOpenAIChatMaxTokensParam(
-      { messages: [{ role: 'user', content: 'hi' }], max_completion_tokens: 512 },
-      stubUpstreamOptions({ openaiChatCompletionsMaxTokensParam: 'max_tokens' }),
-    ) as unknown as Record<string, unknown>;
-    expect(maxTokensOut.max_tokens).toBe(512);
-    expect(maxTokensOut.max_completion_tokens).toBeUndefined();
-
-    // json_schema -> json_object fallback with schema system prompt injection
-    const jsonSchemaOut = applyOpenAIChatJsonSchemaFallback(
-      {
-        messages: [{ role: 'user', content: 'hi' }],
-        response_format: { type: 'json_schema', json_schema: { name: 's', schema: { type: 'object', properties: { ok: { type: 'boolean' } } } } },
-      },
-      stubUpstreamOptions({ openaiChatCompletionsJsonSchemaFallback: 'downgrade-json-object' }),
-    );
-    expect(jsonSchemaOut.response_format).toEqual({ type: 'json_object' });
-    expect(jsonSchemaOut.messages[0]?.role).toBe('system');
-    expect(String(jsonSchemaOut.messages[0]?.content)).toContain('"ok"');
-    expect(jsonSchemaOut.messages[1]).toEqual({ role: 'user', content: 'hi' });
-
     // Mistral strict field allowlist
     const mistralOut = applyOpenAIChatStrictFieldWhitelist(
       {
@@ -475,10 +445,11 @@ describe('chat/openai-chat-completions pipeline', () => {
     }, async () => await runHttpEntry(getCompiledDataPlane().httpRoutes.openaiChatCompletions, env.services, {
       body: jsonBody({
         model: 'deepseek-r1',
+        max_tokens: null,
         max_completion_tokens: 256,
         prompt_cache_key: 'should-strip',
         reasoning_effort: 'none',
-        response_format: { type: 'json_schema', json_schema: { name: 'out', schema: { type: 'object' } } },
+        response_format: { type: 'json_schema', json_schema: { name: 'out', schema: { type: 'object', properties: { ok: { type: 'boolean' } } } } },
         messages: [
           { role: 'developer', content: 'lead' },
           { role: 'user', content: 'hi' },
@@ -488,10 +459,12 @@ describe('chat/openai-chat-completions pipeline', () => {
     }));
     expect(turn1.status).toBe(200);
     expect((observed[0]?.payload as unknown as Record<string, unknown>).prompt_cache_key).toBeUndefined();
+    expect((observed[0]?.payload as unknown as Record<string, unknown>).reasoning_effort).toBeUndefined();
     expect((observed[0]?.payload as unknown as Record<string, unknown>).thinking).toEqual({ type: 'disabled' });
     expect((observed[0]?.payload as unknown as Record<string, unknown>).max_tokens).toBe(256);
     expect((observed[0]?.payload as unknown as Record<string, unknown>).max_completion_tokens).toBeUndefined();
     expect(observed[0]?.payload.response_format).toEqual({ type: 'json_object' });
+    expect(String(observed[0]?.payload.messages[0]?.content)).toContain('"ok"');
     expect(observed[0]?.payload.messages.map(m => m.role)).toEqual(['system', 'system', 'user', 'user']);
 
     const turn1Body = JSON.parse(turn1.bodyText) as {
