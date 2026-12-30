@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, Outlet, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -178,8 +178,10 @@ describe('PluginDetailPage panel section', () => {
     });
     renderDetailPage(plugin);
 
-    expect(screen.getByRole('heading', { level: 4, name: 'Custom Panel Title' })).toBeTruthy();
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(screen.queryByRole('heading', { level: 4, name: 'Custom Panel Title' })).toBeNull();
     await waitFor(() => expect(screen.getByTestId('live-panel')).toBeTruthy());
+    expect(screen.getByRole('heading', { level: 4, name: 'Custom Panel Title' })).toBeTruthy();
     expect(screen.getByTestId('panel-meta').textContent).toBe('acme.panel::/api/plugins/acme.panel/ext');
 
     await act(async () => {
@@ -241,8 +243,8 @@ describe('PluginDetailPage panel section', () => {
         contributions: { panel: {} },
       },
     }));
-    expect(screen.getByRole('heading', { level: 4, name: i18n.t('plugins.detail.sectionPanel') })).toBeTruthy();
     await waitFor(() => expect(screen.getByTestId('live-panel')).toBeTruthy());
+    expect(screen.getByRole('heading', { level: 4, name: i18n.t('plugins.detail.sectionPanel') })).toBeTruthy();
 
     await act(async () => {
       await setLanguage('zh-Hans');
@@ -250,6 +252,116 @@ describe('PluginDetailPage panel section', () => {
     await waitFor(() => {
       expect(screen.getByRole('heading', { level: 4, name: i18n.t('plugins.detail.sectionPanel') })).toBeTruthy();
     });
+  });
+
+  it('preloads the panel when enabling a disabled panel plugin on the detail page without showing a loading screen', async () => {
+    let releasePatch!: (response: Response) => void;
+    const patchPromise = new Promise<Response>(resolve => {
+      releasePatch = resolve;
+    });
+    let releaseBundle!: (response: Response) => void;
+    const bundlePromise = new Promise<Response>(resolve => {
+      releaseBundle = resolve;
+    });
+    const enabledReport = makeReport();
+    let serverEnabled = false;
+    const seenPaths: string[] = [];
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), 'http://localhost').pathname;
+      const method = init?.method ?? 'GET';
+      seenPaths.push(`${method} ${path}`);
+
+      if (path === '/api/plugins/acme.panel' && method === 'PATCH') {
+        return await patchPromise;
+      }
+      if (path === '/api/plugins/web-runtime') {
+        return Response.json({
+          plugins: serverEnabled
+            ? [{
+                id: 'acme.panel',
+                name: 'Acme Panel Plugin',
+                version: '1.0.0',
+                sha256: 'sha-panel-1',
+                status: 'compatible',
+                serverStatus: 'active',
+                contributions: { panel: { title: 'Custom Panel Title' } },
+                entryUrl: '/api/plugins/acme.panel/sha-panel-1/assets/web/index.mjs',
+                styleUrls: [],
+                localeUrls: {},
+                diagnostics: [],
+              }]
+            : [],
+        } satisfies PluginWebRuntimeResponse);
+      }
+      if (path === '/api/plugins/acme.panel/sha-panel-1/assets/web/index.mjs') {
+        return await bundlePromise;
+      }
+      if (path === '/api/plugins' && method === 'GET') {
+        return Response.json({ plugins: [enabledReport] });
+      }
+      throw new Error(`Unexpected fetch: ${method} ${path}`);
+    }));
+
+    const disabledPlugin = makeReport({
+      enabled: false,
+      status: 'disabled',
+      serverStatus: 'disabled',
+      webStatus: 'disabled',
+    });
+    const { container } = renderDetailPage(disabledPlugin);
+    const detailPage = container.querySelector('section.dashboard-page') as HTMLElement;
+    expect(detailPage).toBeTruthy();
+
+    const toggle = screen.getByRole('switch', { name: i18n.t('plugins.detail.enabled') });
+    await act(async () => {
+      fireEvent.click(toggle);
+    });
+
+    expect(within(detailPage).queryByRole('progressbar')).toBeNull();
+    expect(screen.queryByText(i18n.t('common.loading'))).toBeNull();
+    expect(screen.queryByRole('heading', { level: 4, name: 'Custom Panel Title' })).toBeNull();
+    expect(seenPaths).toEqual(['PATCH /api/plugins/acme.panel']);
+
+    serverEnabled = true;
+    await act(async () => {
+      releasePatch(Response.json(enabledReport));
+    });
+
+    await waitFor(() => {
+      expect(seenPaths).toEqual([
+        'PATCH /api/plugins/acme.panel',
+        'GET /api/plugins/web-runtime',
+        'GET /api/plugins/acme.panel/sha-panel-1/assets/web/index.mjs',
+      ]);
+    });
+    expect(within(detailPage).queryByRole('progressbar')).toBeNull();
+    expect(screen.queryByText(i18n.t('common.loading'))).toBeNull();
+    expect(screen.queryByRole('heading', { level: 4, name: 'Custom Panel Title' })).toBeNull();
+
+    await act(async () => {
+      releaseBundle(new Response(`
+        export default (__flowayImport) => {
+          const react = __flowayImport('react');
+          return {
+            setup(ctx) {
+              ctx.registerPanel(() => react.createElement('div', { 'data-testid': 'toggled-panel' }, 'ready'));
+            },
+          };
+        };
+      `));
+    });
+
+    await waitFor(() => expect(screen.getByTestId('toggled-panel')).toBeTruthy());
+    expect(screen.getByRole('heading', { level: 4, name: 'Custom Panel Title' })).toBeTruthy();
+    expect(within(detailPage).queryByRole('progressbar')).toBeNull();
+    expect(screen.queryByText(i18n.t('common.loading'))).toBeNull();
+    expect(seenPaths).toEqual([
+      'PATCH /api/plugins/acme.panel',
+      'GET /api/plugins/web-runtime',
+      'GET /api/plugins/acme.panel/sha-panel-1/assets/web/index.mjs',
+      'GET /api/plugins',
+    ]);
   });
 
   it('catches runtime errors inside the panel via PluginErrorBoundary without crashing sibling detail controls or duplicating Issues expander', async () => {

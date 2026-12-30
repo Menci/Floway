@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 
 import { flowaySessionHeader, getSessionToken } from '../../auth/session';
 import { useTranslation } from '../../i18n/translation';
@@ -9,7 +9,6 @@ import {
 import { PluginErrorBoundary } from './error-boundary';
 import type { PluginPanelFetch } from '@floway-dev/gateway-plugins-shared';
 import {
-  ContentLoadingScreen,
   SETTINGS_SECTION_HEADER_CLASS,
   SectionHeader,
 } from '@floway-dev/web-ui';
@@ -66,15 +65,17 @@ export function PluginPanelSection({
     void ensurePluginPanelResolved(pluginId, { expectedSha256: pluginSha256 });
   }, [pluginId, pluginSha256]);
 
+  if (panelEntry === undefined) {
+    return null;
+  }
+
   return (
     <>
       <div className={SETTINGS_SECTION_HEADER_CLASS}>
         <SectionHeader level={4} title={panelTitle} />
       </div>
 
-      {panelEntry === undefined ? (
-        <ContentLoadingScreen label={t('common.loading')} />
-      ) : panelEntry.status === 'degraded' ? (
+      {panelEntry.status === 'degraded' ? (
         <MessageBar intent="warning">
           <MessageBarBody>
             <MessageBarTitle>{t('plugins.detail.panelUnavailableTitle')}</MessageBarTitle>
@@ -87,13 +88,11 @@ export function PluginPanelSection({
           pluginId={pluginId}
           showIssues={false}
         >
-          <Suspense fallback={<ContentLoadingScreen label={t('common.loading')} />}>
-            <panelEntry.Component
-              apiBase={apiBase}
-              fetch={panelFetch}
-              pluginId={pluginId}
-            />
-          </Suspense>
+          <panelEntry.Component
+            apiBase={apiBase}
+            fetch={panelFetch}
+            pluginId={pluginId}
+          />
         </PluginErrorBoundary>
       )}
     </>

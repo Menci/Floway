@@ -83,6 +83,7 @@ export function PluginDetailPage({
   const setPickerScrollTop = usePluginsDataStore(state => state.setPickerScrollTop);
 
   const [busy, setBusy] = useState(false);
+  const [enabling, setEnabling] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [deleteAnchor, setDeleteAnchor] = useState<HTMLElement | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -123,6 +124,7 @@ export function PluginDetailPage({
     language: i18n.language,
     t,
     toasts,
+    preloadPanel: true,
   };
 
   const handleSwitchPlugin = (item: { id: string }) => {
@@ -130,8 +132,15 @@ export function PluginDetailPage({
     void navigate(`/dashboard/admin/plugins/${encodeURIComponent(item.id)}`, pageNavigation);
   };
 
-  const handleToggleEnabled = (enabled: boolean) =>
-    togglePluginEnabled(plugin, enabled, actionContext);
+  const handleToggleEnabled = async (enabled: boolean) => {
+    if (busy) return;
+    if (enabled) setEnabling(true);
+    try {
+      await togglePluginEnabled(plugin, enabled, actionContext);
+    } finally {
+      if (enabled) setEnabling(false);
+    }
+  };
 
   const handleDownload = () => downloadPlugin(plugin, actionContext);
 
@@ -267,7 +276,7 @@ export function PluginDetailPage({
 
         <PluginIssuesExpander diagnostics={diagnostics} />
 
-        {plugin.enabled && plugin.manifest?.contributions.panel !== undefined && (
+        {plugin.enabled && !enabling && plugin.manifest?.contributions.panel !== undefined && (
           <PluginPanelSection
             panelTitle={
               plugin.manifest.contributions.panel.title !== undefined
