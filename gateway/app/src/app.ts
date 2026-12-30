@@ -1,6 +1,7 @@
 import { CustomModelMetadataPluginDriver } from './plugins/custom-model-metadata-driver.ts';
 import { HOST_SERVER_IMPORT } from './plugins/host-modules.ts';
 import { ModelsCatalogPluginDriver } from './plugins/models-catalog-driver.ts';
+import { PipelineStagePluginDriver } from './plugins/pipeline-stage-driver.ts';
 import { UpstreamPluginDriver } from './plugins/upstream-driver.ts';
 import { BUILTIN_UPSTREAM_REGISTRATIONS } from './upstreams/index.ts';
 import {
@@ -43,6 +44,7 @@ export const createApp = (options?: CreateAppOptions) => {
       new UpstreamPluginDriver(registry),
       new CustomModelMetadataPluginDriver(),
       new ModelsCatalogPluginDriver(),
+      new PipelineStagePluginDriver(),
       scheduledJobsDriver,
       controlRoutesDriver,
     ],
