@@ -146,20 +146,28 @@ export interface TypedTranslation<
   Trans: <const K extends string>(props: CatalogTransProps<Texts, K, PluralKey, AllKeys>) => ReactElement;
 }
 
-export const createTypedTranslation = <Texts extends Record<string, string>>(): TypedTranslation<Texts> => {
+export const createTypedTranslation = <Texts extends Record<string, string>>(
+  ns?: string,
+): TypedTranslation<Texts> => {
   // react-i18next types `t` from its own resource declarations, which the
   // dashboard does not register; the two signatures describe the same runtime
   // function and are not assignable in either direction.
   const useTranslation = (): { t: CatalogTFunction<Texts>; i18n: I18n } => {
-    const { t, i18n } = useI18nextTranslation();
+    const { t, i18n } = useI18nextTranslation(ns);
     return { t: t as unknown as CatalogTFunction<Texts>, i18n };
   };
 
   const Trans = <const K extends string>(
     props: CatalogTransProps<Texts, K>,
   ): ReactElement => {
-    const { t } = useI18nextTranslation();
-    return <I18nextTrans t={t} {...props as ComponentProps<typeof I18nextTrans>} />;
+    const { t } = useI18nextTranslation(ns);
+    return (
+      <I18nextTrans
+        {...(ns !== undefined ? { ns } : {})}
+        t={t}
+        {...props as ComponentProps<typeof I18nextTrans>}
+      />
+    );
   };
 
   return { useTranslation, Trans } as TypedTranslation<Texts>;

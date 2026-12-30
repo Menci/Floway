@@ -150,14 +150,17 @@ const makePluginRegistration = (kind: string, versionTag: string): AnyUpstreamCo
   });
 };
 
+const TEST_PLUGIN_ID = 'acme.plugin';
+const TEST_UPSTREAM_KIND = `${TEST_PLUGIN_ID}:acme`;
+
 const makeManifest = (overrides: Partial<PluginManifest> = {}): PluginManifest => ({
   schemaVersion: PLUGIN_MANIFEST_SCHEMA_VERSION,
-  id: 'acme-plugin',
+  id: TEST_PLUGIN_ID,
   name: 'Acme Plugin',
   version: '1.0.0',
   hostCompat: { hostContractEpoch: HOST_CONTRACT_EPOCH },
   contributions: {
-    upstreams: [{ kind: 'acme', displayName: 'Acme' }],
+    upstreams: [{ kind: TEST_UPSTREAM_KIND, displayName: 'Acme' }],
   },
   server: { entry: 'server/index.mjs' },
   web: {
@@ -187,7 +190,7 @@ const installTestLoader = (): void => {
       const versionTag = source.includes('v2') ? 'v2' : 'v1';
       return Promise.resolve({
         setup(ctx) {
-          (ctx as TestUpstreamPluginContext).registerUpstream(makePluginRegistration('acme', versionTag));
+          (ctx as TestUpstreamPluginContext).registerUpstream(makePluginRegistration(TEST_UPSTREAM_KIND, versionTag));
         },
       });
     },
@@ -266,7 +269,7 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
     });
     expect(validateRes.status).toBe(200);
     const validated = (await validateRes.json()) as PluginRuntimeReport;
-    expect(validated.id).toBe('acme-plugin');
+    expect(validated.id).toBe(TEST_PLUGIN_ID);
     expect(validated.status).toBe('active');
 
     const installRes = await requestApp('/api/plugins', {
@@ -279,15 +282,15 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
     });
     expect(installRes.status).toBe(201);
     const installed = (await installRes.json()) as PluginRuntimeReport;
-    expect(installed.id).toBe('acme-plugin');
+    expect(installed.id).toBe(TEST_PLUGIN_ID);
     expect(installed.status).toBe('active');
 
-    const downloadRes = await requestApp('/api/plugins/acme-plugin/archive', {
+    const downloadRes = await requestApp(`/api/plugins/${TEST_PLUGIN_ID}/archive`, {
       headers: { 'x-floway-session': adminSession },
     });
     expect(downloadRes.status).toBe(200);
     expect(downloadRes.headers.get('content-type')).toBe('application/octet-stream');
-    expect(downloadRes.headers.get('content-disposition')).toBe('attachment; filename="acme-plugin-1.0.0.flwplg"');
+    expect(downloadRes.headers.get('content-disposition')).toBe(`attachment; filename="${TEST_PLUGIN_ID}-1.0.0.flwplg"`);
     expect(new Uint8Array(await downloadRes.arrayBuffer())).toEqual(archiveV1);
 
     const missingArchiveRes = await requestApp('/api/plugins/nonexistent/archive', {
@@ -312,7 +315,7 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
     expect(await assetRes.text()).toContain('"v1"');
 
     const styleUrl = webRuntime.plugins[0]!.styleUrls[0]!;
-    expect(styleUrl).toBe(`/api/plugins/acme-plugin/${installed.sha256}/assets/web/my%20styles.css`);
+    expect(styleUrl).toBe(`/api/plugins/${TEST_PLUGIN_ID}/${installed.sha256}/assets/web/my%20styles.css`);
     const styleRes = await requestApp(styleUrl, {
       headers: { 'x-floway-session': adminSession },
     });
@@ -320,17 +323,17 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
     expect(styleRes.headers.get('content-type')).toContain('text/css');
     expect(await styleRes.text()).toContain('"v1"');
 
-    const encodedSlashRes = await requestApp(`/api/plugins/acme-plugin/${installed.sha256}/assets/web%2Findex.mjs`, {
+    const encodedSlashRes = await requestApp(`/api/plugins/${TEST_PLUGIN_ID}/${installed.sha256}/assets/web%2Findex.mjs`, {
       headers: { 'x-floway-session': adminSession },
     });
     expect(encodedSlashRes.status).toBe(404);
 
-    const emptySegmentRes = await requestApp(`/api/plugins/acme-plugin/${installed.sha256}/assets/web//index.mjs`, {
+    const emptySegmentRes = await requestApp(`/api/plugins/${TEST_PLUGIN_ID}/${installed.sha256}/assets/web//index.mjs`, {
       headers: { 'x-floway-session': adminSession },
     });
     expect(emptySegmentRes.status).toBe(404);
 
-    const serverLeakRes = await requestApp(`/api/plugins/acme-plugin/${installed.sha256}/assets/server/index.mjs`, {
+    const serverLeakRes = await requestApp(`/api/plugins/${TEST_PLUGIN_ID}/${installed.sha256}/assets/server/index.mjs`, {
       headers: { 'x-floway-session': adminSession },
     });
     expect(serverLeakRes.status).toBe(404);
@@ -342,7 +345,7 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
         'x-floway-session': adminSession,
       },
       body: JSON.stringify({
-        kind: 'acme',
+        kind: TEST_UPSTREAM_KIND,
         name: 'Acme Prod',
         hue: 180,
         config: { baseUrl: 'https://acme.example.com', secret: 'top-secret' },
@@ -351,7 +354,7 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
     });
     expect(createUpstreamRes.status).toBe(201);
     const createdUpstream = (await createUpstreamRes.json()) as { id: string; kind: string; config: { secretSet: boolean } };
-    expect(createdUpstream.kind).toBe('acme');
+    expect(createdUpstream.kind).toBe(TEST_UPSTREAM_KIND);
     expect(createdUpstream.config.secretSet).toBe(true);
 
     // Seed runtime state so degraded GET /api/upstreams verifies non-null state redaction.
@@ -362,7 +365,7 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
       replaceState: true,
     });
 
-    const echoRes = await requestApp('/api/upstreams/acme/echo', {
+    const echoRes = await requestApp(`/api/upstreams/${TEST_UPSTREAM_KIND}/echo`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -373,14 +376,25 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
     expect(echoRes.status).toBe(200);
     expect(await echoRes.json()).toEqual({ ok: true, version: 'v1', username: 'admin', msg: 'hello' });
 
-    const plugin404Res = await requestApp('/api/upstreams/acme/explicit-not-found', {
+    const encodedEchoRes = await requestApp('/api/upstreams/acme.plugin%3aacme/echo', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-floway-session': adminSession,
+      },
+      body: JSON.stringify({ msg: 'encoded' }),
+    });
+    expect(encodedEchoRes.status).toBe(200);
+    expect(await encodedEchoRes.json()).toEqual({ ok: true, version: 'v1', username: 'admin', msg: 'encoded' });
+
+    const plugin404Res = await requestApp(`/api/upstreams/${TEST_UPSTREAM_KIND}/explicit-not-found`, {
       method: 'POST',
       headers: { 'x-floway-session': adminSession },
     });
     expect(plugin404Res.status).toBe(404);
     expect(await plugin404Res.json()).toEqual({ error: 'plugin domain not found' });
 
-    const crashRes = await requestApp('/api/upstreams/acme/crash', {
+    const crashRes = await requestApp(`/api/upstreams/${TEST_UPSTREAM_KIND}/crash`, {
       method: 'POST',
       headers: { 'x-floway-session': adminSession },
     });
@@ -395,7 +409,7 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
       new HTTPException(409, { message: 'Upstream acme changed concurrently' }),
     );
     try {
-      const fallthroughRes = await requestApp('/api/upstreams/acme/list-models', {
+      const fallthroughRes = await requestApp(`/api/upstreams/${TEST_UPSTREAM_KIND}/list-models`, {
         method: 'POST',
         headers: { 'x-floway-session': adminSession },
       });
@@ -417,7 +431,7 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
     expect(upgradeRes.status).toBe(200);
     expect(((await upgradeRes.json()) as PluginRuntimeReport).version).toBe('2.0.0');
 
-    const echoV2Res = await requestApp('/api/upstreams/acme/echo', {
+    const echoV2Res = await requestApp(`/api/upstreams/${TEST_UPSTREAM_KIND}/echo`, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -428,7 +442,7 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
     expect(echoV2Res.status).toBe(200);
     expect(await echoV2Res.json()).toEqual({ ok: true, version: 'v2', username: 'admin', msg: 'after-upgrade' });
 
-    const disableRes = await requestApp('/api/plugins/acme-plugin', {
+    const disableRes = await requestApp(`/api/plugins/${TEST_PLUGIN_ID}`, {
       method: 'PATCH',
       headers: {
         'content-type': 'application/json',
@@ -516,7 +530,7 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
     });
     expect(listModelsRes.status).toBe(409);
 
-    const blockedUninstall = await requestApp('/api/plugins/acme-plugin', {
+    const blockedUninstall = await requestApp(`/api/plugins/${TEST_PLUGIN_ID}`, {
       method: 'DELETE',
       headers: { 'x-floway-session': adminSession },
     });
@@ -528,7 +542,7 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
     expect(blockedBody.inUse).toHaveLength(1);
     expect(blockedBody.inUse[0]).toMatchObject({
       contributionType: 'upstream',
-      contributionId: 'acme',
+      contributionId: TEST_UPSTREAM_KIND,
       resourceId: createdUpstream.id,
     });
 
@@ -538,7 +552,7 @@ describe('/api/plugins control-plane routes & degraded upstream lifecycle', () =
     });
     expect(deleteUpstreamRes.status).toBe(200);
 
-    const finalUninstall = await requestApp('/api/plugins/acme-plugin', {
+    const finalUninstall = await requestApp(`/api/plugins/${TEST_PLUGIN_ID}`, {
       method: 'DELETE',
       headers: { 'x-floway-session': adminSession },
     });

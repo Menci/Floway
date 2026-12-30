@@ -100,6 +100,7 @@ export {
 export {
   assertUpstreamKind,
   createSnapshotConfigReader,
+  isNamespacedUpstreamKind,
   isValidUpstreamKind,
   toUpstreamSnapshot,
   UPSTREAM_KIND_PATTERN,

@@ -5,6 +5,7 @@ import {
   createDegradedUpstreamWebRegistration,
   wrapPluginUpstreamRegistration,
 } from '../components/plugins/degraded-upstream';
+import { i18n } from '../i18n';
 import type { TFunction } from '../i18n/translation';
 import {
   getWebPluginClientState,
@@ -25,11 +26,15 @@ import { copilotWebMeta } from '@floway-dev/upstream-copilot-web/meta';
 import { customWebMeta } from '@floway-dev/upstream-custom-web/meta';
 import { kimiCodeWebMeta } from '@floway-dev/upstream-kimi-code-web/meta';
 import { ollamaWebMeta } from '@floway-dev/upstream-ollama-web/meta';
-import type { UpstreamKind } from '@floway-dev/upstream-shared';
+import {
+  isNamespacedUpstreamKind,
+  type UpstreamKind,
+} from '@floway-dev/upstream-shared';
 import { vertexWebMeta } from '@floway-dev/upstream-vertex-web/meta';
 import {
   initUpstreamWebRuntime,
   registerUpstreamWebRegistrations,
+  upstreamVendorLocaleNamespace,
   upstreamWebRegistry,
   type AnyUpstreamWebRegistration,
 } from '@floway-dev/upstream-web';
@@ -235,11 +240,31 @@ export const useRequiredUpstreamWebRegistration = (
   return useSyncExternalStore(subscribeRegistry, getSnapshot, getSnapshot);
 };
 
+const localizedUpstreamKindField = (
+  kind: UpstreamKind,
+  field: 'label' | 'description',
+  t: TFunction,
+  defaultValue: string,
+): string => {
+  if (isNamespacedUpstreamKind(kind)) {
+    return i18n.t(`kind.${field}`, {
+      ns: upstreamVendorLocaleNamespace(kind),
+      defaultValue,
+    });
+  }
+  return t(`upstreamVendors.${kind}.kind.${field}`, defaultValue);
+};
+
 export const localizedUpstreamKindLabel = (
   kind: UpstreamKind,
   t: TFunction,
   registration?: AnyUpstreamWebRegistration,
-): string => t(`upstreamVendors.${kind}.kind.label`, registration?.displayName ?? kind);
+): string => localizedUpstreamKindField(kind, 'label', t, registration?.displayName ?? kind);
+
+export const localizedUpstreamKindDescription = (
+  kind: UpstreamKind,
+  t: TFunction,
+): string => localizedUpstreamKindField(kind, 'description', t, '');
 
 export const useUpstreamWebRegistrations = (): readonly AnyUpstreamWebRegistration[] =>
   useSyncExternalStore(subscribeRegistry, getRegistrationsSnapshot, getRegistrationsSnapshot);

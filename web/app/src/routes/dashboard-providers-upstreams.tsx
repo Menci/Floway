@@ -25,6 +25,7 @@ import { useTranslation } from '../i18n/translation';
 import {
   ensureAllUpstreamPluginsLoaded,
   ensureUpstreamKindsResolved,
+  localizedUpstreamKindDescription,
   localizedUpstreamKindLabel,
   useCreatableUpstreamRegistrations,
   useUpstreamWebRegistration,
@@ -435,7 +436,7 @@ export default function DashboardProvidersUpstreams({ loaderData }: Route.Compon
               <MenuPopover>
                 <MenuList>
                   {creatableProviders.map(registration => {
-                    const description = t(`upstreamVendors.${registration.kind}.kind.description`, '');
+                    const description = localizedUpstreamKindDescription(registration.kind, t);
                     return (
                       <RouteMenuItem
                         icon={{
@@ -444,7 +445,7 @@ export default function DashboardProvidersUpstreams({ loaderData }: Route.Compon
                         }}
                         key={registration.kind}
                         subText={description || undefined}
-                        to={`/dashboard/providers/upstreams/new/${registration.kind}`}
+                        to={`/dashboard/providers/upstreams/new/${encodeURIComponent(registration.kind)}`}
                       >
                         {localizedUpstreamKindLabel(registration.kind, t, registration)}
                       </RouteMenuItem>

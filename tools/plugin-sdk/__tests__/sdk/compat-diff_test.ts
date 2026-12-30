@@ -29,7 +29,7 @@ describe('compat-diff & parseHostCompatTable', () => {
     expect(() => parseHostCompatTable({ hostContractEpoch: 1, packages: { zod: { z: 123 } } })).toThrow(/non-empty hash/);
   });
 
-  test('reports epoch bumps, removed packages/symbols, signature changes, and additions', () => {
+  test('reports epoch bumps, removed packages/symbols, signature changes, additions, and level tags', () => {
     const prev: HostCompatTable = {
       hostContractEpoch: 1,
       packages: {
@@ -72,8 +72,8 @@ describe('compat-diff & parseHostCompatTable', () => {
     const formatted = formatHostCompatDiff(diff);
     expect(formatted).toContain('[BREAKING] Host contract epoch changed: 1 -> 2');
     expect(formatted).toContain('[BREAKING] Removed host package: @floway-dev/removed');
-    expect(formatted).toContain('[CHANGED]  Signature changed: @floway-dev/upstream#changed');
-    expect(formatted).toContain('[ADDED]    Symbol: @floway-dev/upstream#addedSym');
+    expect(formatted).toContain('[CHANGED]  [standard] Signature changed: @floway-dev/upstream#changed');
+    expect(formatted).toContain('[ADDED]    [standard] Symbol: @floway-dev/upstream#addedSym');
   });
 
   test('reports clean diffs accurately', () => {

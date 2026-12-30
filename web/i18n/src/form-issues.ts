@@ -3,13 +3,15 @@ import { useTranslation as useI18nextTranslation } from 'react-i18next';
 
 // A schema message is an i18n key when the catalogue has one, and otherwise text
 // a parser produced about what the operator typed.
-export const useIssueText = () => {
+export const useIssueText = (ns?: string) => {
   const { i18n, t } = useI18nextTranslation();
   return useCallback(
     (message: string | undefined) => {
-      if (message === undefined || !i18n.exists(message)) return message;
-      return t(message);
+      if (message === undefined) return message;
+      if (ns !== undefined && i18n.exists(message, { ns })) return t(message, { ns });
+      if (i18n.exists(message)) return t(message);
+      return message;
     },
-    [i18n, t],
+    [i18n, ns, t],
   );
 };

@@ -23,7 +23,7 @@ const makeManifest = (overrides: Partial<PluginManifest> = {}): PluginManifest =
     hostContractEpoch: HOST_CONTRACT_EPOCH,
   },
   contributions: {
-    upstreams: [{ kind: 'acme', displayName: 'Acme' }],
+    upstreams: [{ kind: 'acme-plugin:acme', displayName: 'Acme' }],
   },
   server: { entry: 'server/index.mjs' },
   web: { entry: 'web/index.mjs' },
@@ -54,7 +54,7 @@ describe('plugin report helpers', () => {
 
     const unsupportedVersion = parseStoredManifest(JSON.stringify({
       ...makeManifest(),
-      schemaVersion: 99,
+      schemaVersion: 1,
     }));
     expect(unsupportedVersion.manifest).toBeNull();
     expect(unsupportedVersion.diagnostics).toEqual([

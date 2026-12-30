@@ -3,10 +3,17 @@
 // `export default (__flowayImport) => pluginModule` and resolves every host
 // dependency exclusively through `__flowayImport(specifier)`.
 //
-// Plugins ALWAYS adapt to the host; only the specifiers explicitly listed here
-// are exposed to plugins, and the host may change or remove symbols freely.
+// Exposed host modules are classified into two explicit levels:
+// - `'standard'`: preferred, lower-friction surface for plugin authors. This
+//   is NOT a stability or backwards-compatibility guarantee — Floway core
+//   evolves freely and never retains legacy shims for `'standard'` modules.
+// - `'internal'`: deeper host implementation modules that churn with internal
+//   refactors. Plugins may still import them by declaring each specifier under
+//   `internalHostModules` in the plugin manifest.
 
 import type { PluginSide } from './report.ts';
+
+export type HostModuleLevel = 'standard' | 'internal';
 
 export type HostImportFn = (specifier: string) => Readonly<Record<string, unknown>>;
 
@@ -58,57 +65,78 @@ export const instantiatePluginFactory = <TContext extends PluginBaseContext = Pl
   return pluginModule as PluginModule<TContext>;
 };
 
-export const HOST_SERVER_MODULE_SPECIFIERS = [
-  '@floway-dev/gateway-repo',
-  '@floway-dev/gateway-runtime',
-  '@floway-dev/http',
-  '@floway-dev/json-shared',
-  '@floway-dev/pipeline',
-  '@floway-dev/platform',
-  '@floway-dev/pricing',
-  '@floway-dev/protocols/anthropic-messages',
-  '@floway-dev/protocols/common',
-  '@floway-dev/protocols/decision',
-  '@floway-dev/protocols/gemini-generate-content',
-  '@floway-dev/protocols/openai-alpha-search',
-  '@floway-dev/protocols/openai-audio',
-  '@floway-dev/protocols/openai-chat-completions',
-  '@floway-dev/protocols/openai-completions',
-  '@floway-dev/protocols/openai-embeddings',
-  '@floway-dev/protocols/openai-images',
-  '@floway-dev/protocols/openai-responses',
-  '@floway-dev/protocols/rerank',
-  '@floway-dev/translate',
-  '@floway-dev/translate/decision',
-  '@floway-dev/translate/images',
-  '@floway-dev/translate/lowering',
-  '@floway-dev/translate/rerank',
-  '@floway-dev/upstream',
-  '@floway-dev/upstream/client-profiles',
-  '@floway-dev/upstream-control-plane',
-  '@floway-dev/upstream-shared',
-  'hono',
-  'hono/client',
-  'zod',
-] as const;
+export const HOST_SERVER_MODULE_LEVELS = {
+  '@floway-dev/gateway-repo': 'internal',
+  '@floway-dev/gateway-runtime': 'internal',
+  '@floway-dev/http': 'internal',
+  '@floway-dev/json-shared': 'standard',
+  '@floway-dev/pipeline': 'standard',
+  '@floway-dev/platform': 'internal',
+  '@floway-dev/pricing': 'standard',
+  '@floway-dev/protocols/anthropic-messages': 'standard',
+  '@floway-dev/protocols/common': 'standard',
+  '@floway-dev/protocols/decision': 'standard',
+  '@floway-dev/protocols/gemini-generate-content': 'standard',
+  '@floway-dev/protocols/openai-alpha-search': 'standard',
+  '@floway-dev/protocols/openai-audio': 'standard',
+  '@floway-dev/protocols/openai-chat-completions': 'standard',
+  '@floway-dev/protocols/openai-completions': 'standard',
+  '@floway-dev/protocols/openai-embeddings': 'standard',
+  '@floway-dev/protocols/openai-images': 'standard',
+  '@floway-dev/protocols/openai-responses': 'standard',
+  '@floway-dev/protocols/rerank': 'standard',
+  '@floway-dev/translate': 'standard',
+  '@floway-dev/translate/decision': 'standard',
+  '@floway-dev/translate/images': 'standard',
+  '@floway-dev/translate/lowering': 'standard',
+  '@floway-dev/translate/rerank': 'standard',
+  '@floway-dev/upstream': 'standard',
+  '@floway-dev/upstream/client-profiles': 'standard',
+  '@floway-dev/upstream-control-plane': 'standard',
+  '@floway-dev/upstream-shared': 'standard',
+  hono: 'standard',
+  'hono/client': 'standard',
+  zod: 'standard',
+} as const satisfies Record<string, HostModuleLevel>;
 
-export type HostServerModuleSpecifier = (typeof HOST_SERVER_MODULE_SPECIFIERS)[number];
+export type HostServerModuleSpecifier = keyof typeof HOST_SERVER_MODULE_LEVELS;
 
-export const HOST_WEB_MODULE_SPECIFIERS = [
-  '@floway-dev/pricing',
-  '@floway-dev/upstream-shared',
-  '@floway-dev/upstream-web',
-  '@floway-dev/web-i18n',
-  '@floway-dev/web-lib',
-  '@floway-dev/web-ui',
-  '@floway-dev/web-ui/markdown',
-  '@floway-dev/web-winui',
-  'hono/client',
-  'react',
-  'react/jsx-runtime',
-  'react-dom',
-  'react-hook-form',
-  'zod',
-] as const;
+export const HOST_SERVER_MODULE_SPECIFIERS = Object.keys(
+  HOST_SERVER_MODULE_LEVELS,
+) as readonly HostServerModuleSpecifier[];
 
-export type HostWebModuleSpecifier = (typeof HOST_WEB_MODULE_SPECIFIERS)[number];
+export const HOST_WEB_MODULE_LEVELS = {
+  '@floway-dev/pricing': 'standard',
+  '@floway-dev/upstream-shared': 'standard',
+  '@floway-dev/upstream-web': 'standard',
+  '@floway-dev/web-i18n': 'standard',
+  '@floway-dev/web-lib': 'standard',
+  '@floway-dev/web-ui': 'standard',
+  '@floway-dev/web-ui/markdown': 'standard',
+  '@floway-dev/web-winui': 'standard',
+  'hono/client': 'standard',
+  react: 'standard',
+  'react/jsx-runtime': 'standard',
+  'react-dom': 'standard',
+  'react-hook-form': 'standard',
+  zod: 'standard',
+} as const satisfies Record<string, HostModuleLevel>;
+
+export type HostWebModuleSpecifier = keyof typeof HOST_WEB_MODULE_LEVELS;
+
+export const HOST_WEB_MODULE_SPECIFIERS = Object.keys(
+  HOST_WEB_MODULE_LEVELS,
+) as readonly HostWebModuleSpecifier[];
+
+export const getHostModuleLevel = (
+  side: PluginSide,
+  specifier: string,
+): HostModuleLevel | null => {
+  const table: Readonly<Record<string, HostModuleLevel>> = side === 'server'
+    ? HOST_SERVER_MODULE_LEVELS
+    : HOST_WEB_MODULE_LEVELS;
+  return Object.hasOwn(table, specifier) ? table[specifier]! : null;
+};
+
+export const isInternalHostModule = (side: PluginSide, specifier: string): boolean =>
+  getHostModuleLevel(side, specifier) === 'internal';

@@ -360,7 +360,7 @@ describe('uploadPluginArchive', () => {
       error: 'Plugin contribution still in use',
       inUse: [{
         contributionType: 'upstreams',
-        contributionId: 'acme-upload',
+        contributionId: 'acme.upload-test:acme-upload',
         resourceId: 'up_1',
         resourceName: 'Prod Acme',
       }],
@@ -379,7 +379,7 @@ describe('uploadPluginArchive', () => {
       });
       expect(code).toBe(1);
       expect(stderr.join('\n')).toContain('Plugin contribution still in use');
-      expect(stderr.join('\n')).toContain('Prod Acme (upstreams:acme-upload)');
+      expect(stderr.join('\n')).toContain('Prod Acme (upstreams:acme.upload-test:acme-upload)');
       expect(stderr.join('\n')).toContain('[ERROR][server][SETUP_THROW] Setup failed');
     } finally {
       process.chdir(prevCwd);

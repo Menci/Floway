@@ -3,6 +3,9 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 
 import { resolveSdkPackageRoot } from './sdk-root.ts';
 import {
+  formatNamespacedContributionId,
+  parseOwnedContributionSlug,
+  PLUGIN_CONTRIBUTION_SLUG_PATTERN,
   PLUGIN_ID_PATTERN,
   pluginUpstreamContributionSchema,
 } from '@floway-dev/gateway-plugins-shared';
@@ -211,25 +214,56 @@ export interface InitPluginResult {
   readonly createdFiles: readonly string[];
 }
 
+const resolveScaffoldUpstreamKind = (
+  pluginId: string,
+  derivedSlug: string,
+  explicitKind?: string,
+): { readonly upstreamKind: string; readonly kindSlug: string } => {
+  if (explicitKind === undefined) {
+    return {
+      upstreamKind: formatNamespacedContributionId(pluginId, derivedSlug),
+      kindSlug: derivedSlug,
+    };
+  }
+  if (explicitKind.includes(':')) {
+    const slug = parseOwnedContributionSlug(pluginId, explicitKind);
+    if (slug === null) {
+      throw new Error(
+        `Invalid upstream kind "${explicitKind}" for plugin "${pluginId}". Expected "${pluginId}:<slug>" where <slug> matches ${PLUGIN_CONTRIBUTION_SLUG_PATTERN}.`,
+      );
+    }
+    return { upstreamKind: explicitKind, kindSlug: slug };
+  }
+  if (!PLUGIN_CONTRIBUTION_SLUG_PATTERN.test(explicitKind)) {
+    throw new Error(
+      `Invalid upstream kind slug "${explicitKind}". Expected lowercase slug matching ${PLUGIN_CONTRIBUTION_SLUG_PATTERN}.`,
+    );
+  }
+  return {
+    upstreamKind: formatNamespacedContributionId(pluginId, explicitKind),
+    kindSlug: explicitKind,
+  };
+};
+
 export const initPluginProject = (
   targetDir: string,
   options: InitPluginOptions = {},
 ): InitPluginResult => {
   const absTargetDir = resolve(targetDir);
   const derivedSlug = toSlug(basename(absTargetDir));
-  const upstreamKind = options.kind ?? derivedSlug;
   const pluginId = options.id ?? derivedSlug;
-  const displayName = options.displayName ?? toTitleCase(upstreamKind);
+  if (!PLUGIN_ID_PATTERN.test(pluginId)) {
+    throw new Error(`Invalid plugin id "${pluginId}". Must match ${PLUGIN_ID_PATTERN}.`);
+  }
+  const { upstreamKind, kindSlug } = resolveScaffoldUpstreamKind(pluginId, derivedSlug, options.kind);
+  const displayName = options.displayName ?? toTitleCase(kindSlug);
   const pluginName = options.name ?? `${displayName} Upstream Plugin`;
   const version = validateVersion(options.version ?? '0.1.0');
   const flowayUrl = resolveFlowayUrl(options.url);
   const packageName = toSlug(pluginId);
 
-  if (!PLUGIN_ID_PATTERN.test(pluginId)) {
-    throw new Error(`Invalid plugin id "${pluginId}". Must match ${PLUGIN_ID_PATTERN}.`);
-  }
   pluginUpstreamContributionSchema.parse({ kind: upstreamKind, displayName });
-  const pascalKind = toPascalIdentifier(upstreamKind);
+  const pascalKind = toPascalIdentifier(kindSlug);
   const sdkDependencySpec = resolveSdkDependencySpec(absTargetDir, options.sdkTarball);
 
   const vars: Record<string, string> = {
