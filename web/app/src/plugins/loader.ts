@@ -523,6 +523,9 @@ const fetchWebRuntimeManifest = (): Promise<readonly PluginWebRuntimeEntry[] | n
 const ensureManifestLoaded = async (
   forceRefresh: boolean,
 ): Promise<{ readonly entries: readonly PluginWebRuntimeEntry[] | null; readonly refreshed: boolean }> => {
+  if (inFlightManifestFetch !== null) {
+    return { entries: await inFlightManifestFetch, refreshed: true };
+  }
   if (!forceRefresh && cachedManifest !== null) {
     return { entries: cachedManifest, refreshed: false };
   }

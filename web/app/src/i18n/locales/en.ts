@@ -1974,7 +1974,7 @@ const en = {
         issues: 'Issues',
         sectionPanel: 'Panel',
         panelUnavailableTitle: 'Panel unavailable',
-        panelUnavailableDescription: 'This plugin could not load its panel on this Floway version.',
+        panelUnavailableDescription: 'This plugin could not load its panel due to a compatibility or initialization error.',
         sectionActions: 'Actions',
         downloadDescription: 'Save the installed `.flwplg` archive',
         uninstallUsedBy: 'Used by {{upstreams}}',

@@ -1,7 +1,10 @@
 import { useContext, useState } from 'react';
 import { Navigate } from 'react-router';
 
-import { usePluginsDataStore } from '../components/plugins/data-store';
+import {
+  awaitPendingPluginsSectionLoad,
+  usePluginsDataStore,
+} from '../components/plugins/data-store';
 import { PluginDetailPage } from '../components/plugins/detail-page';
 import { useTranslation } from '../i18n/translation';
 import { ensurePluginPanelResolved } from '../plugins/panel-driver';
@@ -18,6 +21,8 @@ import {
 
 export async function clientLoader({ params, request }: Route.ClientLoaderArgs) {
   await requireDashboardAdmin(request);
+  await awaitPendingPluginsSectionLoad();
+  if (request.signal.aborted) return null;
   const pluginId = params.pluginId;
   const plugins = usePluginsDataStore.getState().plugins;
   if (plugins !== null) {

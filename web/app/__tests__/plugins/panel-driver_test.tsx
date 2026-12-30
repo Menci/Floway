@@ -15,8 +15,7 @@ import {
   ensurePluginPanelResolved,
   getPluginPanelEntryForTesting,
   isPluginPanelReadyForSha256,
-  usePluginPanelEntry,
-  usePluginPanelPreloaded,
+  usePluginPanelSnapshot,
 } from '../../src/plugins/panel-driver';
 import { primeDefaultSession } from '../test-session';
 import type {
@@ -81,19 +80,18 @@ const makePanelEntry = (overrides: Partial<PluginWebRuntimeEntry> = {}): PluginW
 };
 
 function PanelHarness({ pluginId }: { readonly pluginId: string }) {
-  const entry = usePluginPanelEntry(pluginId);
-  const preloaded = usePluginPanelPreloaded(pluginId);
-  if (entry === undefined) return <div data-testid="panel-state">loading</div>;
-  if (entry.status === 'degraded') return <div data-testid="panel-state">degraded</div>;
-  if (entry.load !== undefined && preloaded?.sha256 !== entry.sha256) {
-    return <div data-testid="panel-state">preloading</div>;
+  const snapshot = usePluginPanelSnapshot(pluginId);
+  if (snapshot === undefined) return <div data-testid="panel-state">loading</div>;
+  if (snapshot.status === 'degraded') return <div data-testid="panel-state">degraded</div>;
+  if (snapshot.status === 'load-error') {
+    return <div data-testid="panel-state">{snapshot.error.message}</div>;
   }
-  const Comp = entry.Component;
+  const Comp = snapshot.Component;
   return (
     <Comp
       apiBase={`/api/plugins/${encodeURIComponent(pluginId)}/ext`}
       fetch={globalThis.fetch}
-      initialData={preloaded?.status === 'loaded' ? preloaded.data : undefined}
+      initialData={snapshot.initialData}
       pluginId={pluginId}
     />
   );

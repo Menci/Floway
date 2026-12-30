@@ -1941,7 +1941,7 @@ const zhHansCN = {
         issues: '问题',
         sectionPanel: '面板',
         panelUnavailableTitle: '面板不可用',
-        panelUnavailableDescription: '该插件的面板无法在当前 Floway 版本上加载。',
+        panelUnavailableDescription: '由于兼容性或初始化错误，该插件未能加载其面板。',
         sectionActions: '操作',
         downloadDescription: '保存已安装的 `.flwplg` 插件包',
         uninstallUsedBy: '正被 {{upstreams}} 使用',

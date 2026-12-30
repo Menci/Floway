@@ -1,13 +1,13 @@
 import { useEffect, useMemo } from 'react';
 
 import { useTranslation } from '../../i18n/translation';
+import { useWebPluginClientState } from '../../plugins/client-state';
 import {
   createPluginPanelFetch,
   ensurePluginPanelResolved,
   isPluginPanelReadyForSha256,
   pluginControlRoutesBasePath,
-  usePluginPanelEntry,
-  usePluginPanelPreloaded,
+  usePluginPanelSnapshot,
 } from '../../plugins/panel-driver';
 import { PluginErrorBoundary } from './error-boundary';
 import {
@@ -30,21 +30,26 @@ export function PluginPanelSection({
   readonly pluginSha256: string;
 }) {
   const { t } = useTranslation();
-  const panelEntry = usePluginPanelEntry(pluginId);
-  const preloaded = usePluginPanelPreloaded(pluginId);
+  const hasSyncError = useWebPluginClientState().syncError !== null;
+  const snapshot = usePluginPanelSnapshot(pluginId);
   const apiBase = pluginControlRoutesBasePath(pluginId);
   const panelFetch = useMemo(() => createPluginPanelFetch(apiBase), [apiBase]);
 
   useEffect(() => {
-    if (!isPluginPanelReadyForSha256(pluginId, pluginSha256)) {
-      void ensurePluginPanelResolved(pluginId, { expectedSha256: pluginSha256 });
+    if (hasSyncError || isPluginPanelReadyForSha256(pluginId, pluginSha256)) {
+      return;
     }
-  }, [pluginId, pluginSha256]);
+    const controller = new AbortController();
+    void ensurePluginPanelResolved(pluginId, {
+      expectedSha256: pluginSha256,
+      signal: controller.signal,
+    });
+    return () => {
+      controller.abort();
+    };
+  }, [hasSyncError, pluginId, pluginSha256]);
 
-  if (
-    panelEntry === undefined
-    || (panelEntry.status === 'ready' && panelEntry.load !== undefined && preloaded?.sha256 !== panelEntry.sha256)
-  ) {
+  if (snapshot === undefined) {
     return null;
   }
 
@@ -54,7 +59,7 @@ export function PluginPanelSection({
         <SectionHeader level={4} title={panelTitle} />
       </div>
 
-      {panelEntry.status === 'degraded' ? (
+      {snapshot.status === 'degraded' ? (
         <MessageBar intent="warning">
           <MessageBarBody>
             <MessageBarTitle>{t('plugins.detail.panelUnavailableTitle')}</MessageBarTitle>
@@ -63,17 +68,17 @@ export function PluginPanelSection({
         </MessageBar>
       ) : (
         <PluginErrorBoundary
-          key={`${pluginId}:${panelEntry.sha256}:${preloaded?.loadSeq ?? 0}:panel`}
+          key={`${pluginId}:${snapshot.sha256}:${snapshot.loadSeq}:panel`}
           pluginId={pluginId}
           showIssues={false}
         >
-          {panelEntry.load !== undefined && preloaded?.status === 'error' ? (
-            <ThrowPanelLoadError error={preloaded.error} />
+          {snapshot.status === 'load-error' ? (
+            <ThrowPanelLoadError error={snapshot.error} />
           ) : (
-            <panelEntry.Component
+            <snapshot.Component
               apiBase={apiBase}
               fetch={panelFetch}
-              initialData={panelEntry.load !== undefined && preloaded?.status === 'loaded' ? preloaded.data : undefined}
+              initialData={snapshot.initialData}
               pluginId={pluginId}
             />
           )}

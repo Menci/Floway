@@ -185,6 +185,15 @@ export function PluginDetailPage({
         ]}
       />
 
+      {clientState.syncError !== null && (
+        <MessageBar intent="error">
+          <MessageBarBody>
+            <MessageBarTitle>{t('plugins.syncError.title')}</MessageBarTitle>
+            {t('plugins.syncError.detail', { message: clientState.syncError })}
+          </MessageBarBody>
+        </MessageBar>
+      )}
+
       {error && (
         <OutcomeMessageBar onDismiss={() => setError(null)}>{error}</OutcomeMessageBar>
       )}

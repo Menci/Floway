@@ -1067,4 +1067,73 @@ describe('syncWebPlugins', () => {
       sha256: 'sha-toggled-1',
     });
   });
+
+  it('awaits an in-flight manifest refresh in ensureContributionsResolved instead of serving stale cachedManifest', async () => {
+    let releaseSecondManifest!: (response: Response) => void;
+    const secondManifestPromise = new Promise<Response>(resolve => {
+      releaseSecondManifest = resolve;
+    });
+    let manifestCalls = 0;
+    const requestedEntries: string[] = [];
+
+    const makePanelManifestEntry = (sha256: string): PluginWebRuntimeEntry => ({
+      id: 'acme.refresh',
+      name: 'Acme Refresh',
+      version: sha256 === 'sha-v2' ? '2.0.0' : '1.0.0',
+      sha256,
+      status: 'compatible',
+      serverStatus: 'active',
+      contributions: { panel: { title: 'Refresh Panel' } },
+      entryUrl: `/api/plugins/acme.refresh/${sha256}/assets/web/index.mjs`,
+      styleUrls: [],
+      localeUrls: {},
+      diagnostics: [],
+    });
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost').pathname;
+      if (url === '/api/plugins/web-runtime') {
+        manifestCalls += 1;
+        if (manifestCalls === 1) {
+          return Response.json({ plugins: [makePanelManifestEntry('sha-v1')] } satisfies PluginWebRuntimeResponse);
+        }
+        return await secondManifestPromise;
+      }
+      if (url.endsWith('/assets/web/index.mjs')) {
+        requestedEntries.push(url);
+        return new Response(`
+          export default () => ({
+            setup(ctx) {
+              ctx.registerPanel({ component: () => null });
+            },
+          });
+        `);
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }));
+
+    // Populate cachedManifest with sha-v1 (on-demand panel stays unloaded).
+    await syncWebPlugins();
+    expect(requestedEntries).toEqual([]);
+
+    // Start a manifest refresh returning sha-v2; while it is in flight,
+    // ensureContributionsResolved must wait for it instead of loading sha-v1.
+    const refreshTask = syncWebPlugins();
+    await waitFor(() => expect(manifestCalls).toBe(2));
+
+    const resolveTask = ensureContributionsResolved('panel', ['acme.refresh']);
+    await Promise.resolve();
+    expect(requestedEntries).toEqual([]);
+
+    releaseSecondManifest(Response.json({
+      plugins: [makePanelManifestEntry('sha-v2')],
+    } satisfies PluginWebRuntimeResponse));
+    await Promise.all([refreshTask, resolveTask]);
+
+    expect(requestedEntries).toEqual(['/api/plugins/acme.refresh/sha-v2/assets/web/index.mjs']);
+    expect(getPluginPanelEntryForTesting('acme.refresh')).toMatchObject({
+      status: 'ready',
+      sha256: 'sha-v2',
+    });
+  });
 });

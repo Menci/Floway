@@ -38,24 +38,30 @@ type PluginPanelEntry =
     readonly sha256?: string;
   };
 
-export type PluginPanelPreloaded =
+export type PluginPanelSnapshot =
   | {
+    readonly status: 'ready';
     readonly sha256: string;
+    readonly Component: PluginPanelComponent;
     readonly loadSeq: number;
-    readonly status: 'loaded';
-    readonly data: unknown;
+    readonly initialData: unknown;
   }
   | {
+    readonly status: 'load-error';
     readonly sha256: string;
     readonly loadSeq: number;
-    readonly status: 'error';
     readonly error: Error;
+  }
+  | {
+    readonly status: 'degraded';
+    readonly sha256?: string;
   };
 
 const UNKNOWN_DEGRADED_PANEL_ENTRY: PluginPanelEntry = { status: 'degraded' };
+const UNKNOWN_DEGRADED_PANEL_SNAPSHOT: PluginPanelSnapshot = { status: 'degraded' };
 
 const entries = new Map<string, PluginPanelEntry>();
-const preloadedByPlugin = new Map<string, PluginPanelPreloaded>();
+const renderedSnapshots = new Map<string, PluginPanelSnapshot>();
 const activeLoadControllers = new Map<string, AbortController>();
 const loadSeqByPlugin = new Map<string, number>();
 const appliedLocalesByPlugin = new Map<string, Set<string>>();
@@ -65,6 +71,12 @@ const notifyListeners = (): void => {
   for (const listener of [...listeners]) {
     listener();
   }
+};
+
+const nextLoadSeq = (pluginId: string): number => {
+  const next = (loadSeqByPlugin.get(pluginId) ?? 0) + 1;
+  loadSeqByPlugin.set(pluginId, next);
+  return next;
 };
 
 const isReactComponent = (value: unknown): value is PluginPanelComponent =>
@@ -114,11 +126,6 @@ const abortActiveLoad = (pluginId: string): void => {
   }
 };
 
-const clearPluginPreloaded = (pluginId: string): boolean => {
-  abortActiveLoad(pluginId);
-  return preloadedByPlugin.delete(pluginId);
-};
-
 const clearPluginLocales = (pluginId: string, refresh = true): boolean => {
   const languages = appliedLocalesByPlugin.get(pluginId);
   if (languages === undefined) return false;
@@ -160,26 +167,13 @@ const subscribePluginPanels = (listener: () => void): (() => void) => {
   };
 };
 
-export const usePluginPanelEntry = (pluginId: string): PluginPanelEntry | undefined => {
-  const getSnapshot = useCallback(() => entries.get(pluginId), [pluginId]);
+export const usePluginPanelSnapshot = (pluginId: string): PluginPanelSnapshot | undefined => {
+  const getSnapshot = useCallback(() => renderedSnapshots.get(pluginId), [pluginId]);
   return useSyncExternalStore(subscribePluginPanels, getSnapshot, getSnapshot);
 };
 
-export const usePluginPanelPreloaded = (pluginId: string): PluginPanelPreloaded | undefined => {
-  const getSnapshot = useCallback(() => preloadedByPlugin.get(pluginId), [pluginId]);
-  return useSyncExternalStore(subscribePluginPanels, getSnapshot, getSnapshot);
-};
-
-export const isPluginPanelReadyForSha256 = (pluginId: string, sha256: string): boolean => {
-  const entry = entries.get(pluginId);
-  if (entry === undefined) return false;
-  if (entry.status === 'degraded') {
-    return entry.sha256 === sha256;
-  }
-  if (entry.sha256 !== sha256) return false;
-  if (entry.load === undefined) return true;
-  return preloadedByPlugin.get(pluginId)?.sha256 === sha256;
-};
+export const isPluginPanelReadyForSha256 = (pluginId: string, sha256: string): boolean =>
+  renderedSnapshots.get(pluginId)?.sha256 === sha256;
 
 export const ensurePluginPanelResolved = async (
   pluginId: string,
@@ -221,9 +215,7 @@ export const ensurePluginPanelResolved = async (
     }
   }
 
-  const loadSeq = (loadSeqByPlugin.get(pluginId) ?? 0) + 1;
-  loadSeqByPlugin.set(pluginId, loadSeq);
-
+  const loadSeq = nextLoadSeq(pluginId);
   const apiBase = pluginControlRoutesBasePath(pluginId);
   const panelFetch = createPluginPanelFetch(apiBase);
 
@@ -242,20 +234,21 @@ export const ensurePluginPanelResolved = async (
       signal: controller.signal,
     });
     if (!isStillCurrent()) return;
-    preloadedByPlugin.set(pluginId, {
+    renderedSnapshots.set(pluginId, {
+      status: 'ready',
       sha256: entry.sha256,
+      Component: entry.Component,
       loadSeq,
-      status: 'loaded',
-      data,
+      initialData: data,
     });
     notifyListeners();
   } catch (error) {
     if (!isStillCurrent()) return;
     const normalized = error instanceof Error ? error : new Error(String(error));
-    preloadedByPlugin.set(pluginId, {
+    renderedSnapshots.set(pluginId, {
+      status: 'load-error',
       sha256: entry.sha256,
       loadSeq,
-      status: 'error',
       error: normalized,
     });
     notifyListeners();
@@ -326,7 +319,7 @@ const panelDriver: WebPluginContributionDriver = {
           return;
         }
 
-        clearPluginPreloaded(pluginId);
+        abortActiveLoad(pluginId);
 
         if (registered === null) {
           clearPluginLocales(pluginId);
@@ -338,7 +331,9 @@ const panelDriver: WebPluginContributionDriver = {
             detail: 'panel',
           };
           recordWebPluginClientDiagnostic(pluginId, diagnostic);
-          entries.set(pluginId, { status: 'degraded', sha256: entry.sha256 });
+          const degraded = { status: 'degraded', sha256: entry.sha256 } as const;
+          entries.set(pluginId, degraded);
+          renderedSnapshots.set(pluginId, degraded);
           notifyListeners();
           return;
         }
@@ -357,24 +352,38 @@ const panelDriver: WebPluginContributionDriver = {
           Component: registered.Component,
           ...(registered.load !== undefined ? { load: registered.load } : {}),
         });
-        notifyListeners();
+        // Keep any prior rendered snapshot intact while a newly upgraded bundle's
+        // async `load()` runs so in-place sha256 upgrades transition atomically.
+        if (registered.load === undefined) {
+          renderedSnapshots.set(pluginId, {
+            status: 'ready',
+            sha256: entry.sha256,
+            Component: registered.Component,
+            loadSeq: nextLoadSeq(pluginId),
+            initialData: undefined,
+          });
+          notifyListeners();
+        }
       },
     };
   },
 
   clearPlugin(pluginId) {
+    abortActiveLoad(pluginId);
     const removedEntry = entries.delete(pluginId);
-    const removedPreloaded = clearPluginPreloaded(pluginId);
+    const removedSnapshot = renderedSnapshots.delete(pluginId);
     clearPluginLocales(pluginId);
-    if (removedEntry || removedPreloaded) {
+    if (removedEntry || removedSnapshot) {
       notifyListeners();
     }
   },
 
   markDegraded(pluginId, entry) {
     if (entry.contributions.panel === undefined) return;
-    clearPluginPreloaded(pluginId);
-    entries.set(pluginId, { status: 'degraded', sha256: entry.sha256 });
+    abortActiveLoad(pluginId);
+    const degraded = { status: 'degraded', sha256: entry.sha256 } as const;
+    entries.set(pluginId, degraded);
+    renderedSnapshots.set(pluginId, degraded);
     notifyListeners();
   },
 
@@ -396,18 +405,19 @@ const panelDriver: WebPluginContributionDriver = {
   },
 
   registerUnknownDegradedFallback(id) {
-    clearPluginPreloaded(id);
+    abortActiveLoad(id);
     entries.set(id, UNKNOWN_DEGRADED_PANEL_ENTRY);
+    renderedSnapshots.set(id, UNKNOWN_DEGRADED_PANEL_SNAPSHOT);
     notifyListeners();
   },
 
   resetForTesting() {
-    const hadState = entries.size > 0 || preloadedByPlugin.size > 0;
+    const hadState = entries.size > 0 || renderedSnapshots.size > 0;
     for (const controller of activeLoadControllers.values()) {
       controller.abort();
     }
     activeLoadControllers.clear();
-    preloadedByPlugin.clear();
+    renderedSnapshots.clear();
     loadSeqByPlugin.clear();
     for (const pluginId of [...appliedLocalesByPlugin.keys()]) {
       clearPluginLocales(pluginId, false);

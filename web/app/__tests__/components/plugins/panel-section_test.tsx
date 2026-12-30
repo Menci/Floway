@@ -3,7 +3,7 @@ import { createMemoryRouter, Outlet, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { getSessionToken, onSessionInvalidated } from '../../../src/auth/session';
-import { usePluginsDataStore } from '../../../src/components/plugins/data-store';
+import { loadPluginsSection, usePluginsDataStore } from '../../../src/components/plugins/data-store';
 import { i18n, setLanguage } from '../../../src/i18n';
 import {
   resetWebPluginsForTesting,
@@ -773,6 +773,288 @@ describe('PluginDetailPage panel section', () => {
     });
 
     await waitFor(() => expect(screen.getByTestId('panel-version').textContent).toBe('v2'));
+  });
+
+  it('waits for an in-flight loadPluginsSection() refresh in detail clientLoader before preloading the panel', async () => {
+    let releasePluginsFetch!: (response: Response) => void;
+    const pluginsFetchPromise = new Promise<Response>(resolve => {
+      releasePluginsFetch = resolve;
+    });
+    const staleReport = makeReport({ sha256: 'sha-panel-1', version: '1.0.0', enabled: false, status: 'disabled', serverStatus: 'disabled', webStatus: 'disabled' });
+    const freshReport = makeReport({ sha256: 'sha-panel-2', version: '2.0.0', enabled: true });
+    let statusCalls = 0;
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost').pathname;
+      if (url === '/api/plugins') {
+        return await pluginsFetchPromise;
+      }
+      if (url === '/api/plugins/sdk/meta.json') {
+        return new Response('Not found', { status: 404 });
+      }
+      if (url === '/api/plugins/web-runtime') {
+        return Response.json({
+          plugins: [{
+            id: 'acme.panel',
+            name: 'Acme Panel Plugin',
+            version: '2.0.0',
+            sha256: 'sha-panel-2',
+            status: 'compatible',
+            serverStatus: 'active',
+            contributions: { panel: { title: 'Custom Panel Title' } },
+            entryUrl: '/api/plugins/acme.panel/sha-panel-2/assets/web/index.mjs',
+            styleUrls: [],
+            localeUrls: {},
+            diagnostics: [],
+          }],
+        } satisfies PluginWebRuntimeResponse);
+      }
+      if (url === '/api/plugins/acme.panel/sha-panel-2/assets/web/index.mjs') {
+        return new Response(`
+          export default (__flowayImport) => {
+            const react = __flowayImport('react');
+            return {
+              setup(ctx) {
+                ctx.registerPanel({
+                  async load({ apiBase, fetch, signal }) {
+                    const res = await fetch(apiBase + '/status', { signal });
+                    return await res.json();
+                  },
+                  component: ({ initialData }) =>
+                    react.createElement('div', { 'data-testid': 'reentry-panel' }, initialData.version),
+                });
+              },
+            };
+          };
+        `);
+      }
+      if (url === '/api/plugins/acme.panel/ext/status') {
+        statusCalls += 1;
+        return Response.json({ version: 'fresh-v2' });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }));
+
+    usePluginsDataStore.getState().setSnapshot({
+      plugins: [staleReport],
+      sdkMeta: null,
+      error: null,
+      sdkError: null,
+    });
+
+    const sectionTask = loadPluginsSection();
+    const detailTask = detailClientLoader(detailLoaderArgs('acme.panel'));
+
+    await Promise.resolve();
+    expect(statusCalls).toBe(0);
+
+    releasePluginsFetch(Response.json({ plugins: [freshReport] }));
+    await Promise.all([sectionTask, detailTask]);
+    expect(statusCalls).toBe(1);
+
+    renderDetailPage(freshReport);
+    expect(screen.getByTestId('reentry-panel').textContent).toBe('fresh-v2');
+    await act(async () => {});
+    expect(statusCalls).toBe(1);
+  });
+
+  it('surfaces web-runtime syncError on the detail page without triggering a duplicate post-mount web-runtime fetch', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    let webRuntimeCalls = 0;
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost').pathname;
+      if (url === '/api/plugins/web-runtime') {
+        webRuntimeCalls += 1;
+        return new Response('Service Unavailable', { status: 503 });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }));
+
+    const plugin = makeReport();
+    usePluginsDataStore.getState().setSnapshot({
+      plugins: [plugin],
+      sdkMeta: null,
+      error: null,
+      sdkError: null,
+    });
+
+    await detailClientLoader(detailLoaderArgs(plugin.id));
+    expect(webRuntimeCalls).toBe(1);
+
+    renderDetailPage(plugin);
+    expect(screen.getByText(i18n.t('plugins.syncError.title'))).toBeTruthy();
+    expect(screen.getByText(i18n.t('plugins.syncError.detail', { message: 'HTTP 503' }))).toBeTruthy();
+
+    await act(async () => {});
+    expect(webRuntimeCalls).toBe(1);
+  });
+
+  it('aborts the fallback useEffect panel load when unmounted before completion', async () => {
+    let observedSignal: AbortSignal | undefined;
+    let releaseStatus!: (response: Response) => void;
+    const statusPromise = new Promise<Response>(resolve => {
+      releaseStatus = resolve;
+    });
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost').pathname;
+      if (url === '/api/plugins/web-runtime') {
+        return Response.json({
+          plugins: [{
+            id: 'acme.panel',
+            name: 'Acme Panel Plugin',
+            version: '1.0.0',
+            sha256: 'sha-panel-1',
+            status: 'compatible',
+            serverStatus: 'active',
+            contributions: { panel: { title: 'Custom Panel Title' } },
+            entryUrl: '/api/plugins/acme.panel/sha-panel-1/assets/web/index.mjs',
+            styleUrls: [],
+            localeUrls: {},
+            diagnostics: [],
+          }],
+        } satisfies PluginWebRuntimeResponse);
+      }
+      if (url === '/api/plugins/acme.panel/sha-panel-1/assets/web/index.mjs') {
+        return new Response(`
+          export default (__flowayImport) => {
+            const react = __flowayImport('react');
+            return {
+              setup(ctx) {
+                ctx.registerPanel({
+                  async load({ apiBase, fetch, signal }) {
+                    const res = await fetch(apiBase + '/status', { signal });
+                    return await res.json();
+                  },
+                  component: ({ initialData }) =>
+                    react.createElement('div', { 'data-testid': 'abort-panel' }, initialData.label),
+                });
+              },
+            };
+          };
+        `);
+      }
+      if (url === '/api/plugins/acme.panel/ext/status') {
+        observedSignal = init?.signal ?? undefined;
+        return await statusPromise;
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }));
+
+    const { unmount } = renderDetailPage(makeReport());
+    await waitFor(() => expect(observedSignal).toBeDefined());
+    expect(observedSignal?.aborted).toBe(false);
+
+    unmount();
+    expect(observedSignal?.aborted).toBe(true);
+
+    releaseStatus(Response.json({ label: 'late' }));
+    await act(async () => {});
+  });
+
+  it('keeps v1 rendered until v2 async load() settles during an in-place sha256 upgrade', async () => {
+    let activeSha = 'sha-panel-1';
+    let releaseV2Data!: (response: Response) => void;
+    const v2DataPromise = new Promise<Response>(resolve => {
+      releaseV2Data = resolve;
+    });
+    let v2LoadStarted = false;
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost').pathname;
+      if (url === '/api/plugins/web-runtime') {
+        return Response.json({
+          plugins: [{
+            id: 'acme.panel',
+            name: 'Acme Panel Plugin',
+            version: activeSha === 'sha-panel-2' ? '2.0.0' : '1.0.0',
+            sha256: activeSha,
+            status: 'compatible',
+            serverStatus: 'active',
+            contributions: { panel: { title: 'Custom Panel Title' } },
+            entryUrl: `/api/plugins/acme.panel/${activeSha}/assets/web/index.mjs`,
+            styleUrls: [],
+            localeUrls: {},
+            diagnostics: [],
+          }],
+        } satisfies PluginWebRuntimeResponse);
+      }
+      if (url === '/api/plugins/acme.panel/sha-panel-1/assets/web/index.mjs') {
+        return new Response(`
+          export default (__flowayImport) => {
+            const react = __flowayImport('react');
+            return {
+              setup(ctx) {
+                ctx.registerPanel({
+                  async load({ apiBase, fetch, signal }) {
+                    const res = await fetch(apiBase + '/status?v=1', { signal });
+                    return await res.json();
+                  },
+                  component: ({ initialData }) =>
+                    react.createElement('div', { 'data-testid': 'atomic-panel' }, 'v1:' + initialData.note),
+                });
+              },
+            };
+          };
+        `);
+      }
+      if (url === '/api/plugins/acme.panel/sha-panel-2/assets/web/index.mjs') {
+        return new Response(`
+          export default (__flowayImport) => {
+            const react = __flowayImport('react');
+            return {
+              setup(ctx) {
+                ctx.registerPanel({
+                  async load({ apiBase, fetch, signal }) {
+                    const res = await fetch(apiBase + '/status?v=2', { signal });
+                    return await res.json();
+                  },
+                  component: ({ initialData }) =>
+                    react.createElement('div', { 'data-testid': 'atomic-panel' }, 'v2:' + initialData.note),
+                });
+              },
+            };
+          };
+        `);
+      }
+      if (url === '/api/plugins/acme.panel/ext/status') {
+        const search = new URL(String(input), 'http://localhost').searchParams.get('v');
+        if (search === '1') {
+          return Response.json({ note: 'data-v1' });
+        }
+        v2LoadStarted = true;
+        return await v2DataPromise;
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }));
+
+    const v1 = makeReport({ sha256: 'sha-panel-1', version: '1.0.0' });
+    usePluginsDataStore.getState().setSnapshot({
+      plugins: [v1],
+      sdkMeta: null,
+      error: null,
+      sdkError: null,
+    });
+
+    await detailClientLoader(detailLoaderArgs(v1.id));
+    renderDetailPage(v1);
+    expect(screen.getByTestId('atomic-panel').textContent).toBe('v1:data-v1');
+
+    activeSha = 'sha-panel-2';
+    act(() => {
+      usePluginsDataStore.getState().upsertPluginLocal(makeReport({ sha256: 'sha-panel-2', version: '2.0.0' }));
+    });
+
+    await waitFor(() => expect(v2LoadStarted).toBe(true));
+    expect(screen.getByTestId('atomic-panel').textContent).toBe('v1:data-v1');
+    expect(screen.getByRole('heading', { level: 4, name: 'Custom Panel Title' })).toBeTruthy();
+
+    await act(async () => {
+      releaseV2Data(Response.json({ note: 'data-v2' }));
+    });
+
+    await waitFor(() => expect(screen.getByTestId('atomic-panel').textContent).toBe('v2:data-v2'));
   });
 });
 
