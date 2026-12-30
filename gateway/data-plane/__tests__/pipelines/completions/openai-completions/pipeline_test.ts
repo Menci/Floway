@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  serializeBufferedHttpResponseBody,
   type CompiledGatewayHttpRoute,
   type GatewayServices,
   type InboundHttpRequestBody,
@@ -12,6 +11,7 @@ import {
   makeTestApiKey,
   makeTestUpstreamModel,
   rawHttpBodyFromInboundBody,
+  readInboundHttpResponseText,
   withUpstreamHandlers,
 } from '../../common/test-fixtures.ts';
 import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-catalog';
@@ -28,7 +28,6 @@ import {
   type LogEntry,
   type Result,
 } from '@floway-dev/pipeline';
-import { serializeSseFrame } from '@floway-dev/protocols/common';
 import type {
   OpenAICompletionsPayload,
   OpenAICompletionsStreamEventEx,
@@ -39,8 +38,6 @@ import {
   type UpstreamRecord,
 } from '@floway-dev/upstream';
 import { stubUpstreamOptions } from '@floway-dev/upstream/testing';
-
-const textDecoder = new TextDecoder();
 
 const makeUpstreamRecord = (overrides: Partial<UpstreamRecord> = {}): UpstreamRecord => ({
   id: 'up_cmpl_1',
@@ -100,18 +97,8 @@ const runHttpEntry = async (
   }, services);
 
   const res = await call;
-  let bodyText: string;
   const { head, body } = res['inbound.http.response'];
-  if (body.kind === 'sse') {
-    const parts: string[] = [];
-    for await (const item of host.open(body.stream)) {
-      if (item.ok) parts.push(serializeSseFrame(item.value));
-    }
-    bodyText = parts.join('');
-  } else {
-    const serialized = serializeBufferedHttpResponseBody(body);
-    bodyText = serialized === null ? '' : textDecoder.decode(serialized);
-  }
+  const bodyText = await readInboundHttpResponseText(host, body);
   host.cancel(call);
   host.close();
   await Promise.allSettled(bg);

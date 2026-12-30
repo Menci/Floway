@@ -373,7 +373,7 @@ describe('ollamaUpstreamRegistration', () => {
     }
   });
 
-  test('malformed 2xx decision response returns transport UpstreamContractError with upstream 200 head while still arming probes', async () => {
+  test('malformed 2xx decision response returns transport UpstreamContractError with upstream 200 head without arming probes', async () => {
     const record = buildRecord({
       id: 'up_ollama_decision_malformed_200',
       config: { baseUrl: 'https://ollama.com', apiKey: 'ollama_test', cloudUsage: true },
@@ -430,9 +430,8 @@ describe('ollamaUpstreamRegistration', () => {
         expect(run.response.response.error.head?.status).toBe(200);
       }
     }
-    expect(run.background).toHaveLength(1);
-    expect(run.background[0]!.status).toBe('fulfilled');
-    expect(seenPaths.slice(1).sort()).toEqual(['/api/balance', '/api/me', '/api/usage']);
+    expect(run.background).toHaveLength(0);
+    expect(seenPaths).toEqual(['/v1/systemone']);
   });
 
   test('covers openaiResponses (generate + compact), anthropicMessages, openaiCompletions, and openaiEmbeddings pipelines', async () => {

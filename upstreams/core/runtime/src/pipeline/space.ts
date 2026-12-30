@@ -8,7 +8,7 @@ import type { UpstreamWebSocketService } from '../outbound-websocket.ts';
 import type { UpstreamRuntimeRepo } from '../repo.ts';
 import type { UpstreamResponsesSessionStore } from '../responses-session.ts';
 import type { OperationOk } from './error.ts';
-import type { OutboundHttpFramedResponse, OutboundHttpRawResponse } from './http.ts';
+import type { OutboundHttpResponse } from './http.ts';
 import type {
   ProtocolOp,
   ProtocolOperationError,
@@ -60,8 +60,7 @@ interface UpstreamRequest {
 }
 
 interface UpstreamResponse {
-  'outbound.http.raw': Result<OutboundHttpRawResponse, HttpTransportFailure>;
-  'outbound.http.framed': Result<OutboundHttpFramedResponse, HttpTransportFailure>;
+  'outbound.http.response': Result<OutboundHttpResponse, HttpTransportFailure>;
   // Monotonic `performance.now()` timestamp emitted by `send-http` and
   // protocol WebSocket terminals whenever an outbound dial is initiated (both
   // on response arrival and on post-dial transport/abort failures; omitted on

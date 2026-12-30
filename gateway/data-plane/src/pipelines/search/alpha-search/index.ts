@@ -3,7 +3,6 @@ import {
   createEncodeProtocolResponseStage,
   createRetainOnClientDisconnectStage,
   defineHttpRoute,
-  encodeHttpStage,
   GATEWAY_CORE_RESPONSE,
   gatewaySpace,
   INBOUND_HTTP_REQUEST,
@@ -68,7 +67,6 @@ export const alphaSearchRoute = defineHttpRoute(
     stages: [
       readHttpRequestStage,
       parseAlphaSearchHttpStage,
-      encodeHttpStage,
       createEncodeProtocolResponseStage({
         name: 'gateway:alpha-search:encode-protocol-response',
         wrapNonJson: wrapNonJsonApiError,
