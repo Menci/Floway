@@ -1,51 +1,24 @@
 import { useEffect, useMemo } from 'react';
 
-import { flowaySessionHeader, getSessionToken } from '../../auth/session';
 import { useTranslation } from '../../i18n/translation';
 import {
+  createPluginPanelFetch,
   ensurePluginPanelResolved,
+  isPluginPanelReadyForSha256,
+  pluginControlRoutesBasePath,
   usePluginPanelEntry,
+  usePluginPanelPreloaded,
 } from '../../plugins/panel-driver';
 import { PluginErrorBoundary } from './error-boundary';
-import type { PluginPanelFetch } from '@floway-dev/gateway-plugins-shared';
 import {
   SETTINGS_SECTION_HEADER_CLASS,
   SectionHeader,
 } from '@floway-dev/web-ui';
 import { MessageBar, MessageBarBody, MessageBarTitle } from '@floway-dev/web-winui';
 
-const pluginControlRoutesBasePath = (pluginId: string): string =>
-  `/api/plugins/${encodeURIComponent(pluginId)}/ext`;
-
-const createPluginPanelFetch = (apiBase: string): PluginPanelFetch =>
-  async (input, init) => {
-    const rawUrl = input instanceof Request
-      ? input.url
-      : input instanceof URL
-        ? input.href
-        : input;
-    const resolved = new URL(rawUrl, window.location.href);
-    if (
-      resolved.origin !== window.location.origin
-      || (resolved.pathname !== apiBase && !resolved.pathname.startsWith(`${apiBase}/`))
-    ) {
-      throw new Error(
-        `Plugin panel fetch is restricted to same-origin requests under "${apiBase}" (got "${resolved.href}").`,
-      );
-    }
-
-    const headers = new Headers(
-      init?.headers ?? (input instanceof Request ? input.headers : undefined),
-    );
-    const token = getSessionToken();
-    if (token) {
-      headers.set(flowaySessionHeader, token);
-    }
-
-    return await fetch(input, { ...init, headers });
-  };
-
-export { createPluginPanelFetch as createPluginPanelFetchForTesting };
+function ThrowPanelLoadError({ error }: { readonly error: Error }): never {
+  throw error;
+}
 
 export function PluginPanelSection({
   panelTitle,
@@ -58,14 +31,20 @@ export function PluginPanelSection({
 }) {
   const { t } = useTranslation();
   const panelEntry = usePluginPanelEntry(pluginId);
+  const preloaded = usePluginPanelPreloaded(pluginId);
   const apiBase = pluginControlRoutesBasePath(pluginId);
   const panelFetch = useMemo(() => createPluginPanelFetch(apiBase), [apiBase]);
 
   useEffect(() => {
-    void ensurePluginPanelResolved(pluginId, { expectedSha256: pluginSha256 });
+    if (!isPluginPanelReadyForSha256(pluginId, pluginSha256)) {
+      void ensurePluginPanelResolved(pluginId, { expectedSha256: pluginSha256 });
+    }
   }, [pluginId, pluginSha256]);
 
-  if (panelEntry === undefined) {
+  if (
+    panelEntry === undefined
+    || (panelEntry.status === 'ready' && panelEntry.load !== undefined && preloaded?.sha256 !== panelEntry.sha256)
+  ) {
     return null;
   }
 
@@ -84,15 +63,20 @@ export function PluginPanelSection({
         </MessageBar>
       ) : (
         <PluginErrorBoundary
-          key={`${pluginId}:${panelEntry.sha256}:panel`}
+          key={`${pluginId}:${panelEntry.sha256}:${preloaded?.loadSeq ?? 0}:panel`}
           pluginId={pluginId}
           showIssues={false}
         >
-          <panelEntry.Component
-            apiBase={apiBase}
-            fetch={panelFetch}
-            pluginId={pluginId}
-          />
+          {panelEntry.load !== undefined && preloaded?.status === 'error' ? (
+            <ThrowPanelLoadError error={preloaded.error} />
+          ) : (
+            <panelEntry.Component
+              apiBase={apiBase}
+              fetch={panelFetch}
+              initialData={panelEntry.load !== undefined && preloaded?.status === 'loaded' ? preloaded.data : undefined}
+              pluginId={pluginId}
+            />
+          )}
         </PluginErrorBoundary>
       )}
     </>

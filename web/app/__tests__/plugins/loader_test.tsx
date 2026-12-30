@@ -47,8 +47,10 @@ const evaluateEsmDataUrl = async (source: string): Promise<Record<string, unknow
 const samplePluginFactory = (kind: string, displayName: string, summaryText: string): string => `
 export default function createPlugin(__flowayImport) {
   const react = __flowayImport('react');
+  const pluginContracts = __flowayImport('@floway-dev/plugin-contracts');
   const upstreamWeb = __flowayImport('@floway-dev/upstream-web');
   if (typeof react.createElement !== 'function') throw new Error('missing react');
+  if (typeof pluginContracts.resolvePluginLocalizedText !== 'function') throw new Error('missing pluginContracts');
   if (!upstreamWeb.upstreamWebRegistry) throw new Error('missing upstreamWebRegistry');
 
   return {
@@ -929,7 +931,7 @@ describe('syncWebPlugins', () => {
         return new Response(`
           export default () => ({
             setup(ctx) {
-              ctx.registerPanel(() => null);
+              ctx.registerPanel({ component: () => null });
             },
           });
         `);
@@ -942,7 +944,10 @@ describe('syncWebPlugins', () => {
     expect(getPluginPanelEntryForTesting('panel.alpha')).toBeUndefined();
     expect(getPluginPanelEntryForTesting('panel.beta')).toBeUndefined();
 
-    await detailClientLoader({ params: { pluginId: 'panel.alpha' } } as never);
+    await detailClientLoader({
+      params: { pluginId: 'panel.alpha' },
+      request: new Request('http://localhost/dashboard/admin/plugins/panel.alpha'),
+    } as never);
     expect(getPluginPanelEntryForTesting('panel.alpha')).toMatchObject({ status: 'ready', sha256: 'sha-a-1' });
     expect(getPluginPanelEntryForTesting('panel.beta')).toBeUndefined();
     expect(requestedUrls.some(url => url.includes('panel.beta/'))).toBe(false);
@@ -1008,7 +1013,7 @@ describe('syncWebPlugins', () => {
     releaseEntryFetch(new Response(`
       export default () => ({
         setup(ctx) {
-          ctx.registerPanel(() => null);
+          ctx.registerPanel({ component: () => null });
         },
       });
     `));
@@ -1032,7 +1037,7 @@ describe('syncWebPlugins', () => {
         return new Response(`
           export default () => ({
             setup(ctx) {
-              ctx.registerPanel(() => null);
+              ctx.registerPanel({ component: () => null });
             },
           });
         `);

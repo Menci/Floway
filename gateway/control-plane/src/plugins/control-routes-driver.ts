@@ -10,6 +10,7 @@ import type {
 import type {
   PluginControlRoutesAuthPolicy,
   PluginDiagnosticItem,
+  PluginLeaseRequirements,
   PluginManifest,
   PluginUsageRef,
 } from '@floway-dev/gateway-plugins-shared';
@@ -146,7 +147,7 @@ export class ControlRoutesPluginDriver implements PluginContributionDriver<unkno
   resolveMatchingPluginIds(
     records: readonly PluginManifestEntry[],
     _repo: unknown,
-    requirements?: Readonly<Record<string, readonly string[]>>,
+    requirements?: PluginLeaseRequirements,
   ): Promise<readonly string[]> {
     const requested = requirements?.[this.type];
     if (requested === undefined || requested.length === 0) {

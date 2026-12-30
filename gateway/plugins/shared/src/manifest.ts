@@ -6,6 +6,7 @@ import { z } from 'zod';
 
 import { pluginArchivePathSchema } from './archive-path.ts';
 import {
+  isNamespacedContributionId,
   parseOwnedContributionSlug,
   parsePluginLocalizedText,
   PLUGIN_CONTRIBUTION_ID_PATTERN,
@@ -81,44 +82,101 @@ const pluginPanelContributionSchema = z.object({
   title: pluginLocalizedTextSchema.exactOptional(),
 }).strict();
 
-const pluginContributionsSchema = z.object({
-  upstreams: z.array(pluginUpstreamContributionSchema).exactOptional(),
-  controlRoutes: pluginControlRoutesContributionSchema.exactOptional(),
-  panel: pluginPanelContributionSchema.exactOptional(),
+const pluginModelsCatalogContributionEntrySchema = z.object({
+  id: z.string().refine(
+    isNamespacedContributionId,
+    { message: 'Models catalog contribution id must be "<pluginId>:<slug>"' },
+  ),
+  order: z.number().int().exactOptional(),
+}).strict();
+
+const pluginModelsCatalogContributionsSchema = z.object({
+  transforms: z.array(pluginModelsCatalogContributionEntrySchema)
+    .min(1, 'contributions.modelsCatalog.transforms must contain at least one transform when provided')
+    .exactOptional(),
+  formatters: z.array(pluginModelsCatalogContributionEntrySchema)
+    .min(1, 'contributions.modelsCatalog.formatters must contain at least one formatter when provided')
+    .exactOptional(),
 }).strict().refine(
-  contributions => contributions.upstreams === undefined || hasUniqueKeys(contributions.upstreams, upstream => upstream.kind),
-  { message: 'contributions.upstreams contains duplicate upstream kinds' },
+  catalog => catalog.transforms !== undefined || catalog.formatters !== undefined,
+  { message: 'contributions.modelsCatalog must declare at least one transform or formatter' },
+).refine(
+  catalog => catalog.transforms === undefined || hasUniqueKeys(catalog.transforms, entry => entry.id),
+  { message: 'contributions.modelsCatalog.transforms contains duplicate transform ids' },
+).refine(
+  catalog => catalog.formatters === undefined || hasUniqueKeys(catalog.formatters, entry => entry.id),
+  { message: 'contributions.modelsCatalog.formatters contains duplicate formatter ids' },
 );
 
-export const validatePluginContributionsSideEntries = (
-  entry: {
-    readonly contributions: PluginContributions;
-    readonly server?: unknown;
-    readonly web?: unknown;
-  },
+const pluginScheduledJobContributionSchema = z.object({
+  id: z.string().refine(
+    isNamespacedContributionId,
+    'Scheduled job id must be "<pluginId>:<slug>"',
+  ),
+  intervalMs: z.number().refine(
+    value => Number.isSafeInteger(value) && value >= 1,
+    'Scheduled job intervalMs must be a positive safe integer',
+  ),
+}).strict();
+
+const pluginContributionsSchema = z.object({
+  upstreams: z.array(pluginUpstreamContributionSchema).exactOptional(),
+  modelsCatalog: pluginModelsCatalogContributionsSchema.exactOptional(),
+  scheduledJobs: z.array(pluginScheduledJobContributionSchema)
+    .min(1, 'contributions.scheduledJobs must contain at least one job when provided')
+    .exactOptional(),
+  controlRoutes: pluginControlRoutesContributionSchema.exactOptional(),
+  panel: pluginPanelContributionSchema.exactOptional(),
+}).strict().superRefine((contributions, ctx) => {
+  if (
+    contributions.upstreams !== undefined
+    && !hasUniqueKeys(contributions.upstreams, upstream => upstream.kind)
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['upstreams'],
+      message: 'contributions.upstreams contains duplicate upstream kinds',
+    });
+  }
+  if (
+    contributions.scheduledJobs !== undefined
+    && !hasUniqueKeys(contributions.scheduledJobs, job => job.id)
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['scheduledJobs'],
+      message: 'contributions.scheduledJobs contains duplicate job ids',
+    });
+  }
+});
+
+export const validatePluginContributions = (
+  pluginId: string,
+  contributions: PluginContributions,
+  entries: { readonly hasServer: boolean; readonly hasWeb: boolean },
   ctx: z.RefinementCtx,
 ): void => {
-  if (entry.contributions.controlRoutes !== undefined && entry.server === undefined) {
+  if (contributions.modelsCatalog !== undefined && !entries.hasServer) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['contributions', 'modelsCatalog'],
+      message: 'contributions.modelsCatalog requires a server entry',
+    });
+  }
+  if (contributions.controlRoutes !== undefined && !entries.hasServer) {
     ctx.addIssue({
       code: 'custom',
       path: ['contributions', 'controlRoutes'],
       message: 'contributions.controlRoutes requires a server entry.',
     });
   }
-  if (entry.contributions.panel !== undefined && entry.web === undefined) {
+  if (contributions.panel !== undefined && !entries.hasWeb) {
     ctx.addIssue({
       code: 'custom',
       path: ['contributions', 'panel'],
       message: 'contributions.panel requires a web entry.',
     });
   }
-};
-
-export const validatePluginContributionsOwnership = (
-  pluginId: string,
-  contributions: PluginContributions,
-  ctx: z.RefinementCtx,
-): void => {
   for (const [index, upstream] of (contributions.upstreams ?? []).entries()) {
     if (upstream.overridesBuiltin === true) {
       if (!PLUGIN_CONTRIBUTION_SLUG_PATTERN.test(upstream.kind)) {
@@ -136,6 +194,37 @@ export const validatePluginContributionsOwnership = (
         code: 'custom',
         path: ['contributions', 'upstreams', index, 'kind'],
         message: `Upstream kind "${upstream.kind}" must be namespaced as "${pluginId}:<slug>" (or set overridesBuiltin: true to replace a built-in upstream).`,
+      });
+    }
+  }
+  for (const [section, label] of [['transforms', 'transform'], ['formatters', 'formatter']] as const) {
+    for (const [index, entry] of (contributions.modelsCatalog?.[section] ?? []).entries()) {
+      if (!isNamespacedContributionId(entry.id)) continue;
+      if (!isOwnedNamespacedContributionId(pluginId, entry.id)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['contributions', 'modelsCatalog', section, index, 'id'],
+          message: `Models catalog ${label} id "${entry.id}" must be namespaced as "${pluginId}:<slug>".`,
+        });
+      }
+    }
+  }
+
+  const scheduledJobs = contributions.scheduledJobs ?? [];
+  if (scheduledJobs.length > 0 && !entries.hasServer) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['contributions', 'scheduledJobs'],
+      message: 'contributions.scheduledJobs requires a server entry',
+    });
+  }
+  for (const [index, job] of scheduledJobs.entries()) {
+    if (!isNamespacedContributionId(job.id)) continue;
+    if (!isOwnedNamespacedContributionId(pluginId, job.id)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['contributions', 'scheduledJobs', index, 'id'],
+        message: `Scheduled job id "${job.id}" must be namespaced as "${pluginId}:<slug>".`,
       });
     }
   }
@@ -192,13 +281,31 @@ export interface PluginControlRoutesContributionInput {
 export interface PluginPanelContribution {
   readonly title?: PluginLocalizedText;
 }
+export interface PluginModelsCatalogContributionEntry {
+  readonly id: string;
+  readonly order?: number;
+}
+export interface PluginModelsCatalogContributions {
+  readonly transforms?: readonly PluginModelsCatalogContributionEntry[];
+  readonly formatters?: readonly PluginModelsCatalogContributionEntry[];
+}
+export interface PluginScheduledJobContribution {
+  /** Namespaced job identifier (`<pluginId>:<slug>`), matched during server `setup(ctx)`. */
+  readonly id: string;
+  /** Minimum delay in milliseconds after a finished run before the next claim (positive safe integer). */
+  readonly intervalMs: number;
+}
 export interface PluginContributions {
   readonly upstreams?: readonly PluginUpstreamContribution[];
+  readonly modelsCatalog?: PluginModelsCatalogContributions;
+  readonly scheduledJobs?: readonly PluginScheduledJobContribution[];
   readonly controlRoutes?: PluginControlRoutesContribution;
   readonly panel?: PluginPanelContribution;
 }
 export interface PluginContributionsInput {
   readonly upstreams?: readonly PluginUpstreamContribution[];
+  readonly modelsCatalog?: PluginModelsCatalogContributions;
+  readonly scheduledJobs?: readonly PluginScheduledJobContribution[];
   readonly controlRoutes?: PluginControlRoutesContributionInput;
   readonly panel?: PluginPanelContribution;
 }
@@ -244,8 +351,12 @@ export const pluginManifestSchema = z.object({
   web: pluginWebEntrySchema.exactOptional(),
 }).strict()
   .superRefine((manifest, ctx) => {
-    validatePluginContributionsOwnership(manifest.id, manifest.contributions, ctx);
-    validatePluginContributionsSideEntries(manifest, ctx);
+    validatePluginContributions(
+      manifest.id,
+      manifest.contributions,
+      { hasServer: manifest.server !== undefined, hasWeb: manifest.web !== undefined },
+      ctx,
+    );
   })
   .refine(
     manifest => manifest.server !== undefined || manifest.web !== undefined,

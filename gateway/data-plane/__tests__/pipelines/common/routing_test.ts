@@ -5,8 +5,7 @@ import { inboundHttpResponseValue } from '../../../src/pipelines/common/lib/http
 import { DOWNSTREAM_KEEP_ALIVE_INTERVAL_MS } from '../../../src/pipelines/common/lib/keepalive.ts';
 import { openaiUnsupportedUpstreamError } from '../../../src/pipelines/common/lib/openai-errors.ts';
 import {
-  frameSseStream,
-  withSseKeepAlive,
+  encodeSseByteStream,
 } from '../../../src/pipelines/common/lib/sse-stream.ts';
 import {
   GATEWAY_CORE_REQUEST,
@@ -846,9 +845,10 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     }
   });
 
-  it('frameSseStream + withSseKeepAlive emits keep-alive via fake timers and never emits onEof/onError when cancelled mid-pull', async () => {
+  it('encodeSseByteStream emits keep-alive via fake timers and never emits onEof/onError when cancelled mid-pull', async () => {
     vi.useFakeTimers();
     const env = createTestPipelineEnv();
+    const textDecoder = new TextDecoder();
     let eofCalls = 0;
     let errorCalls = 0;
 
@@ -874,23 +874,27 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
               producer.signal.addEventListener('abort', () => resolve(), { once: true });
             });
           })());
-          const framed = frameSseStream(scope, upstreamStream, () => ({
-            panicLogMessage: 'test panic',
-            onEvent: value => [sseFrame(value)],
-            onEof: () => {
-              eofCalls += 1;
-              return [sseFrame('[DONE]')];
-            },
-            onError: () => {
-              errorCalls += 1;
-              return [];
-            },
-          }));
-          const wrapped = withSseKeepAlive(scope, framed, sseCommentFrame('keepalive'));
+          const encoded = encodeSseByteStream(
+            scope,
+            upstreamStream,
+            () => ({
+              panicLogMessage: 'test panic',
+              onEvent: value => [sseFrame(value)],
+              onEof: () => {
+                eofCalls += 1;
+                return [sseFrame('[DONE]')];
+              },
+              onError: () => {
+                errorCalls += 1;
+                return [];
+              },
+            }),
+            sseCommentFrame('keepalive'),
+          );
           return {
             'inbound.http.response': inboundHttpResponseValue(
               { status: 200, headers: [['content-type', 'text/event-stream']] },
-              { kind: 'sse', stream: wrapped },
+              encoded,
             ),
           };
         },
@@ -906,13 +910,13 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     }, env.services);
     const res = await call;
     const { body } = res['inbound.http.response'];
-    if (body.kind !== 'sse') throw new Error('expected sse body');
-    const reader = host.open(body.stream);
+    if (body === null || !isStream(body)) throw new Error('expected byte stream body');
+    const reader = host.open(body);
 
     const first = await reader.next();
     expect(first.done).toBe(false);
     if (!first.done && first.value.ok) {
-      expect(first.value.value).toEqual(sseFrame('hello'));
+      expect(textDecoder.decode(first.value.value)).toBe('data: hello\n\n');
     }
 
     // Advance fake timers past keep-alive interval while upstream is quiet.
@@ -921,7 +925,7 @@ describe('common routing, failover, dispatch, and encoding stages', () => {
     const keepAliveStep = await keepAlivePromise;
     expect(keepAliveStep.done).toBe(false);
     if (!keepAliveStep.done && keepAliveStep.value.ok) {
-      expect(keepAliveStep.value.value).toEqual(sseCommentFrame('keepalive'));
+      expect(textDecoder.decode(keepAliveStep.value.value)).toBe(': keepalive\n\n');
     }
 
     // Start another pull, cancel the call before discarding the reader, and verify no onEof/onError fires.

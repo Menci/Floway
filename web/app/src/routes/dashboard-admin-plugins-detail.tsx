@@ -16,14 +16,17 @@ import {
   SETTINGS_COLUMN_MAX_WIDTH_CLASS,
 } from '@floway-dev/web-ui';
 
-export async function clientLoader({ params }: Route.ClientLoaderArgs) {
-  await requireDashboardAdmin();
+export async function clientLoader({ params, request }: Route.ClientLoaderArgs) {
+  await requireDashboardAdmin(request);
   const pluginId = params.pluginId;
   const plugins = usePluginsDataStore.getState().plugins;
   if (plugins !== null) {
     const plugin = plugins.find(item => item.id === pluginId);
     if (plugin?.enabled && plugin.manifest?.contributions.panel !== undefined) {
-      await ensurePluginPanelResolved(plugin.id, { expectedSha256: plugin.sha256 });
+      await ensurePluginPanelResolved(plugin.id, {
+        expectedSha256: plugin.sha256,
+        signal: request.signal,
+      });
     }
     return null;
   }
@@ -32,7 +35,10 @@ export async function clientLoader({ params }: Route.ClientLoaderArgs) {
   // plugins store is populated. Resolving from the web-runtime manifest still
   // loads an enabled panel pre-commit while skipping disabled, non-panel, or
   // unknown plugins without registering degraded fallbacks for them.
-  await ensurePluginPanelResolved(pluginId, { registerUnknownFallback: false });
+  await ensurePluginPanelResolved(pluginId, {
+    registerUnknownFallback: false,
+    signal: request.signal,
+  });
   return null;
 }
 

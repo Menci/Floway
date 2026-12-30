@@ -16,6 +16,7 @@ import {
 } from '@floway-dev/gateway-plugins';
 import {
   createHostImport,
+  type PluginLeaseRequirements,
   type PluginManifest,
   type PluginUsageRef,
 } from '@floway-dev/gateway-plugins-shared';
@@ -117,7 +118,7 @@ const createTestUpstreamPluginDriver = (
   async resolveMatchingPluginIds(
     records: readonly PluginManifestEntry[],
     repo: Pick<Repo, 'upstreams'>,
-    requirements?: Readonly<Record<string, readonly string[]>>,
+    requirements?: PluginLeaseRequirements,
   ): Promise<readonly string[]> {
     let targetKinds: ReadonlySet<string>;
     if (requirements !== undefined) {

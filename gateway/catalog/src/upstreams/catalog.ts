@@ -1,5 +1,10 @@
-import type { AliasSelection, AliasTarget } from '@floway-dev/gateway-contracts';
-import type { ModelMetadata, UpstreamKind, UpstreamModel } from '@floway-dev/upstream';
+import type {
+  AliasSelection,
+  AliasTarget,
+  CatalogUpstreamMeta,
+  ModelsCatalogContribution,
+} from '@floway-dev/gateway-contracts';
+import type { ModelMetadata, UpstreamModel } from '@floway-dev/upstream';
 import {
   defaultOutputModalitiesForEndpoints,
   effectiveOutputModalities,
@@ -35,18 +40,6 @@ export interface InternalAliasedFrom {
   readonly targets: readonly AliasTarget[];
 }
 
-export interface CatalogUpstreamMeta {
-  readonly id: string;
-  readonly kind: UpstreamKind;
-  readonly name: string;
-  readonly hue: number;
-}
-
-export interface ModelContribution {
-  readonly upstream: CatalogUpstreamMeta;
-  readonly model: UpstreamModel;
-}
-
 interface MergeTrackState {
   hasGeneration: boolean;
   allGenerationImageDetailOriginal: boolean;
@@ -78,7 +71,7 @@ const internalModelFromSingle = (upstreamModel: UpstreamModel, publicId: string)
 
 export interface CatalogAccumulator {
   readonly byId: Map<string, InternalModel>;
-  readonly contributionsById: Map<string, ModelContribution[]>;
+  readonly contributionsById: Map<string, ModelsCatalogContribution[]>;
   readonly stateById: Map<string, MergeTrackState>;
 }
 
@@ -168,7 +161,7 @@ export const mergeIntoCatalog = (
 };
 
 export const distinctUpstreamsFromContributions = (
-  contributions: readonly ModelContribution[],
+  contributions: readonly ModelsCatalogContribution[],
 ): CatalogUpstreamMeta[] => {
   if (contributions.length === 1) return [contributions[0]!.upstream];
   const seen = new Set<string>();

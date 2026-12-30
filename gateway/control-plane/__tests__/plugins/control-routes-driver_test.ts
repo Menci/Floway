@@ -10,7 +10,10 @@ import {
   HOST_CONTRACT_EPOCH,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
   type PluginContributions,
+  type PluginFileStore,
+  type PluginKvStore,
   type PluginManifest,
+  type PluginServerContext,
 } from '@floway-dev/gateway-plugins-shared';
 
 const makeManifest = (
@@ -30,6 +33,12 @@ interface TestControlRoutesContext {
   readonly registerControlRoutes: (app: PluginControlRoutesApp) => void;
 }
 
+const makeServerContext = (pluginId: string): PluginServerContext & Record<string, unknown> => ({
+  pluginId,
+  kv: {} as PluginKvStore,
+  files: {} as PluginFileStore,
+});
+
 describe('ControlRoutesPluginDriver', () => {
   let driver: ControlRoutesPluginDriver;
 
@@ -42,7 +51,7 @@ describe('ControlRoutesPluginDriver', () => {
     const appInstance = new Hono().get('/status', c => c.json({ ok: true }));
 
     const preflightSession = driver.createSetupSession(manifest.id, manifest);
-    const preflightCtx: Record<string, unknown> = { pluginId: manifest.id };
+    const preflightCtx = makeServerContext(manifest.id);
     preflightSession.attachContext(preflightCtx);
     (preflightCtx as unknown as TestControlRoutesContext).registerControlRoutes(appInstance);
 
@@ -57,7 +66,7 @@ describe('ControlRoutesPluginDriver', () => {
     expect(driver.get(manifest.id)).toBeUndefined();
 
     const activateSession = driver.createSetupSession(manifest.id, manifest);
-    const activateCtx: Record<string, unknown> = { pluginId: manifest.id };
+    const activateCtx = makeServerContext(manifest.id);
     activateSession.attachContext(activateCtx);
     (activateCtx as unknown as TestControlRoutesContext).registerControlRoutes(appInstance);
 
@@ -79,7 +88,7 @@ describe('ControlRoutesPluginDriver', () => {
   test('throws on undeclared, duplicate, or invalid registerControlRoutes calls', () => {
     const undeclared = makeManifest('acme.none', {});
     const undeclaredSession = driver.createSetupSession(undeclared.id, undeclared);
-    const undeclaredCtx: Record<string, unknown> = { pluginId: undeclared.id };
+    const undeclaredCtx = makeServerContext(undeclared.id);
     undeclaredSession.attachContext(undeclaredCtx);
     expect(
       () => (undeclaredCtx as unknown as TestControlRoutesContext).registerControlRoutes(new Hono()),
@@ -87,7 +96,7 @@ describe('ControlRoutesPluginDriver', () => {
 
     const declared = makeManifest('acme.dup', { controlRoutes: { auth: 'admin' } });
     const dupSession = driver.createSetupSession(declared.id, declared);
-    const dupCtx: Record<string, unknown> = { pluginId: declared.id };
+    const dupCtx = makeServerContext(declared.id);
     dupSession.attachContext(dupCtx);
     expect(
       () => (dupCtx as unknown as TestControlRoutesContext).registerControlRoutes(
@@ -105,7 +114,7 @@ describe('ControlRoutesPluginDriver', () => {
     const manifest = makeManifest('acme.broken', { controlRoutes: { auth: 'admin' } });
 
     const missingSession = driver.createSetupSession(manifest.id, manifest);
-    missingSession.attachContext({ pluginId: manifest.id });
+    missingSession.attachContext(makeServerContext(manifest.id));
     const missingSummary = missingSession.preflight();
     expect(missingSummary.hasDeclaredContributions).toBe(true);
     expect(missingSummary.hasActiveContributions).toBe(false);
@@ -124,7 +133,7 @@ describe('ControlRoutesPluginDriver', () => {
     const pluginId = 'acme.upgrade';
     const initialManifest = makeManifest(pluginId, { controlRoutes: { auth: 'admin' } });
     const initialSession = driver.createSetupSession(pluginId, initialManifest);
-    const initialCtx: Record<string, unknown> = { pluginId };
+    const initialCtx = makeServerContext(pluginId);
     initialSession.attachContext(initialCtx);
     (initialCtx as unknown as TestControlRoutesContext).registerControlRoutes(new Hono());
     initialSession.activate();
@@ -132,7 +141,7 @@ describe('ControlRoutesPluginDriver', () => {
 
     const noRoutesManifest = makeManifest(pluginId, {});
     const session = driver.createSetupSession(pluginId, noRoutesManifest);
-    session.attachContext({ pluginId });
+    session.attachContext(makeServerContext(pluginId));
 
     expect(session.preflight().overlayChanged).toBe(false);
     expect(driver.get(pluginId)).toBeDefined();

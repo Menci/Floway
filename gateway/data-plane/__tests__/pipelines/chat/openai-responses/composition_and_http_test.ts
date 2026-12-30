@@ -132,8 +132,8 @@ describe('OpenAI Responses pipeline composition and HTTP transport', () => {
 
     const panicResp = renderOpenAIHostError({ kind: 'panic', error: new Error('boom') })['inbound.http.response'];
     expect(panicResp.head.status).toBe(500);
-    expect(panicResp.body.kind).toBe('json');
-    const panicBody = (panicResp.body as { readonly kind: 'json'; readonly value: unknown }).value as {
+    expect(panicResp.body).toBeInstanceOf(Uint8Array);
+    const panicBody = JSON.parse(new TextDecoder().decode(panicResp.body!)) as {
       error: { type: string; message: string; provider_specific_fields?: unknown };
     };
     expect(panicBody.error.type).toBe('internal_error');

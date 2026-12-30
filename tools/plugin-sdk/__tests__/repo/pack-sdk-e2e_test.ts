@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -64,11 +65,9 @@ const readTarEntryText = async (tarballPath: string, entryPath: string): Promise
   return stdout;
 };
 
-afterEach(() => {
-  while (tempDirs.length > 0) {
-    rmSync(tempDirs.pop()!, { recursive: true, force: true });
-  }
-});
+afterEach(async () => {
+  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { recursive: true, force: true })));
+}, 30_000);
 
 describe('packSdkDistribution end-to-end workflow', () => {
   test('produces deterministic, minimal tarballs and runs init -> typecheck (exactOptionalPropertyTypes + fluentComponents) -> build -> check -> unified upload -> update-sdk outside the repo', async () => {
@@ -501,38 +500,47 @@ describe('packSdkDistribution end-to-end workflow', () => {
         join(opsDir, 'src/web/index.tsx'),
         [
           "import { hc } from 'hono/client';",
-          "import { useEffect, useMemo, useState } from 'react';",
+          "import { useMemo, useState } from 'react';",
           '',
-          "import type { PluginPanelProps, WebPluginContext } from '@floway-dev/plugin-sdk';",
+          "import type { PluginPanelLoadContext, PluginPanelProps, WebPluginContext } from '@floway-dev/plugin-sdk';",
           "import { createTypedTranslation, pluginLocaleNamespace, type FlattenCatalog } from '@floway-dev/web-i18n';",
           "import { SettingsCard } from '@floway-dev/web-ui';",
           "import { Button } from '@floway-dev/web-winui';",
           "import type { OpsConsoleApp } from '../server/index.ts';",
           "import type localeEn from './locales/en.ts';",
           '',
+          'interface OpsStatusData {',
+          '  readonly operator: string;',
+          '  readonly version: number;',
+          '}',
+          '',
           'const { useTranslation } = createTypedTranslation<FlattenCatalog<typeof localeEn>>(',
           "  pluginLocaleNamespace('acme.ops-console'),",
           ');',
           '',
-          'function OpsConsolePanel({ apiBase, fetch }: PluginPanelProps) {',
+          'const loadOpsStatus = async ({ apiBase, fetch, signal }: PluginPanelLoadContext): Promise<OpsStatusData> => {',
+          '  const client = hc<OpsConsoleApp>(apiBase, { fetch });',
+          '  const res = await client.status.$get(undefined, { init: { signal } });',
+          '  if (!res.ok) throw new Error(`HTTP ${res.status}`);',
+          '  const data = await res.json();',
+          '  return { operator: data.operator, version: data.version };',
+          '};',
+          '',
+          'function OpsConsolePanel({ apiBase, fetch, initialData }: PluginPanelProps<OpsStatusData>) {',
           '  const { t } = useTranslation();',
           '  const client = useMemo(() => hc<OpsConsoleApp>(apiBase, { fetch }), [apiBase, fetch]);',
-          "  const [state, setState] = useState({ operator: '', version: 0 });",
-          '',
-          '  useEffect(() => {',
-          '    void client.status.$get().then(async res => {',
-          '      if (res.ok) {',
-          '        const data = await res.json();',
-          '        setState({ operator: data.operator, version: data.version });',
-          '      }',
-          '    });',
-          '  }, [client]);',
+          '  const [state, setState] = useState(initialData);',
           '',
           '  return (',
           '    <>',
           '      <SettingsCard',
           '        action={',
-          "          <Button onClick={() => void client.note.$post(undefined, { init: { body: JSON.stringify({ text: 'ready', expectedVersion: state.version }), headers: { 'content-type': 'application/json' } } })}>",
+          "          <Button onClick={() => void client.note.$post(undefined, { init: { body: JSON.stringify({ text: 'ready', expectedVersion: state.version }), headers: { 'content-type': 'application/json' } } }).then(async res => {",
+          '            if (res.ok) {',
+          '              const updated = await res.json() as { version: number };',
+          '              setState(prev => ({ ...prev, version: updated.version }));',
+          '            }',
+          '          })}>',
           "            {t('save')}",
           '          </Button>',
           '        }',
@@ -544,7 +552,7 @@ describe('packSdkDistribution end-to-end workflow', () => {
           '}',
           '',
           'export const setup = (ctx: WebPluginContext): void => {',
-          '  ctx.registerPanel(OpsConsolePanel);',
+          '  ctx.registerPanel({ load: loadOpsStatus, component: OpsConsolePanel });',
           '};',
           '',
         ].join('\n'),
@@ -569,6 +577,8 @@ describe('packSdkDistribution end-to-end workflow', () => {
       expect(opsArchive.manifest?.hostCompat.web?.['@floway-dev/gateway-plugins-shared']).toEqual(
         expect.objectContaining({
           PluginPanelFetch: HOST_COMPAT_TABLE.packages['@floway-dev/gateway-plugins-shared']!.PluginPanelFetch,
+          PluginPanelLoadContext: HOST_COMPAT_TABLE.packages['@floway-dev/gateway-plugins-shared']!.PluginPanelLoadContext,
+          PluginPanelLoader: HOST_COMPAT_TABLE.packages['@floway-dev/gateway-plugins-shared']!.PluginPanelLoader,
           PluginPanelProps: HOST_COMPAT_TABLE.packages['@floway-dev/gateway-plugins-shared']!.PluginPanelProps,
         }),
       );
@@ -596,8 +606,246 @@ describe('packSdkDistribution end-to-end workflow', () => {
         `file:./.floway/${packed3.meta.filename}`,
       );
 
-      expect(serverRequests).toContain('POST /api/plugins/validate');
+      const cronDir = join(pluginDir, 'cron-plugin');
+      mkdirSync(join(cronDir, 'src/server'), { recursive: true });
+      writeFileSync(
+        join(cronDir, 'tsconfig.json'),
+        JSON.stringify({
+          extends: '@floway-dev/plugin-sdk/tsconfig.json',
+          include: ['floway.plugin.ts', 'src'],
+        }, null, 2),
+        'utf8',
+      );
+      writeFileSync(
+        join(cronDir, 'floway.plugin.ts'),
+        [
+          "import { defineFlowayPlugin } from '@floway-dev/plugin-sdk';",
+          '',
+          'export default defineFlowayPlugin({',
+          "  id: 'acme.snapshot-cron',",
+          "  name: 'Acme Snapshot Cron',",
+          "  version: '0.1.0',",
+          "  description: 'Rolls up pending KV events into JSON digests.',",
+          '  contributions: {',
+          '    scheduledJobs: [',
+          "      { id: 'acme.snapshot-cron:rollup-digest', intervalMs: 600_000 },",
+          '    ],',
+          '  },',
+          "  server: { entry: './src/server/index.ts' },",
+          '});',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+      writeFileSync(
+        join(cronDir, 'src/server/index.ts'),
+        [
+          "import { z } from 'zod';",
+          "import type { ScheduledJobRunContext, ServerPluginContext } from '@floway-dev/plugin-sdk';",
+          '',
+          'const eventSchema = z.object({ weight: z.number().finite() });',
+          '',
+          'const runRollup = async (runCtx: ScheduledJobRunContext): Promise<void> => {',
+          '  if (runCtx.signal.aborted) return;',
+          "  const { items: entries } = await runCtx.kv.list({ prefix: 'pending:' });",
+          '  let totalWeight = 0;',
+          '  for (const entry of entries) {',
+          '    const parsed = eventSchema.safeParse(entry.value);',
+          '    if (parsed.success) totalWeight += parsed.data.weight;',
+          '    await runCtx.kv.delete(entry.key);',
+          '  }',
+          "  const runs = await runCtx.kv.increment('stats:runs', 1);",
+          "  await runCtx.files.put('digests/latest.json', JSON.stringify({",
+          '    pluginId: runCtx.pluginId,',
+          '    runs,',
+          '    totalWeight,',
+          '    location: runCtx.runtimeLocation,',
+          "  }), { contentType: 'application/json', ttlMs: 86_400_000 });",
+          '};',
+          '',
+          'export const setup = (ctx: ServerPluginContext): void => {',
+          "  ctx.registerScheduledJob('acme.snapshot-cron:rollup-digest', runRollup);",
+          '};',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+
+      await run('pnpm', ['exec', 'tsc', '-p', 'cron-plugin/tsconfig.json', '--noEmit']);
+      await run('pnpm', ['exec', 'floway-plugin', 'build', '--config', 'cron-plugin/floway.plugin.ts', '--out', 'cron-plugin/dist']);
+      const cronArchive = 'cron-plugin/dist/acme.snapshot-cron-0.1.0.flwplg';
+      await run('pnpm', ['exec', 'floway-plugin', 'check', cronArchive]);
+      const cronDryRun = await run('pnpm', ['exec', 'floway-plugin', 'upload', cronArchive, '--dry-run']);
+      expect(cronDryRun.stdout).toContain('acme.snapshot-cron');
+
+      expect(serverRequests.filter(req => req === 'POST /api/plugins/validate')).toHaveLength(2);
       expect(serverRequests.filter(req => req === 'POST /api/plugins')).toHaveLength(2);
+
+      const curatorDir = join(makeTempDir('floway-standalone-curator-'), 'acme-catalog-curator');
+      mkdirSync(join(curatorDir, '.floway'), { recursive: true });
+      mkdirSync(join(curatorDir, 'src/server'), { recursive: true });
+      copyFileSync(packed1.tarballPath, join(curatorDir, localTarballRel));
+      writeFileSync(
+        join(curatorDir, 'package.json'),
+        JSON.stringify({ name: 'acme-catalog-curator', private: true, type: 'module' }),
+        'utf8',
+      );
+      writeFileSync(
+        join(curatorDir, 'tsconfig.json'),
+        JSON.stringify({
+          extends: '@floway-dev/plugin-sdk/tsconfig.json',
+          include: ['floway.plugin.ts', 'src/**/*.ts'],
+        }, null, 2),
+        'utf8',
+      );
+      writeFileSync(
+        join(curatorDir, 'floway.plugin.ts'),
+        [
+          "import { defineFlowayPlugin } from '@floway-dev/plugin-sdk';",
+          '',
+          'export default defineFlowayPlugin({',
+          "  id: 'acme.catalog-curator',",
+          "  name: 'Acme Catalog Curator',",
+          "  version: '0.1.0',",
+          "  description: 'Multi-tenant model catalog curation and Acme discovery feed',",
+          "  author: 'Acme',",
+          '  contributions: {',
+          '    modelsCatalog: {',
+          "      transforms: [{ id: 'acme.catalog-curator:tenant-transform', order: 10 }],",
+          "      formatters: [{ id: 'acme.catalog-curator:acme-feed', order: 10 }],",
+          '    },',
+          '  },',
+          "  server: { entry: './src/server/index.ts' },",
+          '});',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+      writeFileSync(
+        join(curatorDir, 'src/server/index.ts'),
+        [
+          'import type {',
+          '  CatalogUpstreamMeta,',
+          '  ModelsCatalogApiKey,',
+          '  ModelsCatalogContribution,',
+          '  ModelsCatalogEntry,',
+          '  ModelsCatalogFormatter,',
+          '  ModelsCatalogPluginContext,',
+          '  ModelsCatalogRequestContext,',
+          '  ModelsCatalogTransform,',
+          '  ModelsCatalogUser,',
+          '  PluginServerContext,',
+          '  PublicModel,',
+          '  PublicModelAliasedFrom,',
+          '  ServerPluginContext,',
+          '  UpstreamModel,',
+          "} from '@floway-dev/plugin-sdk';",
+          '',
+          'const isLiteTier = (ctx: ModelsCatalogRequestContext): boolean =>',
+          "  ctx.headers.get('x-acme-tier')?.trim().toLowerCase() === 'lite'",
+          "  || ctx.url.searchParams.get('tier')?.trim().toLowerCase() === 'lite';",
+          '',
+          'const isRestrictedInLiteTier = (model: Readonly<PublicModel>): boolean => {',
+          '  const normalizedId = model.id.toLowerCase();',
+          "  return normalizedId.includes('pro') || normalizedId.includes('ultra');",
+          '};',
+          '',
+          'const formatAliasCount = (aliasedFrom: PublicModelAliasedFrom | undefined): number =>',
+          '  aliasedFrom?.targets.length ?? 0;',
+          '',
+          'const describeContribution = (contribution: ModelsCatalogContribution): { upstream: string; upstreamModelId: string } => {',
+          '  const meta: CatalogUpstreamMeta = contribution.upstream;',
+          '  const rawModel: Readonly<UpstreamModel> = contribution.model;',
+          '  return { upstream: `${meta.kind}:${meta.name}`, upstreamModelId: rawModel.upstreamModelId };',
+          '};',
+          '',
+          'const applyLabelPrefix = (entry: ModelsCatalogEntry, prefix: string): ModelsCatalogEntry => ({',
+          '  ...entry,',
+          '  model: {',
+          '    ...entry.model,',
+          '    display_name: `${prefix}${entry.model.display_name}`,',
+          '  },',
+          '});',
+          '',
+          'const describeCaller = (user: ModelsCatalogUser, apiKey: ModelsCatalogApiKey) => ({',
+          '  tenant: user.username,',
+          '  apiKeyId: apiKey.id,',
+          '});',
+          '',
+          'const tenantTransform: ModelsCatalogTransform = async (entries, ctx) => {',
+          '  if (ctx.signal.aborted) return entries;',
+          "  await ctx.kv.increment('transform-count');",
+          '  const lite = isLiteTier(ctx);',
+          "  const labelPrefix = ctx.headers.get('x-acme-label-prefix');",
+          '  const hasPrefix = labelPrefix !== null && labelPrefix.length > 0;',
+          '  if (!lite && !hasPrefix) return entries;',
+          '  const filtered = lite ? entries.filter(entry => !isRestrictedInLiteTier(entry.model)) : entries;',
+          '  return hasPrefix ? filtered.map(entry => applyLabelPrefix(entry, labelPrefix)) : filtered;',
+          '};',
+          '',
+          'const acmeFeedFormatter: ModelsCatalogFormatter = {',
+          '  match: ctx =>',
+          "    ctx.headers.get('x-acme-catalog-format')?.trim().toLowerCase() === 'v1'",
+          "    || ctx.url.searchParams.get('format')?.trim().toLowerCase() === 'acme-v1',",
+          '  format: async (entries: readonly ModelsCatalogEntry[], ctx: ModelsCatalogRequestContext): Promise<Response> => {',
+          "    const banner = await ctx.files.get('banner.txt');",
+          "    const generationEntries = entries.filter(entry => entry.model.kind === 'generation');",
+          '    const payload = {',
+          "      schema: 'acme.catalog.v1',",
+          '      pluginId: ctx.pluginId,',
+          '      aborted: ctx.signal.aborted,',
+          '      banner: banner ? new TextDecoder().decode(banner.data) : null,',
+          '      ...describeCaller(ctx.user, ctx.apiKey),',
+          '      total: generationEntries.length,',
+          '      models: generationEntries.map(({ model, contributions }) => ({',
+          '        id: model.id,',
+          '        label: model.display_name,',
+          '        contextWindow: model.limits.max_context_window_tokens ?? null,',
+          '        aliasTargets: formatAliasCount(model.aliasedFrom),',
+          '        contributions: contributions.map(describeContribution),',
+          '      })),',
+          '    };',
+          '    return new Response(JSON.stringify(payload), {',
+          '      status: 200,',
+          '      headers: {',
+          "        'content-type': 'application/json; charset=utf-8',",
+          "        'x-acme-curator': 'active',",
+          '      },',
+          '    });',
+          '  },',
+          '};',
+          '',
+          'const assertServerContextAssignable = (ctx: ServerPluginContext): ModelsCatalogPluginContext => ctx;',
+          'const assertRequestContextServerAssignable = (ctx: ModelsCatalogRequestContext): PluginServerContext => ctx;',
+          'void assertServerContextAssignable;',
+          'void assertRequestContextServerAssignable;',
+          '',
+          'export const setup = (ctx: ModelsCatalogPluginContext): void => {',
+          "  ctx.registerModelsTransform('acme.catalog-curator:tenant-transform', tenantTransform);",
+          "  ctx.registerModelsFormatter('acme.catalog-curator:acme-feed', acmeFeedFormatter);",
+          '};',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+
+      const runCurator = async (cmd: string, args: readonly string[]): Promise<{ stdout: string; stderr: string }> =>
+        await execFileAsync(cmd, [...args], {
+          cwd: curatorDir,
+          encoding: 'utf8',
+        });
+
+      await runCurator('pnpm', ['add', '-D', `file:${localTarballRel}`, `typescript@${INSTALLED_TS_VERSION}`, '--prefer-offline', '--ignore-scripts']);
+      await runCurator('pnpm', ['exec', 'tsc', '--noEmit']);
+      await runCurator('pnpm', ['exec', 'floway-plugin', 'build']);
+      const curatorCheck = await runCurator('pnpm', ['exec', 'floway-plugin', 'check']);
+      expect(curatorCheck.stdout).toContain('acme.catalog-curator');
+      const curatorArchivePath = join(curatorDir, 'dist', 'acme.catalog-curator-0.1.0.flwplg');
+      const checkedCurator = await checkPluginArchive(new Uint8Array(readFileSync(curatorArchivePath)));
+      expect(checkedCurator.ok).toBe(true);
+      expect(checkedCurator.manifest?.hostCompat.server?.['@floway-dev/gateway-data-plane/models-catalog']).toEqual(
+        HOST_COMPAT_TABLE.packages['@floway-dev/gateway-data-plane/models-catalog'],
+      );
     } finally {
       await new Promise<void>(resolveClose => server.close(() => resolveClose()));
     }

@@ -47,7 +47,7 @@ describe('OMP model declarations', () => {
       { ...model, id: 'rerank', kind: 'rerank' as const },
       { ...model, id: 'transcription', kind: 'transcription' as const },
     ];
-    const catalog = toOmpCatalog({ object: 'list', has_more: false, first_id: model.id, last_id: 'transcription', data }, 'https://gateway.example', 'floway');
+    const catalog = toOmpCatalog(data, 'https://gateway.example', 'floway');
     expect(catalog.api).toBe('floway:floway');
     expect(catalog.models.map(item => [item.id, item.kind, item.api])).toEqual([
       ['operator-alias', 'chat', 'floway:floway'],
@@ -64,7 +64,7 @@ describe('OMP model declarations', () => {
   });
 
   it('reports contradictory output and budget constraints', () => {
-    expect(() => toOmpCatalog({ object: 'list', has_more: false, first_id: model.id, last_id: model.id, data: [{ ...model, limits: { max_output_tokens: 8000 }, generation: { reasoning: { budget_tokens: { min: 6000 } } } }] }, 'https://gateway.example', 'floway')).toThrow();
+    expect(() => toOmpCatalog([{ ...model, limits: { max_output_tokens: 8000 }, generation: { reasoning: { budget_tokens: { min: 6000 } } } }], 'https://gateway.example', 'floway')).toThrow();
   });
 
   it('maps every unknown wire effort onto a distinct supported UI slot', () => {
@@ -77,7 +77,7 @@ describe('OMP model declarations', () => {
 
   it('clamps budget presets to declared bounds and chooses protocol URLs on the server', () => {
     const budgetModel = { ...model, limits: { max_output_tokens: 12000 }, generation: { reasoning: { budget_tokens: { min: 1000, max: 1100 } } } };
-    const catalog = toOmpCatalog({ object: 'list', has_more: false, first_id: model.id, last_id: model.id, data: [budgetModel] }, 'https://gateway.example/gateway', 'floway');
+    const catalog = toOmpCatalog([budgetModel], 'https://gateway.example/gateway', 'floway');
     expect(catalog.models[0].baseUrl).toBe('https://gateway.example/gateway');
     expect(catalog.wireApis[model.id]).toBe('anthropic-messages');
     expect(catalog.streamOptions[model.id].thinkingBudgets).toEqual({ minimal: 1024, low: 1100, medium: 1100, high: 1100, xhigh: 1100, max: 1100 });

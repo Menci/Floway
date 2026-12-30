@@ -1,10 +1,11 @@
 import { ApiDocsContent } from '../components/api-docs/content';
 import { useTranslation } from '../i18n/translation';
+import type { Route } from './+types/dashboard-services-api-docs';
 import { requireDashboardSession } from './guards';
 import { PageHeader } from '@floway-dev/web-ui';
 
-export async function clientLoader() {
-  requireDashboardSession();
+export async function clientLoader({ request }: Route.ClientLoaderArgs) {
+  requireDashboardSession(request);
   return null;
 }
 

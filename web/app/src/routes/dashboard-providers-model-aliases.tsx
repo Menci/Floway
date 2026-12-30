@@ -71,8 +71,8 @@ const loadPageData = async (current: LoaderData['catalog'], signal?: AbortSignal
   return { catalog: values, error: errors.aliases, modelsError: errors.models };
 };
 
-export async function clientLoader(): Promise<LoaderData> {
-  await requireDashboardAdmin();
+export async function clientLoader({ request }: Route.ClientLoaderArgs): Promise<LoaderData> {
+  await requireDashboardAdmin(request);
   return await loadPageData({ aliases: null, models: null });
 }
 

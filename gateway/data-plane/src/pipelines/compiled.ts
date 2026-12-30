@@ -4,6 +4,7 @@
 // (`getCompiledDataPlane()` for reads and `rebuildCompiledDataPlane()` when
 // plugins update `upstreamRegistry`).
 
+import { openaiAudioSpeechRoute } from './audio/openai-audio-speech/index.ts';
 import { openaiAudioTranscriptionsRoute } from './audio/openai-audio-transcriptions/index.ts';
 import {
   anthropicMessagesCountTokensRoute,
@@ -95,6 +96,7 @@ const PREFLIGHT_REQUEST_SPECS: Readonly<Record<ProtocolOp, PreflightRequestSpec>
   openaiEmbeddings: GATEWAY_TARGET_REQUEST,
   openaiImagesGenerations: GATEWAY_TARGET_REQUEST,
   openaiImagesEdits: GATEWAY_TARGET_REQUEST,
+  openaiAudioSpeech: GATEWAY_TARGET_REQUEST,
   openaiAudioTranscriptions: GATEWAY_TARGET_REQUEST,
   rerank: GATEWAY_TARGET_REQUEST,
   decision: GATEWAY_TARGET_REQUEST,
@@ -146,6 +148,7 @@ const compileAllDataPlanePipelines = () => ({
     openaiCompletions: compileHttpRoute(openaiCompletionsRoute),
     openaiImagesGenerations: compileHttpRoute(openaiImagesGenerationsRoute),
     openaiImagesEdits: compileHttpRoute(openaiImagesEditsRoute),
+    openaiAudioSpeech: compileHttpRoute(openaiAudioSpeechRoute),
     openaiAudioTranscriptions: compileHttpRoute(openaiAudioTranscriptionsRoute),
     cohereV1Rerank: compileHttpRoute(cohereV1RerankRoute),
     cohereV2Rerank: compileHttpRoute(cohereV2RerankRoute),
@@ -293,6 +296,16 @@ const UPSTREAM_BRANCH_SPECS_BY_OP: UpstreamBranchSpecMap = {
       request: STANDARD_UPSTREAM_BRANCH_REQUEST,
       response: OPERATION_RESPONSE,
       stages: [createUpstreamBranchDispatchStage('openaiImagesEdits')],
+    }),
+    requestKeys: STANDARD_REQUEST_KEYS,
+  },
+  openaiAudioSpeech: {
+    pipeline: compose({
+      name: 'gateway:openai-audio-speech:upstream-branch',
+      spaces: [upstreamSpace, protocolOpSpaces.openaiAudioSpeech],
+      request: STANDARD_UPSTREAM_BRANCH_REQUEST,
+      response: OPERATION_RESPONSE,
+      stages: [createUpstreamBranchDispatchStage('openaiAudioSpeech')],
     }),
     requestKeys: STANDARD_REQUEST_KEYS,
   },

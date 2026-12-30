@@ -28,8 +28,10 @@ export {
   type FlowayPluginWebConfig,
 } from './config.ts';
 export type {
+  ModelsCatalogPluginContext,
   PluginControlRoutesAppLike,
   PluginPanelComponent,
+  PluginPanelRegistration,
   ServerPluginContext,
   UpstreamPluginContext,
   UpstreamWebPluginContext,
@@ -61,6 +63,19 @@ export {
   type UploadPluginOptions,
   type UploadPluginResult,
 } from './upload.ts';
+export type {
+  CatalogUpstreamMeta,
+  ModelsCatalogApiKey,
+  ModelsCatalogContribution,
+  ModelsCatalogEntry,
+  ModelsCatalogFormatter,
+  ModelsCatalogRequestContext,
+  ModelsCatalogTransform,
+  ModelsCatalogUser,
+  PublicModel,
+  PublicModelAliasedFrom,
+  UpstreamModel,
+} from '@floway-dev/gateway-data-plane/models-catalog';
 export {
   HOST_SERVER_MODULE_LEVELS,
   HOST_WEB_MODULE_LEVELS,
@@ -102,12 +117,18 @@ export {
   type PluginLocalizedText,
   type PluginLocalizedTextMap,
   type PluginManifest,
+  type PluginModelsCatalogContributionEntry,
+  type PluginModelsCatalogContributions,
   type PluginModule,
   type PluginOverallStatus,
   type PluginPanelContribution,
   type PluginPanelFetch,
+  type PluginPanelLoadContext,
+  type PluginPanelLoader,
   type PluginPanelProps,
   type PluginRuntimeReport,
+  type PluginScheduledJobContribution,
+  type PluginScheduledJobHandler,
   type PluginSdkMeta,
   type PluginServerContext,
   type PluginServerStatus,
@@ -118,4 +139,5 @@ export {
   type PluginUpstreamContribution,
   type PluginUsageRef,
   type PluginWebStatus,
+  type ScheduledJobRunContext,
 } from '@floway-dev/gateway-plugins-shared';

@@ -54,15 +54,16 @@ const withoutImageEndpoints = (endpoints: ModelEndpoints): ModelEndpoints => {
   return next;
 };
 
-// Published embedding/transcription kinds map directly to their endpoints;
-// generation uses the upstream default adjusted so explicit output modalities
-// stay compatible with OpenAI image endpoints. Rerank and decision rows are
-// skipped before this helper because a kind alone cannot select their wire.
-// Unknown kinds fall through to the id heuristic and then the configured
+// Published embedding/transcription/speech kinds map directly to their
+// endpoints; generation uses the upstream default adjusted so explicit output
+// modalities stay compatible with OpenAI image endpoints. Rerank and decision
+// rows are skipped before this helper because a kind alone cannot select their
+// wire. Unknown kinds fall through to the id heuristic and then the configured
 // endpoints.
 const autoModelEndpoints = (model: CustomRawModel, configured: ModelEndpoints): ModelEndpoints => {
   if (model.kind === 'embedding') return { openaiEmbeddings: {} };
   if (model.kind === 'transcription') return { openaiAudioTranscriptions: {} };
+  if (model.kind === 'speech') return { openaiAudioSpeech: {} };
   if (model.kind === 'generation') {
     const output = model.generation?.modalities?.output;
     if (output && output.includes('image') && !output.includes('text')) {

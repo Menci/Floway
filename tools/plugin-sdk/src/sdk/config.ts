@@ -3,8 +3,7 @@ import { z } from 'zod';
 import {
   getHostModuleLevel,
   pluginMetadataFields,
-  validatePluginContributionsOwnership,
-  validatePluginContributionsSideEntries,
+  validatePluginContributions,
   type PluginContributions,
   type PluginContributionsInput,
   type PluginInternalHostModules,
@@ -97,8 +96,12 @@ const flowayPluginConfigSchema = z.object({
   web: flowayPluginWebConfigSchema.exactOptional(),
 }).strict()
   .superRefine((config, ctx) => {
-    validatePluginContributionsOwnership(config.id, config.contributions, ctx);
-    validatePluginContributionsSideEntries(config, ctx);
+    validatePluginContributions(
+      config.id,
+      config.contributions,
+      { hasServer: config.server !== undefined, hasWeb: config.web !== undefined },
+      ctx,
+    );
     validateInternalHostModuleDeclarations(config, ctx);
   })
   .refine(

@@ -4,12 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { getSessionToken, onSessionInvalidated } from '../../../src/auth/session';
 import { usePluginsDataStore } from '../../../src/components/plugins/data-store';
-import { createPluginPanelFetchForTesting } from '../../../src/components/plugins/panel-section';
 import { i18n, setLanguage } from '../../../src/i18n';
 import {
   resetWebPluginsForTesting,
   setWebPluginEvaluatorForTesting,
 } from '../../../src/plugins/loader';
+import { createPluginPanelFetch } from '../../../src/plugins/panel-driver';
 import DashboardAdminPluginsDetail, {
   clientLoader as detailClientLoader,
 } from '../../../src/routes/dashboard-admin-plugins-detail';
@@ -62,6 +62,11 @@ const makeReport = (overrides: Partial<PluginRuntimeReport> = {}): PluginRuntime
     ...overrides,
   };
 };
+
+const detailLoaderArgs = (pluginId: string) => ({
+  params: { pluginId },
+  request: new Request(`http://localhost/dashboard/admin/plugins/${encodeURIComponent(pluginId)}`),
+}) as never;
 
 const renderDetailPage = (plugin: PluginRuntimeReport) => {
   usePluginsDataStore.getState().setSnapshot({
@@ -138,20 +143,22 @@ describe('PluginDetailPage panel section', () => {
             const react = __flowayImport('react');
             return {
               setup(ctx) {
-                ctx.registerPanel(({ pluginId, apiBase, fetch }) => {
-                  const [result, setResult] = react.useState('idle');
-                  return react.createElement('div', { 'data-testid': 'live-panel' },
-                    react.createElement('span', { 'data-testid': 'panel-meta' }, pluginId + '::' + apiBase),
-                    react.createElement('button', {
-                      type: 'button',
-                      onClick: async () => {
-                        const res = await fetch(apiBase + '/ping');
-                        const data = await res.json();
-                        setResult(data.reply);
-                      },
-                    }, 'Ping Backend'),
-                    react.createElement('span', { 'data-testid': 'panel-result' }, result),
-                  );
+                ctx.registerPanel({
+                  component: ({ pluginId, apiBase, fetch }) => {
+                    const [result, setResult] = react.useState('idle');
+                    return react.createElement('div', { 'data-testid': 'live-panel' },
+                      react.createElement('span', { 'data-testid': 'panel-meta' }, pluginId + '::' + apiBase),
+                      react.createElement('button', {
+                        type: 'button',
+                        onClick: async () => {
+                          const res = await fetch(apiBase + '/ping');
+                          const data = await res.json();
+                          setResult(data.reply);
+                        },
+                      }, 'Ping Backend'),
+                      react.createElement('span', { 'data-testid': 'panel-result' }, result),
+                    );
+                  },
                 });
               },
             };
@@ -201,6 +208,156 @@ describe('PluginDetailPage panel section', () => {
     await waitFor(() => expect(screen.getByRole('heading', { level: 4, name: 'Custom Panel Title' })).toBeTruthy());
   });
 
+  it('preloads initialData via panel load() before route commit so frame 1 is populated with zero redundant mount fetch', async () => {
+    let statusRequests = 0;
+    const renderValues: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost').pathname;
+      if (url === '/api/plugins/web-runtime') {
+        return Response.json({
+          plugins: [{
+            id: 'acme.panel',
+            name: 'Acme Panel Plugin',
+            version: '1.0.0',
+            sha256: 'sha-panel-1',
+            status: 'compatible',
+            serverStatus: 'active',
+            contributions: { panel: { title: 'Custom Panel Title' } },
+            entryUrl: '/api/plugins/acme.panel/sha-panel-1/assets/web/index.mjs',
+            styleUrls: [],
+            localeUrls: {},
+            diagnostics: [],
+          }],
+        } satisfies PluginWebRuntimeResponse);
+      }
+      if (url === '/api/plugins/acme.panel/sha-panel-1/assets/web/index.mjs') {
+        return new Response(`
+          export default (__flowayImport) => {
+            const react = __flowayImport('react');
+            return {
+              setup(ctx) {
+                ctx.registerPanel({
+                  async load({ apiBase, fetch, signal }) {
+                    const res = await fetch(apiBase + '/status', { signal });
+                    return await res.json();
+                  },
+                  component({ initialData }) {
+                    globalThis.__recordedRenderValues.push(initialData.note);
+                    return react.createElement('input', {
+                      'data-testid': 'preloaded-input',
+                      defaultValue: initialData.note,
+                    });
+                  },
+                });
+              },
+            };
+          };
+        `);
+      }
+      if (url === '/api/plugins/acme.panel/ext/status') {
+        statusRequests += 1;
+        expect(new Headers(init?.headers).get('x-floway-session')).toBeTruthy();
+        return Response.json({ note: 'loaded-before-commit' });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }));
+
+    (globalThis as { __recordedRenderValues?: string[] }).__recordedRenderValues = renderValues;
+    try {
+      const plugin = makeReport();
+      usePluginsDataStore.getState().setSnapshot({
+        plugins: [plugin],
+        sdkMeta: null,
+        error: null,
+        sdkError: null,
+      });
+
+      await detailClientLoader(detailLoaderArgs(plugin.id));
+      expect(statusRequests).toBe(1);
+
+      renderDetailPage(plugin);
+      const input = screen.getByTestId('preloaded-input') as HTMLInputElement;
+      expect(input.value).toBe('loaded-before-commit');
+      expect(renderValues.length).toBeGreaterThanOrEqual(1);
+      expect(new Set(renderValues)).toEqual(new Set(['loaded-before-commit']));
+
+      await act(async () => {});
+      expect(statusRequests).toBe(1);
+    } finally {
+      delete (globalThis as { __recordedRenderValues?: string[] }).__recordedRenderValues;
+    }
+  });
+
+  it('isolates panel load() errors inside PluginErrorBoundary while keeping admin controls working', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost').pathname;
+      if (url === '/api/plugins/web-runtime') {
+        return Response.json({
+          plugins: [{
+            id: 'acme.load-error',
+            name: 'Acme Load Error',
+            version: '1.0.0',
+            sha256: 'sha-err-1',
+            status: 'compatible',
+            serverStatus: 'active',
+            contributions: { panel: { title: 'Failing Load Panel' } },
+            entryUrl: '/api/plugins/acme.load-error/sha-err-1/assets/web/index.mjs',
+            styleUrls: [],
+            localeUrls: {},
+            diagnostics: [],
+          }],
+        } satisfies PluginWebRuntimeResponse);
+      }
+      if (url === '/api/plugins/acme.load-error/sha-err-1/assets/web/index.mjs') {
+        return new Response(`
+          export default () => ({
+            setup(ctx) {
+              ctx.registerPanel({
+                async load() {
+                  throw new Error('panel initial load failed');
+                },
+                component: () => null,
+              });
+            },
+          });
+        `);
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }));
+
+    const plugin = makeReport({
+      id: 'acme.load-error',
+      name: 'Acme Load Error',
+      sha256: 'sha-err-1',
+      manifest: {
+        schemaVersion: PLUGIN_MANIFEST_SCHEMA_VERSION,
+        id: 'acme.load-error',
+        name: 'Acme Load Error',
+        version: '1.0.0',
+        hostCompat: { hostContractEpoch: HOST_CONTRACT_EPOCH },
+        contributions: { panel: { title: 'Failing Load Panel' } },
+        web: { entry: 'web/index.mjs' },
+      },
+    });
+    usePluginsDataStore.getState().setSnapshot({
+      plugins: [plugin],
+      sdkMeta: null,
+      error: null,
+      sdkError: null,
+    });
+
+    await expect(detailClientLoader(detailLoaderArgs(plugin.id))).resolves.toBeNull();
+    renderDetailPage(plugin);
+
+    await waitFor(() => expect(screen.getByText(i18n.t('plugins.errorBoundary.title'))).toBeTruthy());
+    expect(screen.getByText('panel initial load failed')).toBeTruthy();
+    expect(screen.getByRole('switch', { name: i18n.t('plugins.detail.enabled') })).toBeTruthy();
+    expect(screen.getByText(i18n.t('plugins.actions.download'))).toBeTruthy();
+    expect(screen.getByText(i18n.t('plugins.actions.uninstall'))).toBeTruthy();
+  });
+
   it('falls back reactively to the localized default panel heading when panel.title is omitted', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), 'http://localhost').pathname;
@@ -227,7 +384,9 @@ describe('PluginDetailPage panel section', () => {
             const react = __flowayImport('react');
             return {
               setup(ctx) {
-                ctx.registerPanel(() => react.createElement('div', { 'data-testid': 'live-panel' }, 'ok'));
+                ctx.registerPanel({
+                  component: () => react.createElement('div', { 'data-testid': 'live-panel' }, 'ok'),
+                });
               },
             };
           };
@@ -254,7 +413,7 @@ describe('PluginDetailPage panel section', () => {
     });
   });
 
-  it('preloads the panel when enabling a disabled panel plugin on the detail page without showing a loading screen', async () => {
+  it('preloads bundle and initialData when enabling a disabled panel plugin on the detail page without showing a loading screen', async () => {
     let releasePatch!: (response: Response) => void;
     const patchPromise = new Promise<Response>(resolve => {
       releasePatch = resolve;
@@ -262,6 +421,10 @@ describe('PluginDetailPage panel section', () => {
     let releaseBundle!: (response: Response) => void;
     const bundlePromise = new Promise<Response>(resolve => {
       releaseBundle = resolve;
+    });
+    let releaseData!: (response: Response) => void;
+    const dataPromise = new Promise<Response>(resolve => {
+      releaseData = resolve;
     });
     const enabledReport = makeReport();
     let serverEnabled = false;
@@ -296,6 +459,9 @@ describe('PluginDetailPage panel section', () => {
       }
       if (path === '/api/plugins/acme.panel/sha-panel-1/assets/web/index.mjs') {
         return await bundlePromise;
+      }
+      if (path === '/api/plugins/acme.panel/ext/status') {
+        return await dataPromise;
       }
       if (path === '/api/plugins' && method === 'GET') {
         return Response.json({ plugins: [enabledReport] });
@@ -345,14 +511,36 @@ describe('PluginDetailPage panel section', () => {
           const react = __flowayImport('react');
           return {
             setup(ctx) {
-              ctx.registerPanel(() => react.createElement('div', { 'data-testid': 'toggled-panel' }, 'ready'));
+              ctx.registerPanel({
+                async load({ apiBase, fetch, signal }) {
+                  const res = await fetch(apiBase + '/status', { signal });
+                  return await res.json();
+                },
+                component: ({ initialData }) =>
+                  react.createElement('div', { 'data-testid': 'toggled-panel' }, initialData.label),
+              });
             },
           };
         };
       `));
     });
 
-    await waitFor(() => expect(screen.getByTestId('toggled-panel')).toBeTruthy());
+    await waitFor(() => {
+      expect(seenPaths).toEqual([
+        'PATCH /api/plugins/acme.panel',
+        'GET /api/plugins/web-runtime',
+        'GET /api/plugins/acme.panel/sha-panel-1/assets/web/index.mjs',
+        'GET /api/plugins/acme.panel/ext/status',
+      ]);
+    });
+    expect(within(detailPage).queryByRole('progressbar')).toBeNull();
+    expect(screen.queryByRole('heading', { level: 4, name: 'Custom Panel Title' })).toBeNull();
+
+    await act(async () => {
+      releaseData(Response.json({ label: 'preloaded-after-enable' }));
+    });
+
+    await waitFor(() => expect(screen.getByTestId('toggled-panel').textContent).toBe('preloaded-after-enable'));
     expect(screen.getByRole('heading', { level: 4, name: 'Custom Panel Title' })).toBeTruthy();
     expect(within(detailPage).queryByRole('progressbar')).toBeNull();
     expect(screen.queryByText(i18n.t('common.loading'))).toBeNull();
@@ -360,6 +548,7 @@ describe('PluginDetailPage panel section', () => {
       'PATCH /api/plugins/acme.panel',
       'GET /api/plugins/web-runtime',
       'GET /api/plugins/acme.panel/sha-panel-1/assets/web/index.mjs',
+      'GET /api/plugins/acme.panel/ext/status',
       'GET /api/plugins',
     ]);
   });
@@ -390,8 +579,10 @@ describe('PluginDetailPage panel section', () => {
         return new Response(`
           export default () => ({
             setup(ctx) {
-              ctx.registerPanel(() => {
-                throw new Error('panel render exploded');
+              ctx.registerPanel({
+                component: () => {
+                  throw new Error('panel render exploded');
+                },
               });
             },
           });
@@ -539,7 +730,9 @@ describe('PluginDetailPage panel section', () => {
             const react = __flowayImport('react');
             return {
               setup(ctx) {
-                ctx.registerPanel(() => react.createElement('div', { 'data-testid': 'panel-version' }, 'v1'));
+                ctx.registerPanel({
+                  component: () => react.createElement('div', { 'data-testid': 'panel-version' }, 'v1'),
+                });
               },
             };
           };
@@ -551,7 +744,9 @@ describe('PluginDetailPage panel section', () => {
             const react = __flowayImport('react');
             return {
               setup(ctx) {
-                ctx.registerPanel(() => react.createElement('div', { 'data-testid': 'panel-version' }, 'v2'));
+                ctx.registerPanel({
+                  component: () => react.createElement('div', { 'data-testid': 'panel-version' }, 'v2'),
+                });
               },
             };
           };
@@ -568,7 +763,7 @@ describe('PluginDetailPage panel section', () => {
       sdkError: null,
     });
 
-    await detailClientLoader({ params: { pluginId: v1.id } } as never);
+    await detailClientLoader(detailLoaderArgs(v1.id));
     renderDetailPage(v1);
     expect(screen.getByTestId('panel-version').textContent).toBe('v1');
 
@@ -600,7 +795,7 @@ describe('createPluginPanelFetch', () => {
     vi.stubGlobal('fetch', fetchSpy);
 
     const apiBase = '/api/plugins/acme.panel/ext';
-    const panelFetch = createPluginPanelFetchForTesting(apiBase);
+    const panelFetch = createPluginPanelFetch(apiBase);
     const initialToken = getSessionToken();
     expect(initialToken).toBeTruthy();
 

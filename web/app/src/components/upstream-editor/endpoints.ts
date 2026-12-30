@@ -23,7 +23,7 @@ export {
 export const configuredEndpoints = (configured: ModelEndpoints): ModelEndpoints =>
   Object.keys(configured).length ? structuredClone(configured) : { openaiChatCompletions: {} };
 
-const DEFAULT_MODEL_KINDS: readonly ModelKind[] = ['generation', 'embedding', 'transcription', 'decision'];
+const DEFAULT_MODEL_KINDS: readonly ModelKind[] = ['generation', 'embedding', 'transcription', 'speech', 'decision'];
 
 export const generationEndpointKeysFor = (upstreamKind: UpstreamKind): readonly GenerationEndpointKey[] =>
   upstreamWebRegistry.get(upstreamKind).generationEndpointKeys ?? GENERATION_ENDPOINT_KEYS;
@@ -55,6 +55,7 @@ export const shapeForKind = (
 ): { endpoints: ModelEndpoints; rerankTarget?: RerankTarget; decisionTarget?: DecisionTarget } => {
   if (kind === 'embedding') return { endpoints: { openaiEmbeddings: {} } };
   if (kind === 'transcription') return { endpoints: { openaiAudioTranscriptions: {} } };
+  if (kind === 'speech') return { endpoints: { openaiAudioSpeech: {} } };
   if (kind === 'rerank') return { endpoints: { rerank: {} }, rerankTarget: current.rerankTarget ?? INITIAL_RERANK_TARGET };
   if (kind === 'decision') return upstreamWebRegistry.get(upstreamKind).decisionTarget?.mode === 'configurable'
     ? { endpoints: { decision: {} }, decisionTarget: current.decisionTarget ?? INITIAL_DECISION_TARGET }

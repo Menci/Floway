@@ -30,6 +30,10 @@ export {
   type HostWebModuleSpecifier,
   type PluginModule,
 } from './host-import.ts';
+export type {
+  PluginLeaseRequirements,
+  WithPluginLease,
+} from './lease.ts';
 export {
   collectDeclaredWebAssetPaths,
   formatPluginArchiveFilename,
@@ -41,8 +45,7 @@ export {
   pluginMetadataFields,
   pluginUpstreamContributionSchema,
   readUnsupportedManifestSchemaVersion,
-  validatePluginContributionsOwnership,
-  validatePluginContributionsSideEntries,
+  validatePluginContributions,
   type PluginContributions,
   type PluginContributionsInput,
   type PluginControlRoutesAuthPolicy,
@@ -51,13 +54,18 @@ export {
   type PluginHostCompat,
   type PluginInternalHostModules,
   type PluginManifest,
+  type PluginModelsCatalogContributionEntry,
+  type PluginModelsCatalogContributions,
   type PluginPanelContribution,
+  type PluginScheduledJobContribution,
   type PluginServerEntry,
   type PluginUpstreamContribution,
   type PluginWebEntry,
 } from './manifest.ts';
 export type {
   PluginPanelFetch,
+  PluginPanelLoadContext,
+  PluginPanelLoader,
   PluginPanelProps,
 } from './panel.ts';
 export {
@@ -82,6 +90,10 @@ export {
   parsePluginSdkMeta,
   type PluginSdkMeta,
 } from './sdk-meta.ts';
+export type {
+  PluginScheduledJobHandler,
+  ScheduledJobRunContext,
+} from './scheduled-jobs.ts';
 export {
   formatNamespacedContributionId,
   parseOwnedContributionSlug,

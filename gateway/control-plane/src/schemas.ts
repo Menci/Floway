@@ -259,6 +259,7 @@ const streamingHttpProtocolBooleansSchema = z.object({
   anthropicMessages: z.boolean().exactOptional(),
   geminiGenerateContent: z.boolean().exactOptional(),
   openaiCompletions: z.boolean().exactOptional(),
+  openaiAudioSpeech: z.boolean().exactOptional(),
   openaiAudioTranscriptions: z.boolean().exactOptional(),
 }).strict();
 

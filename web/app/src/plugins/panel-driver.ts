@@ -1,5 +1,6 @@
 import { useCallback, useSyncExternalStore, type ComponentType } from 'react';
 
+import { flowaySessionHeader, getSessionToken } from '../auth/session';
 import { i18n } from '../i18n';
 import { recordWebPluginClientDiagnostic } from './client-state';
 import type {
@@ -12,23 +13,51 @@ import {
 } from './loader';
 import type {
   PluginDiagnosticItem,
+  PluginPanelFetch,
+  PluginPanelLoader,
   PluginPanelProps,
 } from '@floway-dev/gateway-plugins-shared';
 import { pluginLocaleNamespace, refreshTranslations } from '@floway-dev/web-i18n';
 
-type PluginPanelComponent = ComponentType<PluginPanelProps>;
+type PluginPanelComponent = ComponentType<PluginPanelProps<any>>;
+
+interface RawPluginPanelRegistration {
+  readonly component?: unknown;
+  readonly load?: unknown;
+}
 
 type PluginPanelEntry =
   | {
     readonly status: 'ready';
     readonly sha256: string;
     readonly Component: PluginPanelComponent;
+    readonly load?: PluginPanelLoader<any>;
   }
-  | { readonly status: 'degraded' };
+  | {
+    readonly status: 'degraded';
+    readonly sha256?: string;
+  };
 
-const DEGRADED_PANEL_ENTRY: PluginPanelEntry = { status: 'degraded' };
+export type PluginPanelPreloaded =
+  | {
+    readonly sha256: string;
+    readonly loadSeq: number;
+    readonly status: 'loaded';
+    readonly data: unknown;
+  }
+  | {
+    readonly sha256: string;
+    readonly loadSeq: number;
+    readonly status: 'error';
+    readonly error: Error;
+  };
+
+const UNKNOWN_DEGRADED_PANEL_ENTRY: PluginPanelEntry = { status: 'degraded' };
 
 const entries = new Map<string, PluginPanelEntry>();
+const preloadedByPlugin = new Map<string, PluginPanelPreloaded>();
+const activeLoadControllers = new Map<string, AbortController>();
+const loadSeqByPlugin = new Map<string, number>();
 const appliedLocalesByPlugin = new Map<string, Set<string>>();
 const listeners = new Set<() => void>();
 
@@ -36,6 +65,58 @@ const notifyListeners = (): void => {
   for (const listener of [...listeners]) {
     listener();
   }
+};
+
+const isReactComponent = (value: unknown): value is PluginPanelComponent =>
+  typeof value === 'function'
+  || (
+    typeof value === 'object'
+    && value !== null
+    && typeof (value as { $$typeof?: unknown }).$$typeof === 'symbol'
+  );
+
+export const pluginControlRoutesBasePath = (pluginId: string): string =>
+  `/api/plugins/${encodeURIComponent(pluginId)}/ext`;
+
+export const createPluginPanelFetch = (apiBase: string): PluginPanelFetch =>
+  async (input, init) => {
+    const rawUrl = input instanceof Request
+      ? input.url
+      : input instanceof URL
+        ? input.href
+        : input;
+    const resolved = new URL(rawUrl, window.location.href);
+    if (
+      resolved.origin !== window.location.origin
+      || (resolved.pathname !== apiBase && !resolved.pathname.startsWith(`${apiBase}/`))
+    ) {
+      throw new Error(
+        `Plugin panel fetch is restricted to same-origin requests under "${apiBase}" (got "${resolved.href}").`,
+      );
+    }
+
+    const headers = new Headers(
+      init?.headers ?? (input instanceof Request ? input.headers : undefined),
+    );
+    const token = getSessionToken();
+    if (token) {
+      headers.set(flowaySessionHeader, token);
+    }
+
+    return await fetch(input, { ...init, headers });
+  };
+
+const abortActiveLoad = (pluginId: string): void => {
+  const existing = activeLoadControllers.get(pluginId);
+  if (existing !== undefined) {
+    existing.abort();
+    activeLoadControllers.delete(pluginId);
+  }
+};
+
+const clearPluginPreloaded = (pluginId: string): boolean => {
+  abortActiveLoad(pluginId);
+  return preloadedByPlugin.delete(pluginId);
 };
 
 const clearPluginLocales = (pluginId: string, refresh = true): boolean => {
@@ -84,14 +165,33 @@ export const usePluginPanelEntry = (pluginId: string): PluginPanelEntry | undefi
   return useSyncExternalStore(subscribePluginPanels, getSnapshot, getSnapshot);
 };
 
-export const ensurePluginPanelResolved = (
+export const usePluginPanelPreloaded = (pluginId: string): PluginPanelPreloaded | undefined => {
+  const getSnapshot = useCallback(() => preloadedByPlugin.get(pluginId), [pluginId]);
+  return useSyncExternalStore(subscribePluginPanels, getSnapshot, getSnapshot);
+};
+
+export const isPluginPanelReadyForSha256 = (pluginId: string, sha256: string): boolean => {
+  const entry = entries.get(pluginId);
+  if (entry === undefined) return false;
+  if (entry.status === 'degraded') {
+    return entry.sha256 === sha256;
+  }
+  if (entry.sha256 !== sha256) return false;
+  if (entry.load === undefined) return true;
+  return preloadedByPlugin.get(pluginId)?.sha256 === sha256;
+};
+
+export const ensurePluginPanelResolved = async (
   pluginId: string,
   options?: {
     readonly expectedSha256?: string;
     readonly registerUnknownFallback?: boolean;
+    readonly signal?: AbortSignal;
   },
-): Promise<void> =>
-  ensureContributionsResolved('panel', [pluginId], {
+): Promise<void> => {
+  if (options?.signal?.aborted) return;
+
+  await ensureContributionsResolved('panel', [pluginId], {
     ...(options?.registerUnknownFallback !== undefined
       ? { registerUnknownFallback: options.registerUnknownFallback }
       : {}),
@@ -100,17 +200,89 @@ export const ensurePluginPanelResolved = (
       : {}),
   });
 
+  if (options?.signal?.aborted) return;
+
+  const entry = entries.get(pluginId);
+  if (entry?.status !== 'ready' || entry.load === undefined) return;
+
+  abortActiveLoad(pluginId);
+  const controller = new AbortController();
+  activeLoadControllers.set(pluginId, controller);
+
+  const externalSignal = options?.signal;
+  const onExternalAbort = () => {
+    controller.abort();
+  };
+  if (externalSignal !== undefined) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+
+  const loadSeq = (loadSeqByPlugin.get(pluginId) ?? 0) + 1;
+  loadSeqByPlugin.set(pluginId, loadSeq);
+
+  const apiBase = pluginControlRoutesBasePath(pluginId);
+  const panelFetch = createPluginPanelFetch(apiBase);
+
+  const isStillCurrent = (): boolean => {
+    if (controller.signal.aborted) return false;
+    if (loadSeqByPlugin.get(pluginId) !== loadSeq) return false;
+    const currentEntry = entries.get(pluginId);
+    return currentEntry?.status === 'ready' && currentEntry.sha256 === entry.sha256;
+  };
+
+  try {
+    const data: unknown = await entry.load({
+      pluginId,
+      apiBase,
+      fetch: panelFetch,
+      signal: controller.signal,
+    });
+    if (!isStillCurrent()) return;
+    preloadedByPlugin.set(pluginId, {
+      sha256: entry.sha256,
+      loadSeq,
+      status: 'loaded',
+      data,
+    });
+    notifyListeners();
+  } catch (error) {
+    if (!isStillCurrent()) return;
+    const normalized = error instanceof Error ? error : new Error(String(error));
+    preloadedByPlugin.set(pluginId, {
+      sha256: entry.sha256,
+      loadSeq,
+      status: 'error',
+      error: normalized,
+    });
+    notifyListeners();
+  } finally {
+    if (externalSignal !== undefined) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
+    if (activeLoadControllers.get(pluginId) === controller) {
+      activeLoadControllers.delete(pluginId);
+    }
+  }
+};
+
 const panelDriver: WebPluginContributionDriver = {
   type: 'panel',
   syncPolicy: 'on-demand',
 
   createSetupSession(pluginId, entry) {
     const declaredPanel = entry.contributions.panel !== undefined;
-    let registered: PluginPanelComponent | null = null;
+    let registered: {
+      readonly Component: PluginPanelComponent;
+      readonly load?: PluginPanelLoader<any>;
+    } | null = null;
 
     return {
       contextMethods: {
-        registerPanel: (component: PluginPanelComponent) => {
+        registerPanel: (registration: unknown) => {
           if (!declaredPanel) {
             throw new Error(
               `Plugin "${pluginId}" called registerPanel() without declaring contributions.panel in manifest.json.`,
@@ -121,12 +293,30 @@ const panelDriver: WebPluginContributionDriver = {
               `Plugin "${pluginId}" called registerPanel() more than once during setup().`,
             );
           }
-          if (typeof component !== 'function' && (typeof component !== 'object' || component === null)) {
+          if (
+            typeof registration !== 'object'
+            || registration === null
+            || Array.isArray(registration)
+          ) {
             throw new Error(
-              `Plugin "${pluginId}" registerPanel() expects a React component.`,
+              `Plugin "${pluginId}" registerPanel() expects a registration object { component, load? }.`,
             );
           }
-          registered = component;
+          const raw = registration as RawPluginPanelRegistration;
+          if (!isReactComponent(raw.component)) {
+            throw new Error(
+              `Plugin "${pluginId}" registerPanel() expects a valid React component in registration.component.`,
+            );
+          }
+          if (raw.load !== undefined && typeof raw.load !== 'function') {
+            throw new Error(
+              `Plugin "${pluginId}" registerPanel() expects registration.load to be a function when provided.`,
+            );
+          }
+          registered = {
+            Component: raw.component,
+            ...(raw.load !== undefined ? { load: raw.load as PluginPanelLoader<any> } : {}),
+          };
         },
       },
 
@@ -135,6 +325,8 @@ const panelDriver: WebPluginContributionDriver = {
           panelDriver.clearPlugin(pluginId);
           return;
         }
+
+        clearPluginPreloaded(pluginId);
 
         if (registered === null) {
           clearPluginLocales(pluginId);
@@ -146,7 +338,7 @@ const panelDriver: WebPluginContributionDriver = {
             detail: 'panel',
           };
           recordWebPluginClientDiagnostic(pluginId, diagnostic);
-          entries.set(pluginId, DEGRADED_PANEL_ENTRY);
+          entries.set(pluginId, { status: 'degraded', sha256: entry.sha256 });
           notifyListeners();
           return;
         }
@@ -162,7 +354,8 @@ const panelDriver: WebPluginContributionDriver = {
         entries.set(pluginId, {
           status: 'ready',
           sha256: entry.sha256,
-          Component: registered,
+          Component: registered.Component,
+          ...(registered.load !== undefined ? { load: registered.load } : {}),
         });
         notifyListeners();
       },
@@ -171,15 +364,17 @@ const panelDriver: WebPluginContributionDriver = {
 
   clearPlugin(pluginId) {
     const removedEntry = entries.delete(pluginId);
+    const removedPreloaded = clearPluginPreloaded(pluginId);
     clearPluginLocales(pluginId);
-    if (removedEntry) {
+    if (removedEntry || removedPreloaded) {
       notifyListeners();
     }
   },
 
   markDegraded(pluginId, entry) {
     if (entry.contributions.panel === undefined) return;
-    entries.set(pluginId, DEGRADED_PANEL_ENTRY);
+    clearPluginPreloaded(pluginId);
+    entries.set(pluginId, { status: 'degraded', sha256: entry.sha256 });
     notifyListeners();
   },
 
@@ -201,17 +396,24 @@ const panelDriver: WebPluginContributionDriver = {
   },
 
   registerUnknownDegradedFallback(id) {
-    entries.set(id, DEGRADED_PANEL_ENTRY);
+    clearPluginPreloaded(id);
+    entries.set(id, UNKNOWN_DEGRADED_PANEL_ENTRY);
     notifyListeners();
   },
 
   resetForTesting() {
-    const hadEntries = entries.size > 0;
+    const hadState = entries.size > 0 || preloadedByPlugin.size > 0;
+    for (const controller of activeLoadControllers.values()) {
+      controller.abort();
+    }
+    activeLoadControllers.clear();
+    preloadedByPlugin.clear();
+    loadSeqByPlugin.clear();
     for (const pluginId of [...appliedLocalesByPlugin.keys()]) {
       clearPluginLocales(pluginId, false);
     }
     entries.clear();
-    if (hadEntries) {
+    if (hadState) {
       notifyListeners();
     }
   },

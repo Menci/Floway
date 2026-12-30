@@ -278,8 +278,43 @@ describe('host contract type registry & compatibility evaluation', () => {
       panel: {},
     });
     expect(Object.keys(withPanelWeb)).toEqual(['@floway-dev/gateway-plugins-shared']);
-    expect(withPanelWeb['@floway-dev/gateway-plugins-shared']?.has('PluginPanelProps')).toBe(true);
-    expect(withPanelWeb['@floway-dev/gateway-plugins-shared']?.has('PluginBaseContext')).toBe(true);
+    expect(withPanelWeb['@floway-dev/gateway-plugins-shared']).toEqual(new Set([
+      ...minimalWeb['@floway-dev/gateway-plugins-shared']!,
+      'PluginPanelFetch',
+      'PluginPanelLoadContext',
+      'PluginPanelLoader',
+      'PluginPanelProps',
+    ]));
+
+    const withModelsCatalogServer = collectRequiredHostContractTypes('server', {
+      modelsCatalog: { transforms: [{ id: 'acme.demo:hide-beta' }] },
+    });
+    expect(Object.keys(withModelsCatalogServer).sort()).toEqual([
+      '@floway-dev/gateway-data-plane/models-catalog',
+      '@floway-dev/gateway-plugins-shared',
+    ]);
+    expect(withModelsCatalogServer['@floway-dev/gateway-data-plane/models-catalog']?.has('ModelsCatalogTransform')).toBe(true);
+    expect(withModelsCatalogServer['@floway-dev/gateway-data-plane/models-catalog']?.has('PublicModelAliasedFrom')).toBe(true);
+
+    const withModelsCatalogFormatterServer = collectRequiredHostContractTypes('server', {
+      modelsCatalog: { formatters: [{ id: 'acme.demo:acme-feed' }] },
+    });
+    expect(withModelsCatalogFormatterServer['@floway-dev/gateway-data-plane/models-catalog']?.has('ModelsCatalogFormatter')).toBe(true);
+
+    const withModelsCatalogWeb = collectRequiredHostContractTypes('web', {
+      modelsCatalog: { transforms: [{ id: 'acme.demo:hide-beta' }] },
+    });
+    expect(Object.keys(withModelsCatalogWeb)).toEqual(['@floway-dev/gateway-plugins-shared']);
+
+    const withScheduledJobsServer = collectRequiredHostContractTypes('server', {
+      scheduledJobs: [{ id: 'acme.demo:tick', intervalMs: 60_000 }],
+    });
+    expect(Object.keys(withScheduledJobsServer)).toEqual(['@floway-dev/gateway-plugins-shared']);
+    expect(withScheduledJobsServer['@floway-dev/gateway-plugins-shared']).toEqual(new Set([
+      ...minimalServer['@floway-dev/gateway-plugins-shared']!,
+      'PluginScheduledJobHandler',
+      'ScheduledJobRunContext',
+    ]));
 
     for (const side of ['server', 'web'] as const) {
       for (const specifier of Object.keys(collectDeclaredHostContractTypes(side))) {

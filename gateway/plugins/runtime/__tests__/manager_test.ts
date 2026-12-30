@@ -8,6 +8,7 @@ import type {
   PluginManifestEntry,
 } from '../src/contribution-driver.ts';
 import { PluginManager, PluginOperationError } from '../src/manager.ts';
+import { ScheduledJobsPluginDriver } from '../src/scheduled-jobs-driver.ts';
 import {
   initPluginServerLoader,
   resetPluginServerLoaderForTesting,
@@ -19,7 +20,9 @@ import {
   HOST_COMPAT_TABLE,
   HOST_CONTRACT_EPOCH,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
+  pluginManifestSchema,
   type HostCompatTable,
+  type PluginLeaseRequirements,
   type PluginManifest,
   type PluginServerContext,
   type PluginUsageRef,
@@ -146,7 +149,7 @@ class FakeContributionDriver implements PluginContributionDriver {
   async resolveMatchingPluginIds(
     records: readonly PluginManifestEntry[],
     repo: InMemoryRepo,
-    requirements?: Readonly<Record<string, readonly string[]>>,
+    requirements?: PluginLeaseRequirements,
   ): Promise<readonly string[]> {
     let targetKinds: ReadonlySet<string>;
     if (requirements !== undefined) {
@@ -930,6 +933,52 @@ describe('PluginManager', () => {
     }
   });
 
+  test('caches parsed stored manifests by (pluginId, sha256) across repeated lazy leases and invalidates on update', async () => {
+    const lazyDriver = new FakeContributionDriver();
+    const lazyManager = new PluginManager([lazyDriver], {
+      hostImport: EMPTY_HOST_IMPORT,
+      activationMode: 'lazy',
+    });
+
+    const v1Bytes = packArchive(makeManifest({ id: 'acme-plugin', version: '1.0.0' }));
+    await lazyManager.installOrUpdate(v1Bytes, repo, fileStore);
+
+    const safeParseSpy = vi.spyOn(pluginManifestSchema, 'safeParse');
+    try {
+      for (let i = 0; i < 3; i += 1) {
+        await lazyManager.withPluginLease(
+          { upstreams: ['acme-plugin:acme'] },
+          () => ({ repo, fileStore }),
+          async () => {
+            expect(lazyDriver.activeByKind.get('acme-plugin:acme')).toBe('acme-plugin');
+          },
+        );
+      }
+      // First lease parses twice: once for the stored manifest and once during cold-activation archive unpack.
+      expect(safeParseSpy).toHaveBeenCalledTimes(2);
+
+      const v2Bytes = packArchive(makeManifest({ id: 'acme-plugin', version: '2.0.0' }), {
+        'server/index.mjs': 'export default () => ({ setup() { /* v2 */ } });',
+      });
+      await lazyManager.installOrUpdate(v2Bytes, repo, fileStore);
+      safeParseSpy.mockClear();
+
+      for (let i = 0; i < 3; i += 1) {
+        await lazyManager.withPluginLease(
+          { upstreams: ['acme-plugin:acme'] },
+          () => ({ repo, fileStore }),
+          async () => {
+            expect(lazyDriver.activeByKind.get('acme-plugin:acme')).toBe('acme-plugin');
+          },
+        );
+      }
+      expect(safeParseSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      safeParseSpy.mockRestore();
+      lazyManager.resetForTesting();
+    }
+  });
+
   test('blocks storage I/O during both validateArchive and eager installOrUpdate setup(ctx), enables handles after activation, and cascades cleanup on uninstall', async () => {
     initRepo(repo);
     initFileStore(fileStore);
@@ -1015,5 +1064,70 @@ describe('PluginManager', () => {
     expect(await repo.pluginStorage.kvList('alpha-storage', { limit: 100 }, 0)).toEqual({ items: [], nextCursor: null });
     expect(await repo.pluginStorage.fileList('alpha-storage', { limit: 100 }, 0)).toEqual({ items: [], nextCursor: null });
     expect(await fileStore.get(alphaBlobKey)).toBeNull();
+  });
+
+  test('delegates update pruning and uninstall cleanup to contribution drivers such as ScheduledJobsPluginDriver', async () => {
+    const jobsManager = new PluginManager(
+      [new FakeContributionDriver(), new ScheduledJobsPluginDriver()],
+      { hostImport: EMPTY_HOST_IMPORT },
+    );
+    const v1Archive = packArchive(makeManifest({
+      id: 'acme-jobs',
+      version: '1.0.0',
+      contributions: {
+        upstreams: [{ kind: 'acme-jobs:acme', displayName: 'Acme' }],
+        scheduledJobs: [
+          { id: 'acme-jobs:keep', intervalMs: 60_000 },
+          { id: 'acme-jobs:drop', intervalMs: 60_000 },
+        ],
+      },
+    }));
+    const v2Archive = packArchive(makeManifest({
+      id: 'acme-jobs',
+      version: '2.0.0',
+      contributions: {
+        upstreams: [{ kind: 'acme-jobs:acme', displayName: 'Acme' }],
+        scheduledJobs: [
+          { id: 'acme-jobs:keep', intervalMs: 60_000 },
+        ],
+      },
+    }));
+
+    initPluginServerLoader(createInMemoryLoader({
+      'acme-jobs': ctx => {
+        ctx.registerItem('acme-jobs:acme');
+        const registerJob = (ctx as FakePluginContext & { registerScheduledJob: (id: string, fn: () => void) => void }).registerScheduledJob;
+        registerJob('acme-jobs:keep', () => {});
+        registerJob('acme-jobs:drop', () => {});
+      },
+    }, evictSpy));
+
+    await jobsManager.installOrUpdate(v1Archive, repo, fileStore);
+    await repo.pluginScheduledJobs.tryClaim('acme-jobs', 'acme-jobs:keep', 'tok-keep', 1_000, 2_000, 60_000);
+    await repo.pluginScheduledJobs.markFinished('acme-jobs', 'acme-jobs:keep', 'tok-keep', 1_200, null);
+    await repo.pluginScheduledJobs.tryClaim('acme-jobs', 'acme-jobs:drop', 'tok-drop', 1_000, 2_000, 60_000);
+    await repo.pluginScheduledJobs.markFinished('acme-jobs', 'acme-jobs:drop', 'tok-drop', 1_300, null);
+
+    initPluginServerLoader(createInMemoryLoader({
+      'acme-jobs': ctx => {
+        ctx.registerItem('acme-jobs:acme');
+        const registerJob = (ctx as FakePluginContext & { registerScheduledJob: (id: string, fn: () => void) => void }).registerScheduledJob;
+        registerJob('acme-jobs:keep', () => {});
+      },
+    }, evictSpy));
+
+    await jobsManager.installOrUpdate(v2Archive, repo, fileStore);
+    expect((await repo.pluginScheduledJobs.listAll()).filter(row => row.pluginId === 'acme-jobs')).toEqual([
+      {
+        pluginId: 'acme-jobs',
+        jobId: 'acme-jobs:keep',
+        lastRunAt: 1_200,
+        lockedUntil: null,
+        lastError: null,
+      },
+    ]);
+
+    await jobsManager.uninstall('acme-jobs', repo, fileStore);
+    expect((await repo.pluginScheduledJobs.listAll()).filter(row => row.pluginId === 'acme-jobs')).toEqual([]);
   });
 });

@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  serializeBufferedHttpResponseBody,
   type CompiledGatewayHttpRoute,
   type GatewayServices,
   type InboundHttpRequestBody,
@@ -12,6 +11,7 @@ import {
   makeTestApiKey,
   makeTestUpstreamModel,
   rawHttpBodyFromInboundBody,
+  readInboundHttpResponseText,
   withUpstreamHandlers,
 } from '../../common/test-fixtures.ts';
 import { MODEL_CATALOG_REVISION } from '@floway-dev/gateway-catalog';
@@ -27,7 +27,6 @@ import {
   type HttpHeaders,
   type Result,
 } from '@floway-dev/pipeline';
-import { serializeSseFrame } from '@floway-dev/protocols/common';
 import type {
   GeminiGenerateContentResult,
   GeminiGenerateContentStreamEvent,
@@ -43,7 +42,6 @@ import {
   type UpstreamRecord,
 } from '@floway-dev/upstream';
 
-const textDecoder = new TextDecoder();
 const jsonBody = (value: unknown): InboundHttpRequestBody => ({ kind: 'json', value });
 
 // Minimal 8-byte PNG header + payload bytes for magic-byte sniffing.
@@ -109,17 +107,8 @@ const runHttpEntry = async (
   }, services);
 
   const res = await call;
-  let bodyText: string;
   const { head, body } = res['inbound.http.response'];
-  if (body.kind === 'sse') {
-    const parts: string[] = [];
-    for await (const item of host.open(body.stream)) {
-      if (item.ok) parts.push(serializeSseFrame(item.value));
-    }
-    bodyText = parts.join('');
-  } else {
-    bodyText = textDecoder.decode(serializeBufferedHttpResponseBody(body) ?? new Uint8Array(0));
-  }
+  const bodyText = await readInboundHttpResponseText(host, body);
   host.cancel(call);
   host.close();
   await Promise.allSettled(bg);

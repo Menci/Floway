@@ -1,5 +1,6 @@
 import { isModelsCacheDue, MODEL_CATALOG_REVISION, storedModelErrorMessage } from './models-cache-contract.ts';
 import { createPerRequestFetcher, createValidatedPerRequestFetcher, InvalidProxyConfigurationError } from '@floway-dev/gateway-dial';
+import type { WithPluginLease } from '@floway-dev/gateway-plugins-shared';
 import {
   getRepo,
   type Repo,
@@ -20,8 +21,6 @@ import {
 } from '@floway-dev/upstream';
 
 export { upstreamRequiresNetworkForModels };
-
-export type WithUpstreamKind = <T>(kind: string, fn: () => Promise<T>) => Promise<T>;
 
 const MODELS_REFRESH_BACKOFF_DELAYS_MS = [60_000, 5 * 60_000, 30 * 60_000, 2 * 60 * 60_000] as const;
 
@@ -61,11 +60,11 @@ const groupRowsByKind = <T extends { readonly kind: UpstreamKind }>(
 export const listDueModelsRefresh = async (
   repo: Pick<Repo, 'upstreams'>,
   nowMs = Date.now(),
-  withUpstreamKind?: WithUpstreamKind,
+  withPluginLease?: WithPluginLease,
 ): Promise<DueModelsRefreshCandidate[]> => {
   const rows = await repo.upstreams.listEnabledModelsCacheRows();
   const due: DueModelsRefreshCandidate[] = [];
-  if (withUpstreamKind === undefined) {
+  if (withPluginLease === undefined) {
     for (const row of rows) {
       if (!isRowDueForModelsRefresh(row, nowMs)) continue;
       due.push({ id: row.id, kind: row.kind, version: row.version });
@@ -74,7 +73,7 @@ export const listDueModelsRefresh = async (
   }
 
   for (const [kind, kindRows] of groupRowsByKind(rows)) {
-    await withUpstreamKind(kind, async () => {
+    await withPluginLease({ upstreams: [kind] }, async () => {
       for (const row of kindRows) {
         if (!isRowDueForModelsRefresh(row, nowMs)) continue;
         due.push({ id: row.id, kind: row.kind, version: row.version });
@@ -292,7 +291,7 @@ export const refreshModelsExplicit = (
 
 export const refreshAllUpstreamModels = async (
   runtimeLocation: string | null,
-  withUpstreamKind?: WithUpstreamKind,
+  withPluginLease?: WithPluginLease,
   nowMs = Date.now(),
 ): Promise<void> => {
   const repo = getRepo();
@@ -304,7 +303,7 @@ export const refreshAllUpstreamModels = async (
     }
   };
 
-  if (withUpstreamKind === undefined) {
+  if (withPluginLease === undefined) {
     const candidates = await listDueModelsRefresh(repo, nowMs);
     await Promise.all(candidates.map(candidate => runOne(candidate.id, candidate.version)));
     return;
@@ -312,7 +311,7 @@ export const refreshAllUpstreamModels = async (
 
   const rows = await repo.upstreams.listEnabledModelsCacheRows();
   for (const [kind, kindRows] of groupRowsByKind(rows)) {
-    await withUpstreamKind(kind, async () => {
+    await withPluginLease({ upstreams: [kind] }, async () => {
       const due = kindRows.filter(row => isRowDueForModelsRefresh(row, nowMs));
       await Promise.all(due.map(row => runOne(row.id, row.version)));
     });
@@ -323,12 +322,12 @@ export const scheduleUpstreamModelsRefresh = (
   record: Pick<StoredUpstreamRecord, 'id' | 'kind' | 'enabled' | 'version' | 'config'>,
   runtimeLocation: string | null,
   scheduler: BackgroundScheduler,
-  withUpstreamKind?: WithUpstreamKind,
+  withPluginLease?: WithPluginLease,
 ): void => {
   if (!record.enabled || upstreamRegistry.find(record.kind) === undefined || !upstreamRequiresNetworkForModels(record)) return;
   const run = () => refreshModels({ upstreamId: record.id, version: record.version }, runtimeLocation);
   scheduler(
-    (withUpstreamKind === undefined ? run() : withUpstreamKind(record.kind, run))
+    (withPluginLease === undefined ? run() : withPluginLease({ upstreams: [record.kind] }, run))
       .catch(error => console.error(`[models-refresh] background refresh failed for ${record.id}`, error)),
   );
 };

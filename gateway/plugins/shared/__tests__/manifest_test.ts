@@ -252,6 +252,100 @@ describe('parsePluginManifest', () => {
     })).toThrow();
   });
 
+  test('validates contributions.modelsCatalog ownership, uniqueness, order, and strict schema', () => {
+    const parsed = parsePluginManifest({
+      ...validManifest(),
+      contributions: {
+        modelsCatalog: {
+          transforms: [
+            { id: 'acme.custom-upstream:hide-beta', order: -10 },
+            { id: 'acme.custom-upstream:shared-slug' },
+          ],
+          formatters: [
+            { id: 'acme.custom-upstream:shared-slug', order: 5 },
+          ],
+        },
+      },
+    });
+    expect(parsed.contributions.modelsCatalog).toEqual({
+      transforms: [
+        { id: 'acme.custom-upstream:hide-beta', order: -10 },
+        { id: 'acme.custom-upstream:shared-slug' },
+      ],
+      formatters: [
+        { id: 'acme.custom-upstream:shared-slug', order: 5 },
+      ],
+    });
+
+    const bareTransformResult = pluginManifestSchema.safeParse({
+      ...validManifest(),
+      contributions: { modelsCatalog: { transforms: [{ id: 'bare-transform' }] } },
+    });
+    expect(bareTransformResult.success).toBe(false);
+    if (!bareTransformResult.success) {
+      expect(bareTransformResult.error.issues).toHaveLength(1);
+    }
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: { modelsCatalog: { transforms: [{ id: 'other.plugin:hide-beta' }] } },
+    })).toThrow();
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: { modelsCatalog: { formatters: [{ id: 'other.plugin:hide-beta' }] } },
+    })).toThrow();
+
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: { modelsCatalog: {} },
+    })).toThrow();
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: { modelsCatalog: { transforms: [], formatters: [{ id: 'acme.custom-upstream:fmt' }] } },
+    })).toThrow();
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: { modelsCatalog: { transforms: [{ id: 'acme.custom-upstream:t' }], formatters: [] } },
+    })).toThrow();
+
+    const { server: _omittedServer, ...webOnlyManifest } = validManifest();
+    expect(() => parsePluginManifest({
+      ...webOnlyManifest,
+      contributions: { modelsCatalog: { transforms: [{ id: 'acme.custom-upstream:hide-beta' }] } },
+    })).toThrow();
+
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: {
+        modelsCatalog: {
+          transforms: [
+            { id: 'acme.custom-upstream:dup' },
+            { id: 'acme.custom-upstream:dup', order: 1 },
+          ],
+        },
+      },
+    })).toThrow();
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: {
+        modelsCatalog: {
+          formatters: [
+            { id: 'acme.custom-upstream:dup' },
+            { id: 'acme.custom-upstream:dup' },
+          ],
+        },
+      },
+    })).toThrow();
+
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: { modelsCatalog: { transforms: [{ id: 'acme.custom-upstream:t', order: 1.5 }] } },
+    })).toThrow();
+    expect(() => parsePluginManifest({
+      ...validManifest(),
+      contributions: { modelsCatalog: { unknownKey: [] } },
+    })).toThrow();
+  });
+
   test('accepts inline PluginLocalizedText maps on name, description, and upstream displayName and rejects invalid values', () => {
     const localized = parsePluginManifest({
       ...validManifest(),
@@ -304,6 +398,90 @@ describe('parsePluginManifest', () => {
       name: 'Acme',
       version: '0.1.0',
       contributions: { upstream: [] },
+    })).toThrow();
+  });
+
+  test('validates contributions.scheduledJobs ownership, intervalMs, non-emptiness, uniqueness, strictness, and server entry requirement', () => {
+    const { web: _web, ...serverOnlyBase } = validManifest();
+    const parsed = parsePluginManifest({
+      ...serverOnlyBase,
+      contributions: {
+        scheduledJobs: [
+          {
+            id: 'acme.custom-upstream:refresh-cache',
+            intervalMs: 60_000,
+          },
+          {
+            id: 'acme.custom-upstream:prune',
+            intervalMs: 1,
+          },
+        ],
+      },
+    });
+    expect(parsed.contributions.scheduledJobs).toEqual([
+      {
+        id: 'acme.custom-upstream:refresh-cache',
+        intervalMs: 60_000,
+      },
+      {
+        id: 'acme.custom-upstream:prune',
+        intervalMs: 1,
+      },
+    ]);
+
+    expect(() => parsePluginManifest({
+      ...serverOnlyBase,
+      contributions: { scheduledJobs: [] },
+    })).toThrow();
+
+    const bareIdResult = pluginManifestSchema.safeParse({
+      ...serverOnlyBase,
+      contributions: { scheduledJobs: [{ id: 'refresh-cache', intervalMs: 60_000 }] },
+    });
+    expect(bareIdResult.success).toBe(false);
+    expect(bareIdResult.error?.issues).toHaveLength(1);
+    expect(bareIdResult.error?.issues[0]?.path).toEqual(['contributions', 'scheduledJobs', 0, 'id']);
+
+    const foreignIdResult = pluginManifestSchema.safeParse({
+      ...serverOnlyBase,
+      contributions: { scheduledJobs: [{ id: 'other.plugin:refresh-cache', intervalMs: 60_000 }] },
+    });
+    expect(foreignIdResult.success).toBe(false);
+    expect(foreignIdResult.error?.issues).toHaveLength(1);
+    expect(foreignIdResult.error?.issues[0]?.path).toEqual(['contributions', 'scheduledJobs', 0, 'id']);
+
+    expect(() => parsePluginManifest({
+      ...serverOnlyBase,
+      contributions: {
+        scheduledJobs: [
+          { id: 'acme.custom-upstream:dup', intervalMs: 60_000 },
+          { id: 'acme.custom-upstream:dup', intervalMs: 120_000 },
+        ],
+      },
+    })).toThrow();
+
+    for (const badInterval of [0, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(() => parsePluginManifest({
+        ...serverOnlyBase,
+        contributions: {
+          scheduledJobs: [{ id: 'acme.custom-upstream:bad-interval', intervalMs: badInterval }],
+        },
+      })).toThrow();
+    }
+
+    expect(() => parsePluginManifest({
+      ...serverOnlyBase,
+      contributions: {
+        scheduledJobs: [{ id: 'acme.custom-upstream:extra', intervalMs: 1_000, description: 'Not allowed' }],
+      },
+    })).toThrow();
+
+    const { server: _server, ...webOnlyBase } = validManifest();
+    expect(() => parsePluginManifest({
+      ...webOnlyBase,
+      contributions: {
+        scheduledJobs: [{ id: 'acme.custom-upstream:no-server', intervalMs: 1_000 }],
+      },
     })).toThrow();
   });
 });
