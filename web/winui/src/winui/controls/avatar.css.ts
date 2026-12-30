@@ -73,4 +73,42 @@ export const avatarCss = `
   font-size: max(1px, calc(var(--floway-person-picture-size) * 0.42));
 }
 
+/* Keep the initials/icon fallback visible while the image is pending or
+   failed, then collapse it once loaded (matching WinUI PersonPicture
+   PhotoLoaded) and composite loaded images over solid white before the outer
+   frame clips once so transparent avatars get a clean white disc (deliberate
+   Floway departure from WinUI's neutral disc) without double-anti-aliasing a
+   white halo onto opaque dark photos.
+   https://github.com/microsoft/microsoft-ui-xaml/blob/0d7d03886d07d44985b3571c26426da85543365c/controls/dev/PersonPicture/PersonPicture.xaml#L45-L52
+   https://github.com/microsoft/fluentui/blob/4aa1084999a8c1ac7245724ad6c76210fe80acf6/packages/react-components/react-avatar/library/src/components/Avatar/useAvatarStyles.styles.ts#L570-L579 */
+.fui-Avatar [data-winui-avatar-image-frame][data-winui-avatar-image-frame] {
+  background-color: transparent;
+  overflow: hidden;
+  transform: translateZ(0);
+}
+
+.fui-Avatar:not([data-winui-avatar-image-loaded]) [data-winui-avatar-image-frame][data-winui-avatar-image-frame] {
+  opacity: 0;
+}
+
+.fui-Avatar [data-winui-avatar-image-frame] > .fui-Avatar__image.fui-Avatar__image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+  background-color: transparent;
+  object-fit: cover;
+  vertical-align: top;
+  transform: translateZ(0);
+}
+
+.fui-Avatar[data-winui-avatar-image-loaded] .fui-Avatar__initials.fui-Avatar__initials,
+.fui-Avatar[data-winui-avatar-image-loaded] .fui-Avatar__icon.fui-Avatar__icon {
+  visibility: hidden;
+}
+
+.fui-Avatar[data-winui-avatar-image-loaded] [data-winui-avatar-image-frame] > .fui-Avatar__image.fui-Avatar__image {
+  background-color: #ffffff;
+}
+
 `;

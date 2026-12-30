@@ -2,8 +2,8 @@
 // DOM, so no CSS selector can name a variant. These wrappers put the resolved
 // value back as `data-winui-*` for `winui/controls/*.css.ts` to address, and
 // swap the artwork Fluent picks where WinUI picks another.
-import { slot as fluentSlot } from '@fluentui/react-components';
-import type { AvatarProps } from '@fluentui/react-components';
+import { mergeCallbacks, slot as fluentSlot, useIsomorphicLayoutEffect, useMergedRefs } from '@fluentui/react-components';
+import type { AvatarProps, SlotRenderFunction } from '@fluentui/react-components';
 import { CheckmarkCircleFilled, ChevronDown12Regular, DismissCircleFilled, ErrorCircleFilled, InfoFilled } from '@fluentui/react-icons';
 import * as React from 'react';
 
@@ -19,6 +19,8 @@ export const winuiWrapAttribute = 'data-winui-wrap';
 export const winuiTruncateAttribute = 'data-winui-truncate';
 const winuiSeverityMarkAttribute = 'data-winui-severity-mark';
 export const winuiCheckedAttribute = 'data-winui-checked';
+const winuiAvatarImageLoadedAttribute = 'data-winui-avatar-image-loaded';
+const winuiAvatarImageFrameAttribute = 'data-winui-avatar-image-frame';
 
 export type SeverityIntent = 'error' | 'warning' | 'success' | 'info';
 interface IntentCarrier { intent?: SeverityIntent; icon?: unknown }
@@ -211,12 +213,93 @@ export const stampTruncate = <Component>(component: Component): Component =>
     ...(props.truncate === true ? { [winuiTruncateAttribute]: '' } : {}),
   }));
 
-export const wrapAvatar = <Component>(component: Component): Component =>
-  wrapFluent(component, (props: AvatarProps) => ({
+const stripAvatarImageClass = (className: string | undefined): string | undefined => {
+  if (!className) return undefined;
+  const filtered = className.split(/\s+/u).filter(token => token !== '' && token !== 'fui-Avatar__image').join(' ');
+  return filtered === '' ? undefined : filtered;
+};
+
+const wrapAvatarImageRender = (
+  callerClassName: string | undefined,
+  callerRender: SlotRenderFunction<React.ComponentProps<'img'>> | undefined,
+): SlotRenderFunction<React.ComponentProps<'img'>> =>
+  (Component, slotProps) => {
+    const { className, hidden, ...imgProps } = slotProps;
+    const frameClassName = stripAvatarImageClass(className);
+    const innerProps: React.ComponentProps<'img'> = {
+      ...imgProps,
+      ...(hidden !== undefined ? { hidden } : {}),
+      className: callerClassName ? `fui-Avatar__image ${callerClassName}` : 'fui-Avatar__image',
+    };
+    return React.createElement(
+      'span',
+      {
+        ...(frameClassName !== undefined ? { className: frameClassName } : {}),
+        ...(hidden !== undefined ? { hidden } : {}),
+        [winuiAvatarImageFrameAttribute]: '',
+      },
+      callerRender ? callerRender(Component, innerProps) : React.createElement(Component, innerProps),
+    );
+  };
+
+// Fluent renders the initials slot behind `image` permanently and paints the
+// initials palette onto `.fui-Avatar__image` itself, so pending images cover
+// initials with a blank disc and loaded transparent images inherit the
+// initials background. Track the loaded `src` and render the `<img>` inside a
+// single-pass clipping frame so ./controls/avatar.css.ts keeps initials visible
+// until the image loads, hides initials once loaded (matching WinUI
+// PersonPicture's PhotoLoaded state), and composites loaded images over white
+// before circular/square clipping so opaque dark photos never show a white
+// anti-aliasing halo.
+// https://github.com/microsoft/microsoft-ui-xaml/blob/0d7d03886d07d44985b3571c26426da85543365c/controls/dev/PersonPicture/PersonPicture.xaml#L45-L52
+// https://github.com/microsoft/fluentui/blob/4aa1084999a8c1ac7245724ad6c76210fe80acf6/packages/react-components/react-avatar/library/src/components/Avatar/useAvatarStyles.styles.ts#L570-L579
+const useAvatarProps = (props: AvatarProps) => {
+  const imageSlot = fluentSlot.resolveShorthand(props.image);
+  const imageSrc = imageSlot && typeof imageSlot.src === 'string' && imageSlot.src !== '' ? imageSlot.src : undefined;
+  const [loadedSrc, setLoadedSrc] = React.useState<string | undefined>(undefined);
+  const imgRef = React.useRef<HTMLImageElement | null>(null);
+  const mergedImageRef = useMergedRefs(imgRef, imageSlot?.ref);
+
+  useIsomorphicLayoutEffect(() => {
+    const img = imgRef.current;
+    setLoadedSrc(
+      imageSrc !== undefined && img && !img.hidden && img.complete && img.naturalWidth > 0
+        ? imageSrc
+        : undefined,
+    );
+  }, [imageSrc]);
+
+  const imageLoaded = imageSrc !== undefined && loadedSrc === imageSrc;
+  const callerRender = imageSlot && typeof imageSlot.children === 'function'
+    ? (imageSlot.children as SlotRenderFunction<React.ComponentProps<'img'>>)
+    : undefined;
+  const imageProps = imageSrc === undefined || !imageSlot
+    ? {}
+    : {
+        image: {
+          ...imageSlot,
+          children: wrapAvatarImageRender(imageSlot.className, callerRender),
+          ref: mergedImageRef,
+          onLoad: mergeCallbacks(imageSlot.onLoad, () => {
+            setLoadedSrc(imageSrc);
+          }),
+          onError: mergeCallbacks(imageSlot.onError, () => {
+            setLoadedSrc(current => (current === imageSrc ? undefined : current));
+          }),
+        },
+      };
+
+  return {
     ...props,
+    ...imageProps,
     'data-winui-avatar-color': props.color ?? 'neutral',
+    ...(imageLoaded ? { [winuiAvatarImageLoadedAttribute]: '' } : {}),
     style: { '--floway-person-picture-size': `${props.size ?? 32}px`, ...props.style },
-  }));
+  };
+};
+
+export const wrapAvatar = <Component>(component: Component): Component =>
+  wrapFluent(component, useAvatarProps);
 
 // WinUI ends the header row with the chevron, points it down when collapsed,
 // and states 12 for the glyph where Fluent leads with it, points it right, and

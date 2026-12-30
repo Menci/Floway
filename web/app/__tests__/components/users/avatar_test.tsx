@@ -65,4 +65,15 @@ describe('UserAvatar', () => {
     expect(avatar?.style.getPropertyValue('--floway-person-picture-size')).toBe('92px');
     expect(container.querySelector('img')?.getAttribute('src')).toBe(weavatarUrl(email, 92));
   });
+
+  it('marks the avatar image as loaded only after onLoad fires', () => {
+    const email = 'loaded-transparent@example.com';
+    const { container } = renderInApp(<UserAvatar email={email} username="alice" />);
+    const avatar = container.querySelector<HTMLElement>('.fui-Avatar')!;
+    const img = container.querySelector<HTMLImageElement>('img')!;
+
+    expect(avatar.hasAttribute('data-winui-avatar-image-loaded')).toBe(false);
+    fireEvent.load(img);
+    expect(avatar.hasAttribute('data-winui-avatar-image-loaded')).toBe(true);
+  });
 });
