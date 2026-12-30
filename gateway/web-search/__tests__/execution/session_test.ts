@@ -234,6 +234,7 @@ test('find scans the truncated UTF-8 prefix and refetches for a larger byte limi
   expect(clipped.outcomes[0]).toMatchObject({ value: { matches: [] } });
   const full = await session.execute({ operations }, signal);
   expect(full.outcomes[0]).toMatchObject({ value: { matches: [{ matched: 'NEEDLE' }] } });
+  await expect(session.execute({ operations, limits: { maxPageBytes: 0 } }, signal)).rejects.toThrow(RangeError);
 });
 
 test('Web IQ uses its index without live crawl for restricted pages and keeps live results separate', async () => {

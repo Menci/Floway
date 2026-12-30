@@ -2,20 +2,15 @@ import type { WebSearchBackend, WebSearchBackendName, WebSearchFetchPageRequest,
 import { recordWebSearchUsage } from './usage.ts';
 import type { Repo } from '@floway-dev/gateway-repo';
 
-interface RecordableFetchPageOptions {
-  backend: WebSearchBackend;
+export const fetchPageAndRecordUsage = async (args: {
+  fetchPage: WebSearchBackend['fetchPage'];
   backendName: WebSearchBackendName;
   keyId: string;
   request: WebSearchFetchPageRequest;
   repo?: Repo;
-}
-
-const runAndRecordFetchPage = async (
-  args: Omit<RecordableFetchPageOptions, 'backend'>,
-  execute: () => Promise<WebSearchFetchPageResult>,
-): Promise<WebSearchFetchPageResult> => {
+}): Promise<WebSearchFetchPageResult> => {
   try {
-    return await execute();
+    return await args.fetchPage(args.request);
   } finally {
     // Usage recording must never mask the backend result; log and swallow
     // recording failures.
@@ -35,15 +30,3 @@ const runAndRecordFetchPage = async (
     }
   }
 };
-
-export const fetchPageAndRecordUsage = (
-  args: RecordableFetchPageOptions,
-): Promise<WebSearchFetchPageResult> =>
-  runAndRecordFetchPage(args, () => args.backend.fetchPage(args.request));
-
-export const fetchIndexedPageAndRecordUsage = (
-  args: Omit<RecordableFetchPageOptions, 'backend'> & {
-    fetchIndexedPage: NonNullable<WebSearchBackend['fetchIndexedPage']>;
-  },
-): Promise<WebSearchFetchPageResult> =>
-  runAndRecordFetchPage(args, () => args.fetchIndexedPage(args.request));

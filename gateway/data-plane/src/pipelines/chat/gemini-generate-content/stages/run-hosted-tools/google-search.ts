@@ -1,5 +1,6 @@
 import {
   createExternalImageFetcher,
+  truncatePreservingCodePoints,
   type ExternalImageFetcher,
   type GatewayServices,
 } from '../../../../common/index.ts';
@@ -19,10 +20,9 @@ import {
   type PerQueryResultEntry,
 } from './shared.ts';
 import {
+  createSearchUrlFilter,
   extractUrlHostname,
   normalizeDomainEntry,
-  resolveDomains,
-  truncatePreservingCodePoints,
   type SearchFilters,
   type SearchImage,
   type SearchOperation,
@@ -570,7 +570,7 @@ const buildImageHostedTool = (filters: SearchFilters): PreparedHostedTool => {
           fetchImage ??= createExternalImageFetcher(producer.services.externalResourceFetcher, {
             maxBytes: IMAGE_FETCH_MAX_BYTES,
             timeoutMs: IMAGE_FETCH_TIMEOUT_MS,
-            allowRedirect: resolveDomains(filters).allows,
+            allowRedirect: createSearchUrlFilter(filters),
           });
           const activeFetcher = fetchImage;
           const fetched = await Promise.all(candidates.map(candidate =>

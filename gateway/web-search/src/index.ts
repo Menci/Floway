@@ -1,4 +1,4 @@
-export { resolveDomains } from './execution/filters.ts';
+export { createSearchUrlFilter } from './execution/filters.ts';
 export type { SearchSession } from './execution/session.ts';
 export type { SearchFilters, SearchOperation, SearchRequestIR } from './ir/request.ts';
 export type {
@@ -20,5 +20,4 @@ export {
   createLocalWebSearchService,
   type LocalWebSearchService,
 } from './service.ts';
-export { truncatePreservingCodePoints } from './text.ts';
 export type { WebSearchConfig } from './types.ts';

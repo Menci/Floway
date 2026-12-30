@@ -1,6 +1,6 @@
 import { test } from 'vitest';
 
-import { truncatePreservingCodePoints } from '../src/text.ts';
+import { truncatePreservingCodePoints } from '../../../../src/pipelines/common/lib/text.ts';
 import { assertEquals, assertFalse } from '@floway-dev/test-utils';
 
 test('truncatePreservingCodePoints: high surrogate at position max-1 walks back to drop the orphan', () => {

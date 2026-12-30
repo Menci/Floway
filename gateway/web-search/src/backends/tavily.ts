@@ -2,7 +2,6 @@ import { extractUrlHostname, normalizeDomainList } from '../domain-normalize.ts'
 import type { SearchHit, SearchImage } from '../ir/result.ts';
 import {
   DEFAULT_WEB_SEARCH_RESULT_COUNT,
-  resolveFetchPageMaxBytes,
   type WebSearchBackend,
   type WebSearchBackendErrorResult,
   type WebSearchBackendRequest,
@@ -266,7 +265,6 @@ export const createTavilyWebSearchBackend = (apiKey: string, deps?: { fetch?: ty
   };
 
   const fetchPage = async (request: WebSearchFetchPageRequest): Promise<WebSearchFetchPageResult> => {
-    const maxBytes = resolveFetchPageMaxBytes(request.maxBytes);
     try {
       const response = await httpFetch(TAVILY_EXTRACT_URL, {
         method: 'POST',
@@ -325,7 +323,7 @@ export const createTavilyWebSearchBackend = (apiKey: string, deps?: { fetch?: ty
         : [];
 
       const pages = rawResults.map(entry => {
-        const truncated = truncateUtf8(typeof entry.raw_content === 'string' ? entry.raw_content : '', maxBytes);
+        const truncated = truncateUtf8(typeof entry.raw_content === 'string' ? entry.raw_content : '', request.maxBytes);
         return {
           url: entry.url,
           ...(typeof entry.title === 'string' && entry.title.length > 0 ? { title: entry.title } : {}),

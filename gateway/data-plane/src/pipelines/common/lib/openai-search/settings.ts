@@ -1,6 +1,5 @@
 import type { SearchRequestIR } from '@floway-dev/gateway-web-search';
 import {
-  isOpenAIAlphaSearchContextSize,
   isOpenAIAlphaSearchResponseLength,
   type OpenAIAlphaSearchContextSize,
   type OpenAIAlphaSearchResponseLength,
@@ -36,8 +35,8 @@ const maxResultsForResponseLength = (length: OpenAIAlphaSearchResponseLength): n
   }
 };
 
-export interface OpenAISearchSettingsInput {
-  readonly search_context_size?: string | null | undefined;
+interface OpenAISearchSettingsInput {
+  readonly search_context_size?: OpenAIAlphaSearchContextSize | null | undefined;
   readonly user_location?: {
     readonly city?: string | null | undefined;
     readonly region?: string | null | undefined;
@@ -56,7 +55,6 @@ export const openAISearchRequestOptions = (
   responseLength: unknown,
 ): Required<Pick<SearchRequestIR, 'filters' | 'limits'>> => {
   const size = settings?.search_context_size ?? DEFAULT_SEARCH_CONTEXT_SIZE;
-  if (!isOpenAIAlphaSearchContextSize(size)) throw new Error(`Unvalidated search_context_size '${size}'`);
   const loc = settings?.user_location;
   const access = settings?.external_web_access;
   const indexOnly = access === false || access === 'cached' || access === 'indexed';

@@ -1,5 +1,5 @@
 import type { SearchOperation } from '@floway-dev/gateway-web-search';
-import { readSafeJsonInteger } from '@floway-dev/json-shared';
+import { isJsonObject, readSafeJsonInteger, type JsonObject } from '@floway-dev/json-shared';
 import { isOpenAIAlphaSearchResponseLength } from '@floway-dev/protocols/openai-alpha-search';
 
 export type OpenAISearchOperation = Extract<SearchOperation, { kind: 'search' | 'open' | 'find' }>;
@@ -12,7 +12,7 @@ export type OpenAISearchCommand =
     readonly title: 'Invalid ref_id' | 'Missing argument';
     readonly message: string;
   }
-  | { readonly kind: 'wrong-type'; readonly subProperty: string; readonly actualType: string };
+  | { readonly kind: 'wrong-type'; readonly subProperty: string; readonly message: string };
 
 export interface ParsedOpenAISearchCommands {
   readonly commands: readonly OpenAISearchCommand[];
@@ -25,9 +25,6 @@ export interface ParsedOpenAISearchCommands {
 export const isOpenAISearchOperation = (command: OpenAISearchCommand): command is OpenAISearchOperation =>
   command.kind === 'search' || command.kind === 'open' || command.kind === 'find';
 
-// Stricter than `/^https?:\/\//i`: that regex accepts `https://` (empty
-// host). Reject malformed refs at parse time so dispatch always sees a
-// well-formed URL.
 const isUrl = (s: string): boolean => {
   let parsed: URL;
   try {
@@ -46,6 +43,9 @@ const refIdError = (refId: string): string =>
 const missingArgError = (field: string): string =>
   `Error: missing required argument "${field}".`;
 
+const wrongTypeError = (subProperty: string, actualType: string): string =>
+  `Error: the \`${subProperty}\` sub-property must be an array of objects; got ${actualType}.`;
+
 // Declaration order also fixes the output order for mixed Alpha commands.
 // https://github.com/openai/codex/blob/2f19a57704fb7b1db032bc38cf995034254eaebb/codex-rs/codex-api/src/search.rs#L31-L213
 const COMMAND_FIELDS = new Map([
@@ -57,9 +57,8 @@ const COMMAND_FIELDS = new Map([
 const unsupportedFeature = (path: string): string =>
   `The configured web search backend does not implement OpenAI search feature \`${path}\`.`;
 
-const stringField = (entry: unknown, key: string): string => {
-  if (entry === null || typeof entry !== 'object') return '';
-  const value = (entry as Record<string, unknown>)[key];
+const stringField = (record: JsonObject | undefined, key: string): string => {
+  const value = record?.[key];
   return typeof value === 'string' ? value : '';
 };
 
@@ -78,12 +77,13 @@ export const parseOpenAISearchCommands = (args: Record<string, unknown>): Parsed
     const entries = args[key];
     if (entries === undefined || entries === null) continue;
     if (!Array.isArray(entries)) {
-      commands.push({ kind: 'wrong-type', subProperty: key, actualType: typeof entries });
+      commands.push({ kind: 'wrong-type', subProperty: key, message: wrongTypeError(key, typeof entries) });
       continue;
     }
     for (const [index, entry] of entries.entries()) {
-      if (entry !== null && typeof entry === 'object' && !Array.isArray(entry)) {
-        for (const [field, value] of Object.entries(entry)) {
+      const record = isJsonObject(entry) ? entry : undefined;
+      if (record !== undefined) {
+        for (const [field, value] of Object.entries(record)) {
           if (value !== null && !fields.has(field)) {
             unsupported ??= unsupportedFeature(`commands.${key}[${index}].${field}`);
           }
@@ -91,12 +91,12 @@ export const parseOpenAISearchCommands = (args: Record<string, unknown>): Parsed
       }
       const id = commands.length;
       if (key === 'search_query') {
-        const query = stringField(entry, 'q');
-        if (query === '') {
+        const query = stringField(record, 'q');
+        if (record === undefined || query === '') {
           commands.push({ kind: 'invalid', attempted: { kind: 'search', id, query }, title: 'Missing argument', message: missingArgError('q') });
           continue;
         }
-        const { domains, recency } = entry as Record<string, unknown>;
+        const { domains, recency } = record;
         const allowed = Array.isArray(domains) ? domains.filter((domain): domain is string => typeof domain === 'string') : [];
         const recencyDays = readSafeJsonInteger(recency);
         commands.push({
@@ -108,8 +108,8 @@ export const parseOpenAISearchCommands = (args: Record<string, unknown>): Parsed
         });
         continue;
       }
-      const url = stringField(entry, 'ref_id');
-      const op: OpenAISearchOperation = key === 'open' ? { kind: 'open', id, url } : { kind: 'find', id, url, pattern: stringField(entry, 'pattern') };
+      const url = stringField(record, 'ref_id');
+      const op: OpenAISearchOperation = key === 'open' ? { kind: 'open', id, url } : { kind: 'find', id, url, pattern: stringField(record, 'pattern') };
       if (url === '') {
         commands.push({ kind: 'invalid', attempted: op, title: 'Missing argument', message: missingArgError('ref_id') });
       } else if (!isUrl(url)) {

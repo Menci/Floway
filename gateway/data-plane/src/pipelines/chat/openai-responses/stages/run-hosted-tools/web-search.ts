@@ -1,5 +1,6 @@
 import { isEqual } from 'es-toolkit';
 
+import { truncatePreservingCodePoints } from '../../../../common/index.ts';
 import {
   isOpenAISearchOperation,
   parseOpenAISearchCommands,
@@ -12,7 +13,6 @@ import {
   renderPageOutcomeEntry,
   renderSearchOutcomeEntries,
   requireSearchOutcome,
-  wrongTypeOperationText,
   type OpenAISearchRenderedEntry,
 } from '../../../../common/lib/openai-search/render.ts';
 import {
@@ -22,6 +22,7 @@ import {
 import { getCompiledDataPlane } from '../../../../compiled.ts';
 import { openaiResponsesTargetPicker } from '../../lib/shape.ts';
 import type {
+  HostedToolDispatcher,
   HostedToolHistoryExpansion,
   HostedToolOutputItem,
   HostedToolProducerContext,
@@ -30,7 +31,6 @@ import type {
 import { shortId } from '@floway-dev/gateway-runtime';
 import {
   normalizeDomainEntry,
-  truncatePreservingCodePoints,
   type SearchRequestIR,
   type SearchResultIR,
   type SearchSession,
@@ -40,6 +40,7 @@ import { type OpenAIErrorBodyEx } from '@floway-dev/protocols/common';
 import {
   isOpenAIAlphaSearchContextSize,
   OPENAI_ALPHA_SEARCH_CONTEXT_SIZES,
+  type OpenAIAlphaSearchContextSize,
 } from '@floway-dev/protocols/openai-alpha-search';
 import {
   collectOpenAIResponsesToolEntries,
@@ -55,8 +56,6 @@ import {
   type OpenAIResponsesWebSearchTool,
 } from '@floway-dev/protocols/openai-responses';
 import { formatBufferedBodySnippet, type OperationError } from '@floway-dev/upstream';
-
-type HostedToolDispatcher = NonNullable<Extract<ReturnType<HostedToolRegistration>, { type: 'active' }>['hosted']>['dispatcher'];
 
 // https://github.com/openai/openai-python/blob/e75766769547601a25ed83b666c4d0fd046881f0/src/openai/types/responses/web_search_tool.py
 // https://github.com/openai/openai-python/blob/e75766769547601a25ed83b666c4d0fd046881f0/src/openai/types/responses/web_search_preview_tool.py
@@ -273,8 +272,12 @@ const ALPHA_SEARCH_SETTING_KEYS = [
   'external_web_access',
 ] as const satisfies readonly (keyof OpenAIResponsesWebSearchTool)[];
 
+type ValidatedWebSearchTool = Omit<OpenAIResponsesWebSearchTool, 'search_context_size'> & {
+  readonly search_context_size?: OpenAIAlphaSearchContextSize | null | undefined;
+};
+
 const alphaSearchSettingsFromHosted = (
-  hosted: OpenAIResponsesWebSearchTool,
+  hosted: ValidatedWebSearchTool,
 ): Record<string, unknown> => {
   const settings: Record<string, unknown> = {};
   for (const key of ALPHA_SEARCH_SETTING_KEYS) {
@@ -282,11 +285,6 @@ const alphaSearchSettingsFromHosted = (
   }
   return settings;
 };
-
-interface PrepareToolsError {
-  readonly message: string;
-  readonly param: string;
-}
 
 // https://developers.openai.com/api/docs/guides/tools-web-search.md
 const MAX_DOMAIN_LIST_ENTRIES = 100;
@@ -303,18 +301,24 @@ const validateDomainListEntry = (
   return { ok: true };
 };
 
-const validateHostedEntry = (tool: OpenAIResponsesWebSearchTool): PrepareToolsError | null => {
-  const sizeField = (tool as { search_context_size?: unknown }).search_context_size;
+const validateHostedEntry = (
+  tool: OpenAIResponsesWebSearchTool,
+): { readonly ok: true; readonly tool: ValidatedWebSearchTool } | { readonly ok: false; readonly message: string; readonly param: string } => {
+  const { search_context_size: rawSize, ...rest } = tool;
+  const sizeField: unknown = rawSize;
   if (sizeField !== undefined && sizeField !== null && !isOpenAIAlphaSearchContextSize(sizeField)) {
     return {
+      ok: false,
       message: `web_search tool search_context_size must be one of ${OPENAI_ALPHA_SEARCH_CONTEXT_SIZES.map(k => `'${k}'`).join(' | ')}; got ${JSON.stringify(sizeField)}.`,
       param: 'tools[].search_context_size',
     };
   }
-  const filtersField = (tool as { filters?: unknown }).filters;
-  if (filtersField === undefined || filtersField === null) return null;
+  const validatedTool: ValidatedWebSearchTool = sizeField === undefined ? rest : { ...rest, search_context_size: sizeField };
+  const filtersField: unknown = tool.filters;
+  if (filtersField === undefined || filtersField === null) return { ok: true, tool: validatedTool };
   if (typeof filtersField !== 'object' || Array.isArray(filtersField)) {
     return {
+      ok: false,
       message: `web_search tool filters must be an object; got ${Array.isArray(filtersField) ? 'array' : typeof filtersField}.`,
       param: 'tools',
     };
@@ -324,29 +328,31 @@ const validateHostedEntry = (tool: OpenAIResponsesWebSearchTool): PrepareToolsEr
     if (value === undefined || value === null) continue;
     if (!Array.isArray(value)) {
       return {
+        ok: false,
         message: `web_search tool filters.${field} must be an array of strings; got ${typeof value}.`,
         param: 'tools',
       };
     }
     if (value.length > MAX_DOMAIN_LIST_ENTRIES) {
       return {
+        ok: false,
         message: `web_search tool filters.${field} accepts at most ${MAX_DOMAIN_LIST_ENTRIES} entries; got ${value.length}.`,
         param: 'tools',
       };
     }
     for (const entry of value) {
       const verdict = validateDomainListEntry(entry);
-      if (!verdict.ok) return { message: verdict.message, param: 'tools' };
+      if (!verdict.ok) return { ok: false, message: verdict.message, param: 'tools' };
     }
   }
-  return null;
+  return { ok: true, tool: validatedTool };
 };
 
 const MAX_MALFORMED_WIRE_DUMP_CHARS = 1024;
 
 // This exact shape is part of the signed hosted-tool v1 carrier. Only the
 // model-visible projection is retained across turns, never the execution IR.
-interface ResponsesWebSearchReplayData {
+interface WebSearchReplayData {
   readonly action: OpenAIResponsesWebSearchAction;
   readonly results: OpenAIResponsesWebSearchTextResult[];
   readonly outputText?: string;
@@ -357,31 +363,17 @@ const toWebSearchTextResult = (entry: OpenAISearchRenderedEntry): OpenAIResponse
   ...entry,
 });
 
-// No native action.type fits shim-only diagnostics (malformed or invalid
-// arguments, wrong-type sub-property, ambiguous call, budget exhaustion);
-// encode them via action.type:'search' with queryLabel in query/queries[0]
-// so wire-typed SDKs still parse the item.
+// Wire-typed Responses SDKs have no diagnostic action.type; encode shim
+// diagnostics as search actions so clients still parse the item.
 const schemaDiagnostic = (
   queryLabel: string,
   title: string,
   snippet: string,
-): ResponsesWebSearchReplayData => ({
+): WebSearchReplayData => ({
   action: { type: 'search', query: queryLabel, queries: [queryLabel] },
   results: [{ type: 'text_result', url: '', title, snippet }],
 });
 
-const unsupportedFeatureDiagnostic = (
-  action: OpenAIResponsesWebSearchAction,
-  message: string,
-): ResponsesWebSearchReplayData => ({
-  action,
-  results: [{ type: 'text_result', url: '', title: 'Unsupported search feature', snippet: message }],
-  outputText: message,
-});
-
-// OpenAI Responses `ActionSearch` carries `queries[]`, single-string `query`,
-// or both; accept either so replayed history and diagnostic actions work
-// regardless of which field was populated.
 const actionSearchQueries = (action: Extract<OpenAIResponsesWebSearchAction, { type: 'search' }>): string[] => {
   if (action.queries !== undefined) return action.queries;
   if (action.query !== undefined) return [action.query];
@@ -395,19 +387,16 @@ const renderOperationOutputText = (
   switch (action.type) {
   case 'search':
     return formatSearchResultsText(actionSearchQueries(action).join(' | '), results);
-  case 'open_page': {
-    if (results.length === 0) {
-      const url = action.url ?? '(no url)';
-      return `Open ${url}: (no body returned)`;
-    }
-    return results[0].snippet;
+  case 'open_page':
+  case 'find_in_page': {
+    const entry = results[0];
+    if (entry === undefined) throw new TypeError(`Missing ${action.type} replay result`);
+    return entry.snippet;
   }
-  case 'find_in_page':
-    return results.length > 0 ? results[0].snippet : '';
   }
 };
 
-const renderWebSearchCallOutput = (data: ResponsesWebSearchReplayData): string =>
+const renderWebSearchCallOutput = (data: WebSearchReplayData): string =>
   data.outputText ?? renderOperationOutputText(data.action, data.results);
 
 // One hosted call owns a single public item. Merge its query groups only
@@ -416,11 +405,11 @@ const projectResponsesSearch = (
   commands: readonly OpenAISearchCommand[],
   result: SearchResultIR<OpenAISearchOperation>,
   includeSources: boolean,
-): ResponsesWebSearchReplayData => {
+): WebSearchReplayData => {
   const first = commands[0]!;
   switch (first.kind) {
   case 'wrong-type': return schemaDiagnostic(
-    `wrong-type sub-property: ${first.subProperty}`, 'Malformed sub-property', wrongTypeOperationText(first.subProperty, first.actualType),
+    `wrong-type sub-property: ${first.subProperty}`, 'Malformed sub-property', first.message,
   );
   case 'invalid': {
     const op = first.attempted;
@@ -479,7 +468,7 @@ const projectResponsesSearch = (
 // Responses preview tools ignore `external_web_access`.
 // https://developers.openai.com/api/docs/guides/tools-web-search
 const responsesSearchRequestOptions = (
-  tool: OpenAIResponsesWebSearchTool,
+  tool: ValidatedWebSearchTool,
   responseLength: unknown,
 ): Required<Pick<SearchRequestIR, 'filters' | 'limits'>> => openAISearchRequestOptions(
   tool.type === 'web_search_preview' || tool.type === 'web_search_preview_2025_03_11'
@@ -492,7 +481,7 @@ export const projectResponsesSearchForTesting = projectResponsesSearch;
 export const renderWebSearchCallOutputForTesting = renderWebSearchCallOutput;
 export const responsesSearchRequestOptionsForTesting = responsesSearchRequestOptions;
 
-const isWebSearchReplayData = (value: unknown): value is ResponsesWebSearchReplayData => {
+const isWebSearchReplayData = (value: unknown): value is WebSearchReplayData => {
   if (value === null || typeof value !== 'object') return false;
   const obj = value as Record<string, unknown>;
   return obj.action !== undefined && Array.isArray(obj.results);
@@ -545,8 +534,8 @@ const expandWebSearchCall = (
 };
 
 type WebSearchSlotResolution =
-  | { readonly kind: 'ok'; readonly data: ResponsesWebSearchReplayData }
-  | { readonly kind: 'failed'; readonly data: ResponsesWebSearchReplayData }
+  | { readonly kind: 'ok'; readonly data: WebSearchReplayData }
+  | { readonly kind: 'failed'; readonly data: WebSearchReplayData }
   | { readonly kind: 'aborted'; readonly reason?: unknown };
 
 const errorMessage = (error: unknown): string =>
@@ -560,7 +549,7 @@ const abortedResolution = (signal: AbortSignal): WebSearchSlotResolution => ({
 const executionErrorData = (
   action: OpenAIResponsesWebSearchAction,
   message: string,
-): ResponsesWebSearchReplayData => ({
+): WebSearchReplayData => ({
   action,
   results: [],
   outputText: `Error: web_search failed: ${message}`,
@@ -685,7 +674,7 @@ const hasAlphaSearchCommand = (commands: Record<string, unknown>): boolean =>
 // One dispatcher belongs to one response. Only an actual call selects a route.
 // Replay, compaction and unused declarations require no live search settings.
 const createSearchDispatcher = (
-  tool: OpenAIResponsesWebSearchTool,
+  tool: ValidatedWebSearchTool,
   includeResults: boolean,
   includeSources: boolean,
 ): HostedToolDispatcher => {
@@ -735,7 +724,11 @@ const createSearchDispatcher = (
       if (unsupported !== undefined) {
         return {
           kind: 'ok',
-          data: unsupportedFeatureDiagnostic({ type: 'search', query: Object.keys(commands).join(', ') }, unsupported),
+          data: {
+            action: { type: 'search', query: Object.keys(commands).join(', ') },
+            results: [{ type: 'text_result', url: '', title: 'Unsupported search feature', snippet: unsupported }],
+            outputText: unsupported,
+          },
         };
       }
       if (parsedCommands.length > 1 && !parsedCommands.every(op => op.kind === 'search')) {
@@ -794,17 +787,17 @@ export const webSearchHostedTool: HostedToolRegistration = ({ payload, model }) 
     return { type: 'inactive' };
   }
 
-  let hosted: OpenAIResponsesWebSearchTool | undefined;
+  let hosted: ValidatedWebSearchTool | undefined;
   for (const { tool, path } of collectOpenAIResponsesToolEntries(payload)) {
     if (!isHostedWebSearchTool(tool)) continue;
-    const reject = validateHostedEntry(tool);
-    if (reject !== null) {
+    const verdict = validateHostedEntry(tool);
+    if (!verdict.ok) {
       const param = path.startsWith('input[')
-        ? (reject.param === 'tools' ? path : `${path}.search_context_size`)
-        : reject.param;
-      return { type: 'invalid-request', message: reject.message, param };
+        ? (verdict.param === 'tools' ? path : `${path}.search_context_size`)
+        : verdict.param;
+      return { type: 'invalid-request', message: verdict.message, param };
     }
-    hosted = tool;
+    hosted = verdict.tool;
   }
   if (hosted === undefined && !payload.input.some(item => item.type === 'web_search_call')) return { type: 'inactive' };
 

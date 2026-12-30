@@ -42,12 +42,11 @@ type SearchSuccess =
   | { readonly kind: 'open'; readonly page: SearchPage }
   | { readonly kind: 'find'; readonly matches: readonly SearchMatch[] };
 
-// Batch fetch failures and missing URLs apply only to open and find.
 export type SearchFailure<Op extends SearchOperation> = Op extends PageOperation
   ? { readonly status: 'failed'; readonly scope: 'configuration' | 'batch' | 'operation'; readonly error: SearchError }
   : { readonly status: 'failed'; readonly scope: 'configuration' | 'operation'; readonly error: SearchError<SearchBackendErrorCode> };
 
-// A successful empty collection differs from an operation skipped before I/O.
+// A successful empty collection differs from an operation skipped by domain filters.
 export type SearchOutcome<Op extends SearchOperation = SearchOperation> = { readonly operationId: number } & (
   | { readonly status: 'ok'; readonly value: Extract<SearchSuccess, { kind: Op['kind'] }> }
   | { readonly status: 'skipped' }

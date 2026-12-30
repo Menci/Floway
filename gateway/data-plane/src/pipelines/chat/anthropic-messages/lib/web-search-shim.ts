@@ -117,9 +117,6 @@ const isWebSearchDomain = (entry: unknown): boolean => {
   return !/[\s\\?#]/.test(value) && normalizeDomainEntry(value.split('/', 1)[0]!) !== null;
 };
 
-const normalizeDomainList = (domains?: string[]): string[] | undefined =>
-  domains === undefined ? undefined : [...new Set(domains.map(domain => domain.trim()))];
-
 const hasExactKeys = (value: Record<string, unknown>, keys: string[]): boolean => {
   const actualKeys = Object.keys(value);
   return actualKeys.length === keys.length && actualKeys.every(key => keys.includes(key));
@@ -256,10 +253,10 @@ const collectOwnedReplayResultsByServerToolUseId = (
 
 const decodeOwnedReplayCitation = (
   citation: AnthropicMessagesTextCitationParam,
-): AnthropicMessagesTextCitationParam | undefined => {
-  if (citation.type !== 'web_search_result_location') return undefined;
+): AnthropicMessagesTextCitationParam | null => {
+  if (citation.type !== 'web_search_result_location') return null;
   const decoded = decodeWebSearchCitationPayload(citation.encrypted_index);
-  if (decoded === null) return undefined;
+  if (decoded === null) return null;
   return {
     cited_text: '',
     type: 'search_result_location',
@@ -378,7 +375,7 @@ const prepareAnthropicMessagesWebSearchReplay = (
         text: block.text,
         citations: block.citations.map(citation => {
           const decoded = decodeOwnedReplayCitation(citation);
-          if (decoded === undefined) return citation;
+          if (decoded === null) return citation;
           hasOwnedReplay = true;
           return decoded;
         }),
@@ -477,8 +474,6 @@ const buildAnthropicMessagesWebSearchShimState = (
     return { mode: 'excluded', requestSearchResultOwnership };
   }
 
-  const allowedDomains = normalizeDomainList(nativeTool.allowed_domains ?? undefined);
-  const blockedDomains = normalizeDomainList(nativeTool.blocked_domains ?? undefined);
   const userLocation = nativeTool.user_location
     ? {
         ...(nativeTool.user_location.city != null ? { city: nativeTool.user_location.city } : {}),
@@ -492,8 +487,8 @@ const buildAnthropicMessagesWebSearchShimState = (
     mode: 'active',
     remainingUses: maxUses === undefined ? undefined : maxUses - replay.priorSearchUseCount,
     filters: {
-      ...(allowedDomains === undefined ? {} : { allowedDomains }),
-      ...(blockedDomains === undefined ? {} : { blockedDomains }),
+      ...(nativeTool.allowed_domains != null ? { allowedDomains: nativeTool.allowed_domains } : {}),
+      ...(nativeTool.blocked_domains != null ? { blockedDomains: nativeTool.blocked_domains } : {}),
       ...(userLocation === undefined ? {} : { userLocation }),
     },
     requestSearchResultOwnership,
@@ -634,34 +629,39 @@ const runWebSearchStopHandler = async function* (
   });
   yield ok({ type: 'content_block_stop', index: block.serverToolUseIndex });
 
-  const resultContent = await (async (): Promise<Extract<AnthropicMessagesAssistantContentBlock, { type: 'web_search_tool_result' }>['content'] | undefined> => {
-    // Replay counts every emitted server_tool_use, including invalid input.
-    // Only calls that reach the backend contribute to search usage.
-    // https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool
-    if (state.remainingUses !== undefined && shimState.interceptedSearches > state.remainingUses) {
-      return webSearchErrorContent('max_uses_exceeded');
+  // Replay counts every emitted server_tool_use, including invalid input.
+  // Only calls that reach the backend contribute to search usage.
+  // https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool
+  let resultContent: Extract<AnthropicMessagesAssistantContentBlock, { type: 'web_search_tool_result' }>['content'];
+  if (state.remainingUses !== undefined && shimState.interceptedSearches > state.remainingUses) {
+    resultContent = webSearchErrorContent('max_uses_exceeded');
+  } else if (!query || query.length === 0) {
+    resultContent = webSearchErrorContent('invalid_tool_input');
+  } else if (query.length > MAX_QUERY_LENGTH) {
+    resultContent = webSearchErrorContent('query_too_long');
+  } else {
+    let result;
+    try {
+      result = await session.execute({
+        operations: [{ id: 0, kind: 'search', query }],
+        filters: state.filters,
+      }, signal);
+    } catch (error) {
+      if (signal.aborted) return;
+      throw error;
     }
-    if (!query || query.length === 0) {
-      return webSearchErrorContent('invalid_tool_input');
-    }
-    if (query.length > MAX_QUERY_LENGTH) {
-      return webSearchErrorContent('query_too_long');
-    }
-
-    const result = await session.execute({
-      operations: [{ id: 0, kind: 'search', query }],
-      filters: state.filters,
-    }, signal);
+    if (signal.aborted) return;
     const outcome = result.outcomes[0]!;
-    if (outcome.status === 'skipped') return [];
-    shimState.executedSearchCount += 1;
-    if (outcome.status === 'failed') return webSearchErrorContent(outcome.error.code);
-    return outcome.value.hits.map(buildNativeWebSearchResultBlock);
-  })().catch((error: unknown) => {
-    if (signal.aborted) return undefined;
-    throw error;
-  });
-  if (resultContent === undefined || signal.aborted) return;
+    if (outcome.status === 'skipped') {
+      resultContent = [];
+    } else {
+      shimState.executedSearchCount += 1;
+      resultContent = outcome.status === 'failed'
+        ? webSearchErrorContent(outcome.error.code)
+        : outcome.value.hits.map(buildNativeWebSearchResultBlock);
+    }
+  }
+  if (signal.aborted) return;
 
   yield ok({
     type: 'content_block_start',

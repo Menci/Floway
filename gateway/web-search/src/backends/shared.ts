@@ -31,7 +31,7 @@ export const fetchWithRetry = async (
   }
 };
 
-export const httpStatusToErrorCode = (status: number): SearchBackendErrorCode => {
+const httpStatusToErrorCode = (status: number): SearchBackendErrorCode => {
   if (status === 429) return 'too_many_requests';
   if (status === 413) return 'request_too_large';
   if (status === 400) return 'invalid_tool_input';

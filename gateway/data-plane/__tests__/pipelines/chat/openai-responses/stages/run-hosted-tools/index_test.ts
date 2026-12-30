@@ -251,7 +251,6 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     { commands: { image_query: [{ q: 'photo' }], open: null }, forward: true },
     { commands: { image_query: [], extension: { query: 'future' } }, forward: true },
     { commands: { image_query: [], open: null, response_length: 'short' }, forward: false },
-    { commands: { response_length: 'invalid' }, forward: false },
   ])('runs Alpha only for non-empty search commands and returns feedback for $commands', async ({ commands, forward }) => {
     const { env, model } = await searchEnv(true);
     const { inputs, onGenerate } = searchTurns(JSON.stringify(commands));

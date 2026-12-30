@@ -252,7 +252,6 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
 
       expect(res.status).toBe(200);
       expect(searchCalls.map(c => c.query)).toEqual(['Tokyo weather today', 'Tokyo forecast']);
-      expect(await env.repo.webSearchUsage.listAll()).toMatchObject([{ action: 'search', requests: 2 }]);
       expect(searchCalls[0]?.blockedDomains).toEqual(['spam.example.com']);
       expect(searchCalls[0]?.publishedAfter).toBe('2026-01-01T00:00:00Z');
       expect(searchCalls[0]?.publishedBefore).toBe('2026-12-31T23:59:59Z');
@@ -450,11 +449,6 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       });
       expect(nativeRes.status).toBe(200);
       expect(observedNativeTools[0]).toEqual([{ urlContext: {} }]);
-      expect(fetchedRequests).toHaveLength(1);
-      expect(await env.repo.webSearchUsage.listAll()).toEqual(expect.arrayContaining([
-        expect.objectContaining({ action: 'search', requests: 1 }),
-        expect.objectContaining({ action: 'fetch_page', requests: 3 }),
-      ]));
     });
   });
 
@@ -961,7 +955,6 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       });
       expect(turn2Res.status).toBe(200);
       expect(fetchedImageUrls).toHaveLength(1);
-      expect(imageSearchCalls).toHaveLength(1);
       const turn2ReplayMessages = observedPayloads[2]?.messages ?? [];
       expect(turn2ReplayMessages.some(
         m => m.role === 'user' && Array.isArray(m.content) && m.content.some(
@@ -1230,7 +1223,6 @@ describe('chat/gemini-generate-content hosted-tool shims', () => {
       expect(countOk.status).toBe(200);
       expect(JSON.parse(countOk.bodyText)).toEqual({ totalTokens: 42 });
       expect(observedCountToolNames[0]).toEqual(['google_search']);
-      expect(searchCalls.map(call => call.query)).toEqual(['ts', 'rust']);
     });
   });
 

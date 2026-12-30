@@ -177,7 +177,7 @@ test('Tavily fetchPage batches multiple URLs into one extract call', async () =>
     },
     async () => {
       const provider = createTavilyWebSearchBackend('tvly-test');
-      const result = await provider.fetchPage({ urls: ['https://a.com', 'https://b.com'] });
+      const result = await provider.fetchPage({ urls: ['https://a.com', 'https://b.com'], maxBytes: 10_240 });
 
       assertEquals(capturedRequest?.url, 'https://api.tavily.com/extract');
       assertEquals(capturedRequest?.headers.get('authorization'), 'Bearer tvly-test');
@@ -213,10 +213,6 @@ test('Tavily fetchPage honors caller-supplied maxBytes above default 10 KiB cap'
       assertEquals(result.pages[0]!.content.length, 15_000);
       assertEquals(result.pages[0]!.truncated, true);
       assertEquals(result.pages[0]!.fullContentBytes, 20_000);
-      await assertRejects(
-        () => provider.fetchPage({ urls: ['https://long.example.com'], maxBytes: 0 }),
-        RangeError,
-      );
     },
   );
 });

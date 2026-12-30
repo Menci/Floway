@@ -79,7 +79,7 @@ export const createDomainResolver = (filters: SearchFilters) => {
   const blocked = parseRules(filters.blockedDomains);
   const allowedHosts = allowed && [...new Set(allowed.map(rule => rule.host))];
   // Excluding an entire host for a path-only exclusion would drop valid results.
-  const blockedHosts = blocked?.filter(rule => !rule.path).map(rule => rule.host);
+  const blockedHosts = blocked && [...new Set(blocked.filter(rule => !rule.path).map(rule => rule.host))];
   const blockedDomains = blockedHosts?.length ? blockedHosts : undefined;
 
   const matchesUrl = (value: string | URL, destinationHost?: string | null, scoped?: readonly string[]): boolean => {
@@ -117,5 +117,7 @@ export const createDomainResolver = (filters: SearchFilters) => {
   return (domains?: readonly string[]) => domains === undefined ? base : resolve(normalizeDomainList(domains));
 };
 
-export const resolveDomains = (filters: SearchFilters, queryDomains?: readonly string[]) =>
-  createDomainResolver(filters)(queryDomains);
+export const createSearchUrlFilter = (filters: SearchFilters): ((url: string | URL) => boolean) => {
+  const { allows } = createDomainResolver(filters)();
+  return url => allows(url);
+};

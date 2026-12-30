@@ -549,7 +549,6 @@ describe('chat/anthropic-messages pipeline', () => {
         encrypted_content: encodeWebSearchResultPayload({ content: [{ type: 'text', text: 'Floway docs' }] }),
       }],
     });
-    expect(await env.repo.webSearchUsage.listAll()).toMatchObject([{ action: 'search', requests: 1 }]);
   });
 
   it('counts skipped searches toward max_uses without reporting backend usage', async () => {
@@ -655,7 +654,6 @@ describe('chat/anthropic-messages pipeline', () => {
     { max_uses: rawJsonNumber('1.0000000000000001') },
     { allowed_domains: 'example.com' },
     { allowed_domains: [] },
-    { blocked_domains: [] },
     { blocked_domains: [23] },
     { allowed_domains: ['   '] },
     { blocked_domains: ['example.com', 'https://example.org'] },

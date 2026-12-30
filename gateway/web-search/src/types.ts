@@ -7,20 +7,6 @@ export type { WebSearchConfig, WebSearchBackendName } from '@floway-dev/gateway-
 
 export const DEFAULT_WEB_SEARCH_RESULT_COUNT = 10;
 
-// Default per-page UTF-8 byte cap for `fetchPage` when `maxBytes` is omitted.
-// Applied uniformly across backends to keep model-visible page output bounded
-// regardless of upstream page size.
-export const DEFAULT_FETCH_PAGE_MAX_BYTES = 10_240;
-
-export const resolveFetchPageMaxBytes = (maxBytes: number | undefined): number => {
-  if (maxBytes === undefined) return DEFAULT_FETCH_PAGE_MAX_BYTES;
-  const floored = Math.floor(maxBytes);
-  if (!Number.isFinite(maxBytes) || floored <= 0) {
-    throw new RangeError(`maxBytes must be a positive finite number: ${String(maxBytes)}.`);
-  }
-  return floored;
-};
-
 interface RedirectDestination {
   // Only set for a redirect link. null means the provider didn't identify the destination.
   readonly destinationHost?: string | null;
@@ -59,8 +45,8 @@ export interface WebSearchPreviewResult {
 
 export interface WebSearchFetchPageRequest {
   urls: string[];
-  // Per-page UTF-8 byte cap; defaults to `DEFAULT_FETCH_PAGE_MAX_BYTES` when omitted.
-  maxBytes?: number | undefined;
+  // Positive integer UTF-8 byte cap normalized by SearchSession.
+  readonly maxBytes: number;
   // See WebSearchBackendRequest.signal — same semantics: providers
   // must thread this into their underlying fetch / sleep so a
   // disconnected client cancels in-flight upstream work.

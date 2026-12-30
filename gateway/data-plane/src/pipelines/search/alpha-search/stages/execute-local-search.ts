@@ -5,9 +5,17 @@ import type {
 import {
   isOpenAISearchOperation,
   parseOpenAISearchCommands,
+  type OpenAISearchCommand,
+  type OpenAISearchOperation,
 } from '../../../common/lib/openai-search/commands.ts';
-import { renderAlphaSearchOutput } from '../../../common/lib/openai-search/render.ts';
+import {
+  formatSearchResultsText,
+  renderPageOutcomeEntry,
+  renderSearchOutcomeEntries,
+  requireSearchOutcome,
+} from '../../../common/lib/openai-search/render.ts';
 import { openAISearchRequestOptions } from '../../../common/lib/openai-search/settings.ts';
+import type { SearchResultIR } from '@floway-dev/gateway-web-search';
 import {
   defineTerminal,
   required,
@@ -19,6 +27,33 @@ import {
   operationOk,
   type ProtocolOperationResult,
 } from '@floway-dev/upstream';
+
+// Alpha accepts heterogeneous batches. Diagnostics keep their position but
+// do not advance the cursor into the ordered list of executed operations.
+const renderAlphaSearchOutput = (
+  commands: readonly OpenAISearchCommand[],
+  result: SearchResultIR<OpenAISearchOperation>,
+): string => {
+  let index = 0;
+  return commands.map(command => {
+    switch (command.kind) {
+    case 'wrong-type': return command.message;
+    case 'invalid': {
+      const op = command.attempted;
+      if (op.kind === 'find') return command.message;
+      return formatSearchResultsText(
+        op.kind === 'search' ? op.query : op.url,
+        [{ url: '', title: command.title, snippet: command.message }],
+      );
+    }
+    case 'search': return formatSearchResultsText(command.query, renderSearchOutcomeEntries(requireSearchOutcome(result, index++, command.id)));
+    case 'open':
+    case 'find': return renderPageOutcomeEntry(command, requireSearchOutcome(result, index++, command.id)).snippet;
+    }
+  }).join('\n\n');
+};
+
+export const renderAlphaSearchOutputForTesting = renderAlphaSearchOutput;
 
 const jsonOkResponse = (body: Record<string, unknown>): GatewayCoreOutput<'alphaSearch'> => ({
   response: operationOk(

@@ -1,8 +1,6 @@
 import { extractUrlHostname, normalizeDomainEntry, normalizeDomainList } from '../domain-normalize.ts';
-import type { SearchBackendErrorCode } from '../ir/error.ts';
 import {
   DEFAULT_WEB_SEARCH_RESULT_COUNT,
-  resolveFetchPageMaxBytes,
   type WebSearchBackend,
   type WebSearchBackendHit,
   type WebSearchBackendImage,
@@ -16,7 +14,6 @@ import {
   extractWebSearchBackendErrorMessage,
   fetchWithRetry,
   httpFailure,
-  httpStatusToErrorCode,
   resolveWebSearchDateFilter,
   toWebSearchTextBlocks,
   validateWebSearchQuery,
@@ -319,10 +316,9 @@ export const createMicrosoftWebIqWebSearchBackend = (apiKey: string, deps?: { fe
       return { type: 'ok', pages: [], failures: [] };
     }
 
-    const maxBytes = resolveFetchPageMaxBytes(request.maxBytes);
     const browseMaxLength = Math.min(
       MICROSOFT_WEB_IQ_BROWSE_MAX_LENGTH,
-      Math.max(MICROSOFT_WEB_IQ_BROWSE_DEFAULT_MAX_LENGTH, maxBytes),
+      Math.max(MICROSOFT_WEB_IQ_BROWSE_DEFAULT_MAX_LENGTH, request.maxBytes),
     );
     const outcomes = await Promise.all(
       request.urls.map(url => browseOneUrl(httpFetch, apiKey, url, browseMaxLength, liveCrawl, request.signal)),
@@ -336,9 +332,7 @@ export const createMicrosoftWebIqWebSearchBackend = (apiKey: string, deps?: { fe
       const first = outcomes[0] as Extract<BrowseOutcome, { kind: 'fail' }>;
       return {
         type: 'error',
-        error: first.httpStatus === undefined
-          ? { code: 'unavailable', message: first.message }
-          : httpFailure(first.httpStatus, first.message),
+        error: { code: 'unavailable', message: first.message },
       };
     }
 
@@ -347,7 +341,7 @@ export const createMicrosoftWebIqWebSearchBackend = (apiKey: string, deps?: { fe
 
     for (const outcome of outcomes) {
       if (outcome.kind === 'ok') {
-        const truncated = truncateUtf8(outcome.data.content ?? '', maxBytes);
+        const truncated = truncateUtf8(outcome.data.content ?? '', request.maxBytes);
         pages.push({
           url: outcome.data.url,
           requestedUrl: outcome.url,
@@ -365,12 +359,12 @@ export const createMicrosoftWebIqWebSearchBackend = (apiKey: string, deps?: { fe
       }
 
       // 430 is the Browse-only "Too Many On-Demand Crawls" signal.
-      const code: SearchBackendErrorCode = outcome.httpStatus === 430
-        ? 'too_many_requests'
+      const error = outcome.httpStatus === 430
+        ? { code: 'too_many_requests' as const, message: outcome.message }
         : outcome.httpStatus === undefined
-          ? 'unavailable'
-          : httpStatusToErrorCode(outcome.httpStatus);
-      failures.push({ url: outcome.url, error: { code, message: outcome.message } });
+          ? { code: 'unavailable' as const, message: outcome.message }
+          : httpFailure(outcome.httpStatus, outcome.message);
+      failures.push({ url: outcome.url, error });
     }
 
     return { type: 'ok', pages, failures };

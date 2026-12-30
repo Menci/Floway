@@ -149,7 +149,7 @@ test('Jina keeps redirect identity and individual HTTP and transport failures in
     },
     async () => {
       const urls = ['https://a.com', 'https://b.com', 'https://missing.test', 'https://timeout.test'];
-      const result = await createJinaWebSearchBackend('jina-test').fetchPage({ urls });
+      const result = await createJinaWebSearchBackend('jina-test').fetchPage({ urls, maxBytes: 10_240 });
       assertEquals(captured.length, urls.length);
       assertEquals(captured[0].url, 'https://r.jina.ai/');
       assertEquals(captured[0].method, 'POST');

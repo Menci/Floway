@@ -2,7 +2,6 @@ import { extractUrlHostname, normalizeDomainList } from '../domain-normalize.ts'
 import type { SearchHit, SearchImage } from '../ir/result.ts';
 import {
   DEFAULT_WEB_SEARCH_RESULT_COUNT,
-  resolveFetchPageMaxBytes,
   type WebSearchBackend,
   type WebSearchBackendErrorResult,
   type WebSearchBackendRequest,
@@ -130,7 +129,7 @@ const normalizeSearchResult = (value: unknown): SearchHit | null => {
     return null;
   }
   // Jina fills absent page content with '' and keeps the search snippet in description.
-  // https://github.com/jina-ai/reader/blob/a9c8d46c1e4f8a2f4a4fe19e0f154c115d2aa974/src/api/searcher.ts#L733-L755
+  // https://github.com/jina-ai/reader/blob/a9c8d46c1e4f8a2f4a4fe19e0f154c115d2aa974/src/api/searcher.ts#L789-L815
   const content = toWebSearchTextBlocks(value.content);
   return {
     url: value.url,
@@ -191,7 +190,6 @@ const readOneUrl = async (httpFetch: typeof fetch, apiKey: string, url: string, 
 
     return { kind: 'ok', requestedUrl: url, ...page };
   } catch (error) {
-    // Omitted `httpStatus` distinguishes a transport failure from a per-URL HTTP error.
     return { kind: 'fail', url, message: error instanceof Error ? error.message : String(error) };
   }
 };
@@ -333,19 +331,16 @@ export const createJinaWebSearchBackend = (apiKey: string, deps?: { fetch?: type
       const first = outcomes[0] as Extract<ReadOutcome, { kind: 'fail' }>;
       return {
         type: 'error',
-        error: first.httpStatus === undefined
-          ? { code: 'unavailable', message: first.message }
-          : httpFailure(first.httpStatus, first.message),
+        error: { code: 'unavailable', message: first.message },
       };
     }
 
-    const maxBytes = resolveFetchPageMaxBytes(request.maxBytes);
     const pages: Extract<WebSearchFetchPageResult, { type: 'ok' }>['pages'] = [];
     const failures: Extract<WebSearchFetchPageResult, { type: 'ok' }>['failures'] = [];
 
     for (const outcome of outcomes) {
       if (outcome.kind === 'ok') {
-        const truncated = truncateUtf8(outcome.content, maxBytes);
+        const truncated = truncateUtf8(outcome.content, request.maxBytes);
         pages.push({
           url: outcome.url,
           requestedUrl: outcome.requestedUrl,

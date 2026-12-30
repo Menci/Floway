@@ -1,16 +1,16 @@
-import type { OpenAISearchCommand, OpenAISearchOperation } from './commands.ts';
-import {
-  truncatePreservingCodePoints,
-  type SearchMatch,
-  type SearchOutcome,
-  type SearchResultIR,
+import { truncatePreservingCodePoints } from '../text.ts';
+import type { OpenAISearchOperation } from './commands.ts';
+import type {
+  SearchMatch,
+  SearchOutcome,
+  SearchResultIR,
 } from '@floway-dev/gateway-web-search';
 
 // Per-snippet char cap on a search result's rendered text. Providers like
 // Tavily can return multi-KB snippets per hit; without this cap a single
 // noisy query can blow the upstream context window. Independent of the
-// `DEFAULT_FETCH_PAGE_MAX_BYTES` cap applied by `@floway-dev/gateway-web-search`
-// to `open` page bodies.
+// per-page UTF-8 byte cap applied by `@floway-dev/gateway-web-search` to
+// `open` page bodies.
 const MAX_SEARCH_SNIPPET_CHARS = 2_048;
 
 export interface OpenAISearchRenderedEntry {
@@ -23,8 +23,8 @@ export interface OpenAISearchRenderedEntry {
 // gpt-oss-family models (trained on those exact phrasings) recognize the
 // structure; non-OpenAI models read them as plain natural-language output.
 //
-// References (pinned to commit 285b05d for stable line numbers):
-// - gpt-oss simple_browser_tool.py `BackendError` fetching phrase, lines 444-445:
+// References:
+// - gpt-oss simple_browser_tool.py `BackendError` fetching phrase:
 //   https://github.com/openai/gpt-oss/blob/285b05d96dea9ce7da52ecbbe86791f18239c510/gpt_oss/tools/simple_browser/simple_browser_tool.py#L444-L445
 // - litellm `Search failed: <e>` idiom:
 //   https://github.com/BerriAI/litellm/blob/6a797f97b22d74cc5603ddacb16e38bf4a259858/litellm/integrations/websearch_interception/handler.py#L180-L186
@@ -33,9 +33,6 @@ const searchFailedText = (backendMessage: string): string =>
 
 const openFailedText = (url: string, backendMessage: string): string =>
   `Error fetching URL \`${url}\`: ${backendMessage}`;
-
-export const wrongTypeOperationText = (subProperty: string, actualType: string): string =>
-  `Error: the \`${subProperty}\` sub-property must be an array of objects; got ${actualType}.`;
 
 const errorEntry = (title: string, snippet: string): OpenAISearchRenderedEntry => ({
   url: '',
@@ -120,26 +117,4 @@ export const requireSearchOutcome = (
   const outcome = result.outcomes[index];
   if (outcome?.operationId !== id) throw new Error(`Expected search operation ${id} at index ${index}`);
   return outcome;
-};
-
-// Alpha accepts heterogeneous batches. Diagnostics keep their position but
-// do not advance the cursor into the ordered list of executed operations.
-export const renderAlphaSearchOutput = (
-  commands: readonly OpenAISearchCommand[],
-  result: SearchResultIR<OpenAISearchOperation>,
-): string => {
-  let index = 0;
-  return commands.map(command => {
-    switch (command.kind) {
-    case 'wrong-type': return wrongTypeOperationText(command.subProperty, command.actualType);
-    case 'invalid': {
-      const op = command.attempted;
-      if (op.kind === 'find') return command.message;
-      return formatSearchResultsText(op.kind === 'search' ? op.query : op.url, [errorEntry(command.title, command.message)]);
-    }
-    case 'search': return formatSearchResultsText(command.query, renderSearchOutcomeEntries(requireSearchOutcome(result, index++, command.id)));
-    case 'open':
-    case 'find': return renderPageOutcomeEntry(command, requireSearchOutcome(result, index++, command.id)).snippet;
-    }
-  }).join('\n\n');
 };
