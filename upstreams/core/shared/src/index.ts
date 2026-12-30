@@ -54,6 +54,7 @@ export {
   defaultOutputModalitiesForEndpoints,
   effectiveOutputModalities,
   materializeOpaqueBlobCompatibilityIdentity,
+  modelSupportsDecision,
   modelSupportsImageOutput,
   modelSupportsTextChat,
   modelSupportsTextOutput,
