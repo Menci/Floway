@@ -147,6 +147,7 @@ export {
 } from './stages/read-http-request.ts';
 export { createRecordMeteringStage } from './stages/record-metering.ts';
 export { createRetainOnClientDisconnectStage } from './stages/retain-on-client-disconnect.ts';
+export { createScalarDialect } from './stages/scalar-dialect.ts';
 export { createResolveCandidatesStage } from './stages/resolve-candidates.ts';
 export { runFailoverStage } from './stages/run-failover.ts';
 export {

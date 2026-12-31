@@ -2,8 +2,8 @@ import {
   createDispatchUpstreamStage,
   createEncodeProtocolResponseStage,
   createRecordMeteringStage,
-  createResolveCandidatesStage,
   createRetainOnClientDisconnectStage,
+  createScalarDialect,
   defineHttpRoute,
   GATEWAY_CORE_RESPONSE,
   GATEWAY_TARGET_REQUEST,
@@ -15,13 +15,11 @@ import {
 } from '../common/index.ts';
 import {
   renderRerankHostError,
+  rerankProtocolErrorBody,
   rerankGatewayError,
   rerankUnsupportedUpstreamError,
   rerankWrapNonJsonError,
 } from './lib/errors.ts';
-import { createFilterRerankCandidatesStage } from './stages/filter-candidates.ts';
-import { createParseRerankHttpStage } from './stages/parse-http.ts';
-import { createTranslateRerankStage } from './stages/translate-response.ts';
 import type { UsageQuantities } from '@floway-dev/gateway-contracts';
 import {
   compose,
@@ -30,9 +28,15 @@ import {
 } from '@floway-dev/pipeline';
 import { parseDecimalString } from '@floway-dev/pricing';
 import type { RerankSourceProtocol } from '@floway-dev/protocols/rerank';
-import type { CanonicalRerankRequest } from '@floway-dev/translate/rerank';
+import {
+  parseRerankRequest,
+  renderRerankResponse,
+  rerankRequestIncompatibility,
+  type CanonicalRerankRequest,
+} from '@floway-dev/translate/rerank';
 import {
   protocolOpSpaces,
+  requireRerankTarget,
   type OperationOk,
   type ProtocolOperationError,
 } from '@floway-dev/upstream';
@@ -76,6 +80,20 @@ const createRerankTarget = (sourceProtocol: RerankSourceProtocol) =>
 
 const createRerankRoute = (sourceProtocol: RerankSourceProtocol) => {
   const target = createRerankTarget(sourceProtocol);
+  const dialect = createScalarDialect({
+    kind: 'rerank',
+    source: sourceProtocol,
+    target: requireRerankTarget,
+    supports: ({ model }) => model.endpoints.rerank !== undefined && model.rerankTarget !== undefined,
+    parse: body => {
+      if (body.kind !== 'json') throw new Error('Rerank request body must be valid JSON');
+      return parseRerankRequest(sourceProtocol, body.value);
+    },
+    inputError: message => rerankProtocolErrorBody(sourceProtocol, message),
+    reject: (status, message) => rerankGatewayError(sourceProtocol, status, message),
+    incompatible: rerankRequestIncompatibility,
+    render: (protocol, body, payload) => renderRerankResponse(sourceProtocol, protocol, body, payload),
+  });
   return defineHttpRoute(
     anchors => compose({
       name: `gateway:rerank:${sourceProtocol}`,
@@ -85,27 +103,18 @@ const createRerankRoute = (sourceProtocol: RerankSourceProtocol) => {
       stages: [
         ...anchors.beforeReadBody,
         readHttpRequestStage,
-        createParseRerankHttpStage(sourceProtocol),
+        dialect.parse,
         ...anchors.afterParse,
         createEncodeProtocolResponseStage({
           name: `gateway:rerank:${sourceProtocol}:encode-protocol-response`,
           wrapNonJson: rerankWrapNonJsonError(sourceProtocol),
         }),
-        createResolveCandidatesStage({
-          kind: 'rerank',
-          supports: candidate =>
-            candidate.model.endpoints.rerank !== undefined
-            && candidate.model.rerankTarget !== undefined,
-          missingModelError: modelId =>
-            rerankGatewayError(sourceProtocol, 404, `Model ${modelId} is not available on any configured upstream.`),
-          unsupportedModelError: modelId =>
-            rerankGatewayError(sourceProtocol, 400, `Model ${modelId} does not support rerank.`),
-        }),
-        createFilterRerankCandidatesStage(sourceProtocol),
+        dialect.resolve,
+        dialect.filter,
         ...anchors.afterRouting,
         runFailoverStage,
         ...anchors.perAttempt,
-        createTranslateRerankStage(sourceProtocol).to({
+        dialect.translate.to({
           target,
         }),
       ],

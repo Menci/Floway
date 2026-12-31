@@ -3,8 +3,8 @@ import {
   createDispatchUpstreamStage,
   createEncodeProtocolResponseStage,
   createRecordMeteringStage,
-  createResolveCandidatesStage,
   createRetainOnClientDisconnectStage,
+  createScalarDialect,
   defineHttpRoute,
   EMPTY_ROUTE_PLUGIN_ANCHORS,
   GATEWAY_CORE_REQUEST,
@@ -19,30 +19,35 @@ import {
   type RoutePluginAnchors,
 } from '../common/index.ts';
 import {
+  decisionErrorBody,
   decisionGatewayError,
   decisionUnsupportedUpstreamError,
   decisionWrapNonJsonError,
   renderDecisionHostError,
 } from './lib/errors.ts';
-import { createFilterDecisionCandidatesStage } from './stages/filter-candidates.ts';
-import { createParseDecisionHttpStage } from './stages/parse-http.ts';
-import { createTranslateDecisionStage } from './stages/translate-response.ts';
 import type { TokenUsage } from '@floway-dev/gateway-contracts';
 import {
   compose,
   defineSpace,
+  getHeader,
   type Result,
 } from '@floway-dev/pipeline';
 import {
+  isMultipartFormDataMediaType,
   splitInclusiveInputTokens,
 } from '@floway-dev/protocols/common';
 import type { DecisionProtocol } from '@floway-dev/protocols/decision';
-import type {
-  CanonicalDecisionRequest,
-  DecisionUsage,
+import {
+  decisionRequestIncompatibility,
+  parseDecisionRequest,
+  parseSystemOneMultipartRequest,
+  renderDecisionResponse,
+  type CanonicalDecisionRequest,
+  type DecisionUsage,
 } from '@floway-dev/translate/decision';
 import {
   protocolOpSpaces,
+  requireDecisionTarget,
   type OperationOk,
   type ProtocolOperationError,
 } from '@floway-dev/upstream';
@@ -91,27 +96,45 @@ const createDecisionTarget = (sourceProtocol: DecisionProtocol) =>
     ],
   });
 
+const createDecisionDialect = (source: DecisionProtocol) => createScalarDialect({
+  kind: 'decision',
+  source,
+  target: requireDecisionTarget,
+  supports: ({ model }) => modelSupportsDecision(model) && model.decisionTarget !== undefined,
+  parse: (body, headers, services) => {
+    if (source === 'typesafe-systemone' && isMultipartFormDataMediaType(getHeader(headers, 'content-type'))) {
+      if (body.kind !== 'multipart') throw new Error('System One multipart/form-data request body is malformed');
+      return parseSystemOneMultipartRequest(body.parts, services.fileStore);
+    }
+    if (body.kind !== 'json') throw new Error('Decision request body must be valid JSON');
+    return parseDecisionRequest(source, body.value);
+  },
+  inputError: message => decisionErrorBody(source, 400, message),
+  reject: (status, message) => decisionGatewayError(source, status, message),
+  incompatible: decisionRequestIncompatibility,
+  blocked: body => {
+    if (!body.blocked) return undefined;
+    const { reason, message } = body.blocked;
+    return `The upstream blocked the prompt under its input policy (${reason}${message === undefined ? '' : `: ${message}`}).`;
+  },
+  render: (_protocol, body) => renderDecisionResponse(source, body),
+});
+
 const createDecisionRoutingStages = (
-  sourceProtocol: DecisionProtocol,
+  { resolve, filter }: ReturnType<typeof createDecisionDialect>,
   anchors: Pick<RoutePluginAnchors, 'afterRouting' | 'perAttempt'>,
 ) => [
-  createResolveCandidatesStage({
-    kind: 'decision',
-    supports: candidate =>
-      modelSupportsDecision(candidate.model)
-      && candidate.model.decisionTarget !== undefined,
-    missingModelError: modelId =>
-      decisionGatewayError(sourceProtocol, 404, `Model ${modelId} is not available on any configured upstream.`),
-    unsupportedModelError: modelId =>
-      decisionGatewayError(sourceProtocol, 400, `Model ${modelId} does not support decision.`),
-  }),
-  createFilterDecisionCandidatesStage(sourceProtocol),
+  resolve,
+  filter,
   ...anchors.afterRouting,
   runFailoverStage,
   ...anchors.perAttempt,
 ] as const;
 
-const createDecisionRoute = (sourceProtocol: DecisionProtocol) => {
+const openAIDialect = createDecisionDialect('openai-decisions');
+
+const createDecisionRoute = (dialect: ReturnType<typeof createDecisionDialect>) => {
+  const sourceProtocol = dialect.source;
   const decisionTarget = createDecisionTarget(sourceProtocol);
 
   return defineHttpRoute(
@@ -123,14 +146,14 @@ const createDecisionRoute = (sourceProtocol: DecisionProtocol) => {
       stages: [
         ...anchors.beforeReadBody,
         readHttpRequestStage,
-        createParseDecisionHttpStage(sourceProtocol),
+        dialect.parse,
         ...anchors.afterParse,
         createEncodeProtocolResponseStage({
           name: `gateway:decision:${sourceProtocol}:encode-protocol-response`,
           wrapNonJson: decisionWrapNonJsonError(sourceProtocol),
         }),
-        ...createDecisionRoutingStages(sourceProtocol, anchors),
-        createTranslateDecisionStage(sourceProtocol).to({
+        ...createDecisionRoutingStages(dialect, anchors),
+        dialect.translate.to({
           target: decisionTarget,
         }),
       ],
@@ -145,11 +168,11 @@ export const decisionSubRequestPipeline = compose({
   request: GATEWAY_CORE_REQUEST,
   response: GATEWAY_CORE_RESPONSE,
   stages: [
-    ...createDecisionRoutingStages('openai-decisions', EMPTY_ROUTE_PLUGIN_ANCHORS),
+    ...createDecisionRoutingStages(openAIDialect, EMPTY_ROUTE_PLUGIN_ANCHORS),
     createDecisionTarget('openai-decisions'),
   ],
 });
 
-export const typesafeSystemOneRoute = createDecisionRoute('typesafe-systemone');
-export const openAiDecisionsRoute = createDecisionRoute('openai-decisions');
-export const geminiDecisionsRoute = createDecisionRoute('gemini-decisions');
+export const typesafeSystemOneRoute = createDecisionRoute(createDecisionDialect('typesafe-systemone'));
+export const openAiDecisionsRoute = createDecisionRoute(openAIDialect);
+export const geminiDecisionsRoute = createDecisionRoute(createDecisionDialect('gemini-decisions'));
