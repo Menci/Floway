@@ -22,15 +22,9 @@ export const STREAM_ITEM_SERIALIZATION_VALUES = ['auto', 'always'] as const;
 
 export type StreamItemSerialization = (typeof STREAM_ITEM_SERIALIZATION_VALUES)[number];
 
-const isStreamItemSerialization = (value: unknown): value is StreamItemSerialization =>
-  typeof value === 'string' && (STREAM_ITEM_SERIALIZATION_VALUES as readonly string[]).includes(value);
-
 export const ANTHROPIC_MESSAGES_CACHE_TTL_VALUES = ['off', '5m', '1h'] as const;
 
 export type AnthropicMessagesCacheTtl = (typeof ANTHROPIC_MESSAGES_CACHE_TTL_VALUES)[number];
-
-const isAnthropicMessagesCacheTtl = (value: unknown): value is AnthropicMessagesCacheTtl =>
-  typeof value === 'string' && (ANTHROPIC_MESSAGES_CACHE_TTL_VALUES as readonly string[]).includes(value);
 
 export const OPENAI_CHAT_COMPLETIONS_REASONING_TEXT_FIELD_VALUES = [
   'reasoning_text',
@@ -41,12 +35,6 @@ export const OPENAI_CHAT_COMPLETIONS_REASONING_TEXT_FIELD_VALUES = [
 export type OpenAIChatCompletionsReasoningTextField =
   (typeof OPENAI_CHAT_COMPLETIONS_REASONING_TEXT_FIELD_VALUES)[number];
 
-const isOpenAIChatCompletionsReasoningTextField = (
-  value: unknown,
-): value is OpenAIChatCompletionsReasoningTextField =>
-  typeof value === 'string'
-  && (OPENAI_CHAT_COMPLETIONS_REASONING_TEXT_FIELD_VALUES as readonly string[]).includes(value);
-
 export const OPENAI_CHAT_COMPLETIONS_ROUND_TRIP_SIDECAR_VALUES = [
   'reasoning_details',
   'reasoning_opaque',
@@ -56,12 +44,6 @@ export const OPENAI_CHAT_COMPLETIONS_ROUND_TRIP_SIDECAR_VALUES = [
 
 export type OpenAIChatCompletionsRoundTripSidecar =
   (typeof OPENAI_CHAT_COMPLETIONS_ROUND_TRIP_SIDECAR_VALUES)[number];
-
-const isOpenAIChatCompletionsRoundTripSidecar = (
-  value: unknown,
-): value is OpenAIChatCompletionsRoundTripSidecar =>
-  typeof value === 'string'
-  && (OPENAI_CHAT_COMPLETIONS_ROUND_TRIP_SIDECAR_VALUES as readonly string[]).includes(value);
 
 export const OPENAI_RESPONSES_RETENTION_STEP_SECONDS = 86_400;
 export const OPENAI_RESPONSES_RETENTION_MIN_SECONDS = OPENAI_RESPONSES_RETENTION_STEP_SECONDS;
@@ -154,168 +136,6 @@ export type ResolvedProtocolOverridable<T, P extends string> =
 
 export type EarlyStreamResponseOverride = ProtocolOverridableOverride<boolean, StreamingHttpProtocol>;
 
-export interface ClientSettingsOverrides {
-  readonly randomizeUpstreams?: boolean;
-  readonly openaiResponsesRetentionSeconds?: number;
-  readonly earlyStreamResponse?: EarlyStreamResponseOverride;
-  readonly streamItemSerialization?: StreamItemSerialization;
-  readonly openaiResponsesPingKeepAlive?: boolean;
-  readonly anthropicMessagesCacheTtl?: AnthropicMessagesCacheTtl;
-  readonly anthropicMessagesSafeguardsModels?: readonly string[];
-  readonly codexAutoApprovalModels?: readonly string[];
-  readonly openaiChatCompletionsReasoningTextField?: OpenAIChatCompletionsReasoningTextField;
-  readonly openaiChatCompletionsRoundTripSidecar?: OpenAIChatCompletionsRoundTripSidecar;
-  readonly openaiChatCompletionsNormalizeSameProtocolReasoning?: boolean;
-}
-
-const DEFAULT_CLIENT_SETTINGS = {
-  randomizeUpstreams: false,
-  openaiResponsesRetentionSeconds: 0,
-  earlyStreamResponse: false,
-  streamItemSerialization: 'auto',
-  openaiResponsesPingKeepAlive: false,
-  anthropicMessagesCacheTtl: 'off',
-  anthropicMessagesSafeguardsModels: [] as readonly string[],
-  codexAutoApprovalModels: [] as readonly string[],
-  openaiChatCompletionsReasoningTextField: 'reasoning_text',
-  openaiChatCompletionsRoundTripSidecar: 'reasoning_details',
-  openaiChatCompletionsNormalizeSameProtocolReasoning: false,
-} as const;
-
-export interface ResolvedClientSettings {
-  readonly randomizeUpstreams: ResolvedSettingValue<boolean>;
-  readonly openaiResponsesRetentionSeconds: ResolvedSettingValue<number>;
-  readonly earlyStreamResponse: ResolvedProtocolOverridable<boolean, StreamingHttpProtocol>;
-  readonly streamItemSerialization: ResolvedSettingValue<StreamItemSerialization>;
-  readonly openaiResponsesPingKeepAlive: ResolvedSettingValue<boolean>;
-  readonly anthropicMessagesCacheTtl: ResolvedSettingValue<AnthropicMessagesCacheTtl>;
-  readonly anthropicMessagesSafeguardsModels: ResolvedSettingValue<readonly string[]>;
-  readonly codexAutoApprovalModels: ResolvedSettingValue<readonly string[]>;
-  readonly openaiChatCompletionsReasoningTextField: ResolvedSettingValue<OpenAIChatCompletionsReasoningTextField>;
-  readonly openaiChatCompletionsRoundTripSidecar: ResolvedSettingValue<OpenAIChatCompletionsRoundTripSidecar>;
-  readonly openaiChatCompletionsNormalizeSameProtocolReasoning: ResolvedSettingValue<boolean>;
-}
-
-export interface ClientSettingsLayers {
-  readonly global?: ClientSettingsOverrides;
-  readonly user?: ClientSettingsOverrides;
-  readonly key?: ClientSettingsOverrides;
-}
-
-const STREAMING_HTTP_PROTOCOL_SET: ReadonlySet<string> = new Set(STREAMING_HTTP_PROTOCOLS);
-
-const KNOWN_CLIENT_SETTINGS_KEYS: ReadonlySet<string> = new Set(Object.keys(DEFAULT_CLIENT_SETTINGS));
-
-const resolveScalarOverridable = <T>(
-  defaultValue: T,
-  layers: ReadonlyArray<{
-    readonly scope: ClientSettingsOverrideScope;
-    readonly override: T | undefined;
-  }>,
-): ResolvedSettingValue<T> => {
-  let current: ResolvedSettingValue<T> = { value: defaultValue, source: 'default' };
-  for (const { scope, override } of layers) {
-    if (override !== undefined) current = { value: override, source: scope };
-  }
-  return current;
-};
-
-const resolveProtocolOverridable = <T, P extends string>(
-  protocols: readonly P[],
-  defaultValue: T,
-  layers: ReadonlyArray<{
-    readonly scope: ClientSettingsOverrideScope;
-    readonly override: ProtocolOverridableOverride<T, P> | undefined;
-  }>,
-): ResolvedProtocolOverridable<T, P> => {
-  const makeUniform = (value: T, source: ClientSettingsScope): ResolvedProtocolOverridable<T, P> => {
-    const byProtocol = {} as Record<P, ResolvedSettingValue<T>>;
-    for (const protocol of protocols) byProtocol[protocol] = { value, source };
-    return { mode: 'all', value, source, byProtocol };
-  };
-
-  let current = makeUniform(defaultValue, 'default');
-  for (const { scope, override } of layers) {
-    if (override === undefined) continue;
-    if (override.mode === 'all') {
-      current = makeUniform(override.value, scope);
-      continue;
-    }
-    const nextByProtocol = {} as Record<P, ResolvedSettingValue<T>>;
-    for (const protocol of protocols) {
-      const protocolValue = override.protocols[protocol];
-      nextByProtocol[protocol] = protocolValue !== undefined
-        ? { value: protocolValue, source: scope }
-        : current.byProtocol[protocol];
-    }
-    current = {
-      mode: 'per-protocol',
-      source: scope,
-      byProtocol: nextByProtocol,
-    };
-  }
-  return current;
-};
-
-const normalizeProtocolOverridableOverride = <T, P extends string>(
-  protocols: readonly P[],
-  override: ProtocolOverridableOverride<T, P> | undefined,
-): ProtocolOverridableOverride<T, P> | undefined => {
-  if (override === undefined) return undefined;
-  if (override.mode === 'all') return { mode: 'all', value: override.value };
-  const normalized: Partial<Record<P, T>> = {};
-  let hasEntry = false;
-  for (const protocol of protocols) {
-    const value = override.protocols[protocol];
-    if (value !== undefined) {
-      normalized[protocol] = value;
-      hasEntry = true;
-    }
-  }
-  // An empty per-protocol map overrides nothing and collapses back to inherit.
-  return hasEntry ? { mode: 'per-protocol', protocols: normalized } : undefined;
-};
-
-export const normalizeClientSettingsOverrides = (
-  overrides: ClientSettingsOverrides,
-): ClientSettingsOverrides => {
-  const earlyStreamResponse = normalizeProtocolOverridableOverride(
-    STREAMING_HTTP_PROTOCOLS,
-    overrides.earlyStreamResponse,
-  );
-  return {
-    ...(overrides.randomizeUpstreams !== undefined ? { randomizeUpstreams: overrides.randomizeUpstreams } : {}),
-    ...(overrides.openaiResponsesRetentionSeconds !== undefined
-      ? { openaiResponsesRetentionSeconds: overrides.openaiResponsesRetentionSeconds }
-      : {}),
-    ...(earlyStreamResponse !== undefined ? { earlyStreamResponse } : {}),
-    ...(overrides.streamItemSerialization !== undefined
-      ? { streamItemSerialization: overrides.streamItemSerialization }
-      : {}),
-    ...(overrides.openaiResponsesPingKeepAlive !== undefined
-      ? { openaiResponsesPingKeepAlive: overrides.openaiResponsesPingKeepAlive }
-      : {}),
-    ...(overrides.anthropicMessagesCacheTtl !== undefined
-      ? { anthropicMessagesCacheTtl: overrides.anthropicMessagesCacheTtl }
-      : {}),
-    ...(overrides.anthropicMessagesSafeguardsModels !== undefined
-      ? { anthropicMessagesSafeguardsModels: [...overrides.anthropicMessagesSafeguardsModels] }
-      : {}),
-    ...(overrides.codexAutoApprovalModels !== undefined
-      ? { codexAutoApprovalModels: [...overrides.codexAutoApprovalModels] }
-      : {}),
-    ...(overrides.openaiChatCompletionsReasoningTextField !== undefined
-      ? { openaiChatCompletionsReasoningTextField: overrides.openaiChatCompletionsReasoningTextField }
-      : {}),
-    ...(overrides.openaiChatCompletionsRoundTripSidecar !== undefined
-      ? { openaiChatCompletionsRoundTripSidecar: overrides.openaiChatCompletionsRoundTripSidecar }
-      : {}),
-    ...(overrides.openaiChatCompletionsNormalizeSameProtocolReasoning !== undefined
-      ? { openaiChatCompletionsNormalizeSameProtocolReasoning: overrides.openaiChatCompletionsNormalizeSameProtocolReasoning }
-      : {}),
-  };
-};
-
 const parseModelPatternList = (value: unknown, field: string): readonly string[] => {
   if (!Array.isArray(value)) {
     throw new TypeError(`clientSettings.${field} must be an array`);
@@ -331,8 +151,40 @@ const parseModelPatternList = (value: unknown, field: string): readonly string[]
   return parsedPatterns;
 };
 
+const parseBoolean = (value: unknown, field: string): boolean => {
+  if (typeof value !== 'boolean') throw new TypeError(`clientSettings.${field} must be a boolean`);
+  return value;
+};
+
+const parseRetention = (value: unknown): number => {
+  if (!isOpenAIResponsesRetentionSeconds(value)) {
+    throw new TypeError(
+      `clientSettings.openaiResponsesRetentionSeconds must be 0 or a whole-day integer from ${OPENAI_RESPONSES_RETENTION_MIN_SECONDS} to ${OPENAI_RESPONSES_RETENTION_MAX_SECONDS}`,
+    );
+  }
+  return value;
+};
+
+const parseChoice = <T extends string>(choices: readonly T[]) => (value: unknown, field: string): T => {
+  const choice = choices.find(candidate => candidate === value);
+  if (choice === undefined) throw new TypeError(`clientSettings.${field} must be one of ${choices.join(', ')}`);
+  return choice;
+};
+
+const normalizeEarlyStreamResponse = (override: EarlyStreamResponseOverride): EarlyStreamResponseOverride | undefined => {
+  if (override.mode === 'all') return { mode: 'all', value: override.value };
+  const protocols: Partial<Record<StreamingHttpProtocol, boolean>> = {};
+  for (const protocol of STREAMING_HTTP_PROTOCOLS) {
+    const value = override.protocols[protocol];
+    if (value !== undefined) protocols[protocol] = value;
+  }
+  // An empty per-protocol map inherits the parent setting, including its mode.
+  return Object.keys(protocols).length === 0 ? undefined : { mode: 'per-protocol', protocols };
+};
+
+const STREAMING_HTTP_PROTOCOL_SET: ReadonlySet<string> = new Set(STREAMING_HTTP_PROTOCOLS);
+
 const parseEarlyStreamResponseOverride = (value: unknown): EarlyStreamResponseOverride | undefined => {
-  if (value === undefined) return undefined;
   if (!isJsonObject(value)) throw new TypeError('clientSettings.earlyStreamResponse must be an object');
   const mode = value.mode;
   if (mode === 'all') {
@@ -341,10 +193,7 @@ const parseEarlyStreamResponseOverride = (value: unknown): EarlyStreamResponseOv
         throw new TypeError(`clientSettings.earlyStreamResponse has unknown field '${key}'`);
       }
     }
-    if (typeof value.value !== 'boolean') {
-      throw new TypeError('clientSettings.earlyStreamResponse.value must be a boolean');
-    }
-    return { mode: 'all', value: value.value };
+    return { mode, value: parseBoolean(value.value, 'earlyStreamResponse.value') };
   }
   if (mode === 'per-protocol') {
     for (const key of Object.keys(value)) {
@@ -360,115 +209,73 @@ const parseEarlyStreamResponseOverride = (value: unknown): EarlyStreamResponseOv
       if (!STREAMING_HTTP_PROTOCOL_SET.has(protocol)) {
         throw new TypeError(`clientSettings.earlyStreamResponse.protocols has unknown protocol '${protocol}'`);
       }
-      if (typeof entry !== 'boolean') {
-        throw new TypeError(`clientSettings.earlyStreamResponse.protocols.${protocol} must be a boolean`);
-      }
-      parsed[protocol as StreamingHttpProtocol] = entry;
+      parsed[protocol as StreamingHttpProtocol] = parseBoolean(entry, `earlyStreamResponse.protocols.${protocol}`);
     }
-    return normalizeProtocolOverridableOverride(STREAMING_HTTP_PROTOCOLS, { mode: 'per-protocol', protocols: parsed });
+    return normalizeEarlyStreamResponse({ mode, protocols: parsed });
   }
   throw new TypeError("clientSettings.earlyStreamResponse.mode must be 'all' or 'per-protocol'");
 };
 
+const scalar = <T>(initial: NoInfer<T>, parse: (value: unknown, field: string) => T) => ({ initial, parse });
+
+// Declaration order is also the canonical order for storage and draft comparisons.
+const settings = {
+  randomizeUpstreams: scalar(false, parseBoolean),
+  openaiResponsesRetentionSeconds: scalar(0, parseRetention),
+  earlyStreamResponse: { initial: false, parse: parseEarlyStreamResponseOverride },
+  streamItemSerialization: scalar('auto', parseChoice(STREAM_ITEM_SERIALIZATION_VALUES)),
+  openaiResponsesPingKeepAlive: scalar(false, parseBoolean),
+  anthropicMessagesCacheTtl: scalar('off', parseChoice(ANTHROPIC_MESSAGES_CACHE_TTL_VALUES)),
+  anthropicMessagesSafeguardsModels: scalar([], parseModelPatternList),
+  codexAutoApprovalModels: scalar([], parseModelPatternList),
+  openaiChatCompletionsReasoningTextField: scalar('reasoning_text', parseChoice(OPENAI_CHAT_COMPLETIONS_REASONING_TEXT_FIELD_VALUES)),
+  openaiChatCompletionsRoundTripSidecar: scalar('reasoning_details', parseChoice(OPENAI_CHAT_COMPLETIONS_ROUND_TRIP_SIDECAR_VALUES)),
+  openaiChatCompletionsNormalizeSameProtocolReasoning: scalar(false, parseBoolean),
+};
+
+type Settings = typeof settings;
+type Setting = keyof Settings;
+const settingNames = Object.keys(settings) as Setting[];
+
+export type ClientSettingsOverrides = {
+  readonly [K in Setting]?: Exclude<ReturnType<Settings[K]['parse']>, undefined>;
+};
+
+export type ClientSettingsLayers = Readonly<Partial<Record<ClientSettingsOverrideScope, ClientSettingsOverrides>>>;
+
+export type ResolvedClientSettings = {
+  readonly [K in Setting]: K extends 'earlyStreamResponse'
+    ? ResolvedProtocolOverridable<boolean, StreamingHttpProtocol>
+    : ResolvedSettingValue<Settings[K]['initial']>;
+};
+
+const collectOverrides = (
+  read: (name: Setting) => ClientSettingsOverrides[Setting],
+): ClientSettingsOverrides => {
+  const result: Partial<Record<Setting, ClientSettingsOverrides[Setting]>> = {};
+  for (const name of settingNames) {
+    const value = read(name);
+    if (value !== undefined) result[name] = value;
+  }
+  return result as ClientSettingsOverrides;
+};
+
+export const normalizeClientSettingsOverrides = (overrides: ClientSettingsOverrides): ClientSettingsOverrides =>
+  collectOverrides(name => {
+    if (name === 'earlyStreamResponse') {
+      const override = overrides[name];
+      return override === undefined ? undefined : normalizeEarlyStreamResponse(override);
+    }
+    const value = overrides[name];
+    return Array.isArray(value) ? [...value] : value;
+  });
+
 export const parseClientSettingsOverrides = (value: unknown): ClientSettingsOverrides => {
   if (!isJsonObject(value)) throw new TypeError('clientSettings must be an object');
   for (const key of Object.keys(value)) {
-    if (!KNOWN_CLIENT_SETTINGS_KEYS.has(key)) {
-      throw new TypeError(`clientSettings has unknown field '${key}'`);
-    }
+    if (!Object.hasOwn(settings, key)) throw new TypeError(`clientSettings has unknown field '${key}'`);
   }
-  let randomizeUpstreams: boolean | undefined;
-  if (value.randomizeUpstreams !== undefined) {
-    if (typeof value.randomizeUpstreams !== 'boolean') {
-      throw new TypeError('clientSettings.randomizeUpstreams must be a boolean');
-    }
-    randomizeUpstreams = value.randomizeUpstreams;
-  }
-  let openaiResponsesRetentionSeconds: number | undefined;
-  if (value.openaiResponsesRetentionSeconds !== undefined) {
-    if (!isOpenAIResponsesRetentionSeconds(value.openaiResponsesRetentionSeconds)) {
-      throw new TypeError(
-        `clientSettings.openaiResponsesRetentionSeconds must be 0 or a whole-day integer from ${OPENAI_RESPONSES_RETENTION_MIN_SECONDS} to ${OPENAI_RESPONSES_RETENTION_MAX_SECONDS}`,
-      );
-    }
-    openaiResponsesRetentionSeconds = value.openaiResponsesRetentionSeconds;
-  }
-  const earlyStreamResponse = parseEarlyStreamResponseOverride(value.earlyStreamResponse);
-  let streamItemSerialization: StreamItemSerialization | undefined;
-  if (value.streamItemSerialization !== undefined) {
-    if (!isStreamItemSerialization(value.streamItemSerialization)) {
-      throw new TypeError(
-        `clientSettings.streamItemSerialization must be one of ${STREAM_ITEM_SERIALIZATION_VALUES.join(', ')}`,
-      );
-    }
-    streamItemSerialization = value.streamItemSerialization;
-  }
-  let openaiResponsesPingKeepAlive: boolean | undefined;
-  if (value.openaiResponsesPingKeepAlive !== undefined) {
-    if (typeof value.openaiResponsesPingKeepAlive !== 'boolean') {
-      throw new TypeError('clientSettings.openaiResponsesPingKeepAlive must be a boolean');
-    }
-    openaiResponsesPingKeepAlive = value.openaiResponsesPingKeepAlive;
-  }
-  let anthropicMessagesCacheTtl: AnthropicMessagesCacheTtl | undefined;
-  if (value.anthropicMessagesCacheTtl !== undefined) {
-    if (!isAnthropicMessagesCacheTtl(value.anthropicMessagesCacheTtl)) {
-      throw new TypeError(
-        `clientSettings.anthropicMessagesCacheTtl must be one of ${ANTHROPIC_MESSAGES_CACHE_TTL_VALUES.join(', ')}`,
-      );
-    }
-    anthropicMessagesCacheTtl = value.anthropicMessagesCacheTtl;
-  }
-  const anthropicMessagesSafeguardsModels = value.anthropicMessagesSafeguardsModels === undefined
-    ? undefined
-    : parseModelPatternList(value.anthropicMessagesSafeguardsModels, 'anthropicMessagesSafeguardsModels');
-  const codexAutoApprovalModels = value.codexAutoApprovalModels === undefined
-    ? undefined
-    : parseModelPatternList(value.codexAutoApprovalModels, 'codexAutoApprovalModels');
-  let openaiChatCompletionsReasoningTextField: OpenAIChatCompletionsReasoningTextField | undefined;
-  if (value.openaiChatCompletionsReasoningTextField !== undefined) {
-    if (!isOpenAIChatCompletionsReasoningTextField(value.openaiChatCompletionsReasoningTextField)) {
-      throw new TypeError(
-        `clientSettings.openaiChatCompletionsReasoningTextField must be one of ${OPENAI_CHAT_COMPLETIONS_REASONING_TEXT_FIELD_VALUES.join(', ')}`,
-      );
-    }
-    openaiChatCompletionsReasoningTextField = value.openaiChatCompletionsReasoningTextField;
-  }
-  let openaiChatCompletionsRoundTripSidecar: OpenAIChatCompletionsRoundTripSidecar | undefined;
-  if (value.openaiChatCompletionsRoundTripSidecar !== undefined) {
-    if (!isOpenAIChatCompletionsRoundTripSidecar(value.openaiChatCompletionsRoundTripSidecar)) {
-      throw new TypeError(
-        `clientSettings.openaiChatCompletionsRoundTripSidecar must be one of ${OPENAI_CHAT_COMPLETIONS_ROUND_TRIP_SIDECAR_VALUES.join(', ')}`,
-      );
-    }
-    openaiChatCompletionsRoundTripSidecar = value.openaiChatCompletionsRoundTripSidecar;
-  }
-  let openaiChatCompletionsNormalizeSameProtocolReasoning: boolean | undefined;
-  if (value.openaiChatCompletionsNormalizeSameProtocolReasoning !== undefined) {
-    if (typeof value.openaiChatCompletionsNormalizeSameProtocolReasoning !== 'boolean') {
-      throw new TypeError('clientSettings.openaiChatCompletionsNormalizeSameProtocolReasoning must be a boolean');
-    }
-    openaiChatCompletionsNormalizeSameProtocolReasoning = value.openaiChatCompletionsNormalizeSameProtocolReasoning;
-  }
-  return {
-    ...(randomizeUpstreams !== undefined ? { randomizeUpstreams } : {}),
-    ...(openaiResponsesRetentionSeconds !== undefined ? { openaiResponsesRetentionSeconds } : {}),
-    ...(earlyStreamResponse !== undefined ? { earlyStreamResponse } : {}),
-    ...(streamItemSerialization !== undefined ? { streamItemSerialization } : {}),
-    ...(openaiResponsesPingKeepAlive !== undefined ? { openaiResponsesPingKeepAlive } : {}),
-    ...(anthropicMessagesCacheTtl !== undefined ? { anthropicMessagesCacheTtl } : {}),
-    ...(anthropicMessagesSafeguardsModels !== undefined ? { anthropicMessagesSafeguardsModels } : {}),
-    ...(codexAutoApprovalModels !== undefined ? { codexAutoApprovalModels } : {}),
-    ...(openaiChatCompletionsReasoningTextField !== undefined
-      ? { openaiChatCompletionsReasoningTextField }
-      : {}),
-    ...(openaiChatCompletionsRoundTripSidecar !== undefined
-      ? { openaiChatCompletionsRoundTripSidecar }
-      : {}),
-    ...(openaiChatCompletionsNormalizeSameProtocolReasoning !== undefined
-      ? { openaiChatCompletionsNormalizeSameProtocolReasoning }
-      : {}),
-  };
+  return collectOverrides(name => value[name] === undefined ? undefined : settings[name].parse(value[name], name));
 };
 
 export const serializeClientSettingsOverrides = (overrides: ClientSettingsOverrides): string | null => {
@@ -490,94 +297,43 @@ export const parseStoredClientSettingsOverrides = (raw: string, context: string)
   }
 };
 
-export const resolveClientSettings = (layers: ClientSettingsLayers): ResolvedClientSettings => ({
-  randomizeUpstreams: resolveScalarOverridable(
-    DEFAULT_CLIENT_SETTINGS.randomizeUpstreams,
-    [
-      { scope: 'global', override: layers.global?.randomizeUpstreams },
-      { scope: 'user', override: layers.user?.randomizeUpstreams },
-      { scope: 'key', override: layers.key?.randomizeUpstreams },
-    ],
-  ),
-  openaiResponsesRetentionSeconds: resolveScalarOverridable(
-    DEFAULT_CLIENT_SETTINGS.openaiResponsesRetentionSeconds,
-    [
-      { scope: 'global', override: layers.global?.openaiResponsesRetentionSeconds },
-      { scope: 'user', override: layers.user?.openaiResponsesRetentionSeconds },
-      { scope: 'key', override: layers.key?.openaiResponsesRetentionSeconds },
-    ],
-  ),
-  earlyStreamResponse: resolveProtocolOverridable(
-    STREAMING_HTTP_PROTOCOLS,
-    DEFAULT_CLIENT_SETTINGS.earlyStreamResponse,
-    [
-      { scope: 'global', override: layers.global?.earlyStreamResponse },
-      { scope: 'user', override: layers.user?.earlyStreamResponse },
-      { scope: 'key', override: layers.key?.earlyStreamResponse },
-    ],
-  ),
-  streamItemSerialization: resolveScalarOverridable(
-    DEFAULT_CLIENT_SETTINGS.streamItemSerialization,
-    [
-      { scope: 'global', override: layers.global?.streamItemSerialization },
-      { scope: 'user', override: layers.user?.streamItemSerialization },
-      { scope: 'key', override: layers.key?.streamItemSerialization },
-    ],
-  ),
-  openaiResponsesPingKeepAlive: resolveScalarOverridable(
-    DEFAULT_CLIENT_SETTINGS.openaiResponsesPingKeepAlive,
-    [
-      { scope: 'global', override: layers.global?.openaiResponsesPingKeepAlive },
-      { scope: 'user', override: layers.user?.openaiResponsesPingKeepAlive },
-      { scope: 'key', override: layers.key?.openaiResponsesPingKeepAlive },
-    ],
-  ),
-  anthropicMessagesCacheTtl: resolveScalarOverridable(
-    DEFAULT_CLIENT_SETTINGS.anthropicMessagesCacheTtl,
-    [
-      { scope: 'global', override: layers.global?.anthropicMessagesCacheTtl },
-      { scope: 'user', override: layers.user?.anthropicMessagesCacheTtl },
-      { scope: 'key', override: layers.key?.anthropicMessagesCacheTtl },
-    ],
-  ),
-  anthropicMessagesSafeguardsModels: resolveScalarOverridable(
-    DEFAULT_CLIENT_SETTINGS.anthropicMessagesSafeguardsModels,
-    [
-      { scope: 'global', override: layers.global?.anthropicMessagesSafeguardsModels },
-      { scope: 'user', override: layers.user?.anthropicMessagesSafeguardsModels },
-      { scope: 'key', override: layers.key?.anthropicMessagesSafeguardsModels },
-    ],
-  ),
-  codexAutoApprovalModels: resolveScalarOverridable(
-    DEFAULT_CLIENT_SETTINGS.codexAutoApprovalModels,
-    [
-      { scope: 'global', override: layers.global?.codexAutoApprovalModels },
-      { scope: 'user', override: layers.user?.codexAutoApprovalModels },
-      { scope: 'key', override: layers.key?.codexAutoApprovalModels },
-    ],
-  ),
-  openaiChatCompletionsReasoningTextField: resolveScalarOverridable(
-    DEFAULT_CLIENT_SETTINGS.openaiChatCompletionsReasoningTextField,
-    [
-      { scope: 'global', override: layers.global?.openaiChatCompletionsReasoningTextField },
-      { scope: 'user', override: layers.user?.openaiChatCompletionsReasoningTextField },
-      { scope: 'key', override: layers.key?.openaiChatCompletionsReasoningTextField },
-    ],
-  ),
-  openaiChatCompletionsRoundTripSidecar: resolveScalarOverridable(
-    DEFAULT_CLIENT_SETTINGS.openaiChatCompletionsRoundTripSidecar,
-    [
-      { scope: 'global', override: layers.global?.openaiChatCompletionsRoundTripSidecar },
-      { scope: 'user', override: layers.user?.openaiChatCompletionsRoundTripSidecar },
-      { scope: 'key', override: layers.key?.openaiChatCompletionsRoundTripSidecar },
-    ],
-  ),
-  openaiChatCompletionsNormalizeSameProtocolReasoning: resolveScalarOverridable(
-    DEFAULT_CLIENT_SETTINGS.openaiChatCompletionsNormalizeSameProtocolReasoning,
-    [
-      { scope: 'global', override: layers.global?.openaiChatCompletionsNormalizeSameProtocolReasoning },
-      { scope: 'user', override: layers.user?.openaiChatCompletionsNormalizeSameProtocolReasoning },
-      { scope: 'key', override: layers.key?.openaiChatCompletionsNormalizeSameProtocolReasoning },
-    ],
-  ),
-});
+const resolveEarlyStreamResponse = (layers: ClientSettingsLayers): ResolvedClientSettings['earlyStreamResponse'] => {
+  const byProtocol = {} as Record<StreamingHttpProtocol, ResolvedSettingValue<boolean>>;
+  let source: ClientSettingsScope = 'default';
+  let current: EarlyStreamResponseOverride = { mode: 'all', value: settings.earlyStreamResponse.initial };
+  for (const protocol of STREAMING_HTTP_PROTOCOLS) byProtocol[protocol] = { value: current.value, source };
+  for (const scope of CLIENT_SETTINGS_OVERRIDE_SCOPES) {
+    const override = layers[scope]?.earlyStreamResponse;
+    if (override === undefined) continue;
+    current = override;
+    source = scope;
+    for (const protocol of STREAMING_HTTP_PROTOCOLS) {
+      const value = override.mode === 'all' ? override.value : override.protocols[protocol];
+      if (value !== undefined) byProtocol[protocol] = { value, source };
+    }
+  }
+  return current.mode === 'all'
+    ? { mode: 'all', value: current.value, source, byProtocol }
+    : { mode: 'per-protocol', source, byProtocol };
+};
+
+export const resolveClientSettings = (layers: ClientSettingsLayers): ResolvedClientSettings => {
+  type Scalar = Settings[Setting]['initial'];
+  const result: Partial<Record<Setting, ResolvedSettingValue<Scalar> | ResolvedClientSettings['earlyStreamResponse']>> = {};
+  for (const name of settingNames) {
+    if (name === 'earlyStreamResponse') {
+      result[name] = resolveEarlyStreamResponse(layers);
+      continue;
+    }
+    let source: ClientSettingsScope = 'default';
+    let value = settings[name].initial;
+    for (const scope of CLIENT_SETTINGS_OVERRIDE_SCOPES) {
+      const override = layers[scope]?.[name];
+      if (override === undefined) continue;
+      source = scope;
+      value = override;
+    }
+    result[name] = { value, source };
+  }
+  return result as ResolvedClientSettings;
+};

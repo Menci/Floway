@@ -1390,16 +1390,11 @@ class SqlClientSettingsRepo implements ClientSettingsRepo {
       )
       .bind(userScopeId, apiKeyId)
       .all<{ scope: ClientSettingsOverrideScope; scope_id: string; settings_json: string }>();
-    let global: ClientSettingsOverrides = {};
-    let user: ClientSettingsOverrides = {};
-    let key: ClientSettingsOverrides = {};
-    for (const row of results) {
-      const parsed = parseStoredClientSettingsOverrides(row.settings_json, `client_settings.${row.scope}:${row.scope_id}`);
-      if (row.scope === 'global') global = parsed;
-      else if (row.scope === 'user') user = parsed;
-      else key = parsed;
+    const layers: Record<ClientSettingsOverrideScope, ClientSettingsOverrides> = { global: {}, user: {}, key: {} };
+    for (const { scope, scope_id, settings_json } of results) {
+      layers[scope] = parseStoredClientSettingsOverrides(settings_json, `client_settings.${scope}:${scope_id}`);
     }
-    return { global, user, key };
+    return layers;
   }
 
   async listByScope(scope: ClientSettingsOverrideScope, scopeIds: readonly string[]): Promise<Map<string, ClientSettingsOverrides>> {
