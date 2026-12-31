@@ -1,4 +1,10 @@
-import { decodeForgivingBase64, encodeBase64 } from '@floway-dev/json-shared';
+import {
+  decodeForgivingBase64,
+  encodeBase64,
+  unspillLazyText,
+  type LazyTextBlobStore,
+  type TextValue,
+} from '@floway-dev/json-shared';
 import {
   dimensionsFromBytes,
   fitWithin,
@@ -64,6 +70,23 @@ export const memoizedBase64Compressor = (
   imageProcessor: ImageProcessor,
 ): ((base64: string) => Promise<string>) =>
   memoize(base64 => compressBase64ImageToWebp(base64, calculator, imageProcessor));
+
+export const compressTargetEntries = async <TTarget>(
+  targets: readonly TTarget[],
+  readText: (target: TTarget) => TextValue,
+  compress: (resolved: string) => Promise<string>,
+  fileStore?: LazyTextBlobStore,
+): Promise<Map<TTarget, string>> => {
+  const compressed = new Map<TTarget, string>();
+  const blobCache = new Map<string, Promise<string>>();
+  await Promise.all(
+    targets.map(async target => {
+      const resolved = await unspillLazyText(readText(target), fileStore, blobCache);
+      compressed.set(target, await compress(resolved));
+    }),
+  );
+  return compressed;
+};
 
 // Per-model image caps for the Copilot OpenAI Responses/OpenAI Chat Completions egress, measured from the
 // model's server-side downscale point (the size beyond which extra pixels are

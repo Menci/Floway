@@ -1,9 +1,6 @@
-import { rawModelFor } from '../../../../models.ts';
+import { selectCopilotVariantModel } from '../../../common/stages/select-variant.ts';
 import type { TextValue } from '@floway-dev/json-shared';
-import {
-  defineStep,
-  required,
-} from '@floway-dev/pipeline';
+import { defineStep, required } from '@floway-dev/pipeline';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { UpstreamModel } from '@floway-dev/upstream';
 
@@ -21,22 +18,12 @@ export const copilotOpenAIChatCompletionsSelectVariantStage = defineStep({
       model: required<UpstreamModel>(),
       payload: required<OpenAIChatCompletionsPayloadEx<TextValue>>(),
     },
-    provides: {
-      model: required<UpstreamModel>(),
-    },
+    provides: { model: required<UpstreamModel>() },
   },
-  execute: async (req, scope) => {
-    const originalModelId = req.model.upstreamModelId;
-    const rawModel = rawModelFor(req.model, 'openaiChatCompletions', {
+  execute: async (req, scope) => await scope.next({
+    ...req,
+    model: selectCopilotVariantModel(req.model, 'openaiChatCompletions', {
       reasoningEffort: chatReasoningEffort(req.payload),
-    });
-    const resolvedModel = rawModel.id === originalModelId
-      ? req.model
-      : { ...req.model, upstreamModelId: rawModel.id };
-
-    return await scope.next({
-      ...req,
-      model: resolvedModel,
-    });
-  },
+    }),
+  }),
 });

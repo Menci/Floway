@@ -1,10 +1,10 @@
 import {
+  compressTargetEntries,
   memoizedDataUrlCompressor,
   targetSizeForOpenAIResponsesChat,
 } from '../../common/lib/image-compression.ts';
 import {
   isTextValue,
-  unspillLazyText,
   type LazyTextBlobStore,
   type TextValue,
 } from '@floway-dev/json-shared';
@@ -55,15 +55,14 @@ export const compressResponsesInlineImages = async (
 
   if (targets.length === 0) return input;
 
-  const compress = memoizedDataUrlCompressor(targetSizeForOpenAIResponsesChat(upstreamModelId), imageProcessor);
-  const compressedUrls = new Map<CompressibleImagePart, string>();
-  const blobCache = new Map<string, Promise<string>>();
-  await Promise.all(
-    targets.map(async target => {
-      const imageUrl = await unspillLazyText(target.imageUrl, fileStore, blobCache);
-      compressedUrls.set(target.part, await compress(imageUrl));
-    }),
+  const compressedEntries = await compressTargetEntries(
+    targets,
+    target => target.imageUrl,
+    memoizedDataUrlCompressor(targetSizeForOpenAIResponsesChat(upstreamModelId), imageProcessor),
+    fileStore,
   );
+  const compressedUrls = new Map<CompressibleImagePart, string>();
+  for (const [target, url] of compressedEntries) compressedUrls.set(target.part, url);
 
   const hasCompressedImage = (
     part: OpenAIResponsesInputContent<TextValue> | OpenAIResponsesAssistantInputContent<TextValue>,

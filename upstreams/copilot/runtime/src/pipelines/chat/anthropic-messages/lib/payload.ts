@@ -1,8 +1,7 @@
 import { stripClaudeDateSuffix } from '../../../../model-name.ts';
-import { memoizedBase64Compressor } from '../../common/lib/image-compression.ts';
+import { compressTargetEntries, memoizedBase64Compressor } from '../../common/lib/image-compression.ts';
 import {
   isTextValue,
-  unspillLazyText,
   type LazyTextBlobStore,
   type TextValue,
 } from '@floway-dev/json-shared';
@@ -115,21 +114,9 @@ const rewriteMessageImages = (
   compressedData: ReadonlyMap<AnthropicMessagesImageBlock<TextValue>, string>,
 ): AnthropicMessagesMessage<TextValue> => {
   if (!Array.isArray(message.content)) return message;
-  let changed = false;
-  if (message.role === 'assistant') {
-    const content = message.content.map(block => {
-      const next = rewriteImageBlock(block, compressedData);
-      if (next !== block) changed = true;
-      return next;
-    });
-    return changed ? { ...message, content } : message;
-  }
-  const content = message.content.map(block => {
-    const next = rewriteImageBlock(block, compressedData);
-    if (next !== block) changed = true;
-    return next;
-  });
-  return changed ? { ...message, content } : message;
+  const content = mapIfChanged(message.content as AnthropicMessagesInputContentBlock<TextValue>[], block =>
+    rewriteImageBlock(block, compressedData));
+  return content === message.content ? message : ({ ...message, content } as AnthropicMessagesMessage<TextValue>);
 };
 
 // Recompresses every inline base64 image across all message roles and nested
@@ -148,25 +135,17 @@ export const compressAnthropicInlineImages = async (
 
   const caps = claudeImageCaps(upstreamModelId);
   const targetSize: ImageSizeCalculator = source => fitWithin(source, caps);
-  const compress = memoizedBase64Compressor(targetSize, imageProcessor);
-  const compressedData = new Map<AnthropicMessagesImageBlock<TextValue>, string>();
-  const blobCache = new Map<string, Promise<string>>();
-  await Promise.all(
-    blocks.map(async block => {
+  const compressedData = await compressTargetEntries(
+    blocks,
+    block => {
       if (block.source.type !== 'base64') throw new Error('Image compressor received a non-base64 source');
-      const rawData = await unspillLazyText(block.source.data, fileStore, blobCache);
-      compressedData.set(block, await compress(rawData));
-    }),
+      return block.source.data;
+    },
+    memoizedBase64Compressor(targetSize, imageProcessor),
+    fileStore,
   );
-
-  let changed = false;
-  const messages = body.messages.map(message => {
-    const next = rewriteMessageImages(message, compressedData);
-    if (next !== message) changed = true;
-    return next;
-  });
-
-  return changed ? { ...body, messages } : body;
+  const messages = mapIfChanged(body.messages, message => rewriteMessageImages(message, compressedData));
+  return messages === body.messages ? body : { ...body, messages };
 };
 
 const isAnthropicMessagesThinkingDisplay = (value: unknown): value is AnthropicMessagesThinkingDisplay =>

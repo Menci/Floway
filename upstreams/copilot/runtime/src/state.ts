@@ -75,68 +75,60 @@ const ALLOWED_QUOTA_SNAPSHOT_KEYS_MAP: Record<keyof CopilotQuotaSnapshotEntry, t
   data: true,
 };
 
-const assertCopilotTokenEntry = (value: unknown, where: string): void => {
+const assertPlainObject = (
+  value: unknown,
+  where: string,
+  allowedKeys?: Record<string, true>,
+): Record<string, unknown> => {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     throw new TypeError(`${where} must be a plain object`);
   }
   const obj = value as Record<string, unknown>;
-  for (const key of Object.keys(obj)) {
-    if (!Object.hasOwn(ALLOWED_TOKEN_KEYS_MAP, key)) {
-      throw new TypeError(`${where} has unexpected key '${key}'`);
+  if (allowedKeys !== undefined) {
+    for (const key of Object.keys(obj)) {
+      if (!Object.hasOwn(allowedKeys, key)) {
+        throw new TypeError(`${where} has unexpected key '${key}'`);
+      }
     }
   }
-  if (typeof obj.token !== 'string' || obj.token === '') {
-    throw new TypeError(`${where}.token must be a non-empty string`);
-  }
-  if (typeof obj.expiresAt !== 'number' || !Number.isFinite(obj.expiresAt)) {
-    throw new TypeError(`${where}.expiresAt must be a finite number`);
-  }
-  if (typeof obj.baseUrl !== 'string' || obj.baseUrl === '') {
-    throw new TypeError(`${where}.baseUrl must be a non-empty string`);
+  return obj;
+};
+
+const assertNonEmptyString = (value: unknown, where: string): void => {
+  if (typeof value !== 'string' || value === '') {
+    throw new TypeError(`${where} must be a non-empty string`);
   }
 };
 
+const assertFiniteNumber = (value: unknown, where: string): void => {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new TypeError(`${where} must be a finite number`);
+  }
+};
+
+const assertCopilotTokenEntry = (value: unknown, where: string): void => {
+  const obj = assertPlainObject(value, where, ALLOWED_TOKEN_KEYS_MAP);
+  assertNonEmptyString(obj.token, `${where}.token`);
+  assertFiniteNumber(obj.expiresAt, `${where}.expiresAt`);
+  assertNonEmptyString(obj.baseUrl, `${where}.baseUrl`);
+};
+
 const assertCopilotKnownModels = (value: unknown, where: string): void => {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw new TypeError(`${where} must be a plain object`);
-  }
-  const obj = value as Record<string, unknown>;
-  if (typeof obj.fetchedAt !== 'number' || !Number.isFinite(obj.fetchedAt)) {
-    throw new TypeError(`${where}.fetchedAt must be a finite number`);
-  }
-  if (typeof obj.models !== 'object' || obj.models === null || Array.isArray(obj.models)) {
-    throw new TypeError(`${where}.models must be a plain object`);
-  }
+  const obj = assertPlainObject(value, where);
+  assertFiniteNumber(obj.fetchedAt, `${where}.fetchedAt`);
+  assertPlainObject(obj.models, `${where}.models`);
 };
 
 // Deeper validation of the snapshot's `data` payload lives in quota.ts, which
 // owns the shape both sources project into. Here we only confirm the wrapper is
 // a plain object so an unrelated value (array, scalar) doesn't slip past.
 const assertCopilotQuotaSnapshotEntry = (value: unknown, where: string): void => {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw new TypeError(`${where} must be a plain object`);
-  }
-  const obj = value as Record<string, unknown>;
-  for (const key of Object.keys(obj)) {
-    if (!Object.hasOwn(ALLOWED_QUOTA_SNAPSHOT_KEYS_MAP, key)) {
-      throw new TypeError(`${where} has unexpected key '${key}'`);
-    }
-  }
-  if (typeof obj.fetchedAt !== 'number' || !Number.isFinite(obj.fetchedAt)) {
-    throw new TypeError(`${where}.fetchedAt must be a finite number`);
-  }
-  if (typeof obj.data !== 'object' || obj.data === null || Array.isArray(obj.data)) {
-    throw new TypeError(`${where}.data must be a plain object`);
-  }
-  const data = obj.data as Record<string, unknown>;
-  if (typeof data.quotas !== 'object' || data.quotas === null || Array.isArray(data.quotas)) {
-    throw new TypeError(`${where}.data.quotas must be a plain object`);
-  }
-  for (const [quota, value] of Object.entries(data.quotas)) {
-    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-      throw new TypeError(`${where}.data.quotas.${quota} must be a plain object`);
-    }
-    const detail = value as Record<string, unknown>;
+  const obj = assertPlainObject(value, where, ALLOWED_QUOTA_SNAPSHOT_KEYS_MAP);
+  assertFiniteNumber(obj.fetchedAt, `${where}.fetchedAt`);
+  const data = assertPlainObject(obj.data, `${where}.data`);
+  const quotas = assertPlainObject(data.quotas, `${where}.data.quotas`);
+  for (const [quota, rawDetail] of Object.entries(quotas)) {
+    const detail = assertPlainObject(rawDetail, `${where}.data.quotas.${quota}`);
     if (typeof detail.entitlement !== 'number' || typeof detail.unlimited !== 'boolean') {
       throw new TypeError(`${where}.data.quotas.${quota} must include numeric entitlement and boolean unlimited`);
     }
@@ -147,35 +139,15 @@ const assertCopilotQuotaSnapshotEntry = (value: unknown, where: string): void =>
 // The seat's own fields are the endpoint's open strings, so the wrapper is all
 // that is checked here; quota.ts owns what goes inside it.
 const assertCopilotSeatEntry = (value: unknown, where: string): void => {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw new TypeError(`${where} must be a plain object`);
-  }
-  const obj = value as Record<string, unknown>;
-  for (const key of Object.keys(obj)) {
-    if (!Object.hasOwn(ALLOWED_SEAT_KEYS_MAP, key)) {
-      throw new TypeError(`${where} has unexpected key '${key}'`);
-    }
-  }
-  if (typeof obj.fetchedAt !== 'number' || !Number.isFinite(obj.fetchedAt)) {
-    throw new TypeError(`${where}.fetchedAt must be a finite number`);
-  }
-  if (typeof obj.data !== 'object' || obj.data === null || Array.isArray(obj.data)) {
-    throw new TypeError(`${where}.data must be a plain object`);
-  }
+  const obj = assertPlainObject(value, where, ALLOWED_SEAT_KEYS_MAP);
+  assertFiniteNumber(obj.fetchedAt, `${where}.fetchedAt`);
+  assertPlainObject(obj.data, `${where}.data`);
 };
 
 export function assertCopilotUpstreamState(value: unknown): asserts value is CopilotUpstreamState {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw new TypeError('CopilotUpstreamState must be a plain object');
-  }
-  const obj = value as Record<string, unknown>;
   // state_json round-trips through canonical serialization, so any surviving
   // key is persisted. Reject unknown keys to keep the on-disk shape closed.
-  for (const key of Object.keys(obj)) {
-    if (!Object.hasOwn(ALLOWED_STATE_KEYS_MAP, key)) {
-      throw new TypeError(`CopilotUpstreamState has unexpected key '${key}'`);
-    }
-  }
+  const obj = assertPlainObject(value, 'CopilotUpstreamState', ALLOWED_STATE_KEYS_MAP);
   if (obj.knownModels !== null && obj.knownModels !== undefined) {
     assertCopilotKnownModels(obj.knownModels, 'CopilotUpstreamState.knownModels');
   }
