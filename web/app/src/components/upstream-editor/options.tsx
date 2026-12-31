@@ -9,6 +9,7 @@ import {
   BrainCircuit24Regular,
   Calculator24Regular,
   ChatSettings24Regular,
+  ChevronDown12Regular,
   Code24Regular,
   Database24Regular,
   GlobeSearch24Regular,
@@ -30,14 +31,13 @@ import {
 import { type ComponentType, type CSSProperties, Fragment, type ReactNode, useMemo, useState } from 'react';
 
 import { type TFunction, useTranslation } from '../../i18n/translation';
-import { BudgetToEffortExpander } from './options-budget';
-import { ChatCompletionsPresetLink } from './options-presets';
 import {
   computeOptionVisibility,
   isTargetProtocolOptionId,
   type ModelOptionProfile,
 } from './options-visibility';
 import {
+  type BudgetToEffortThresholds,
   DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS,
   describeOptionValueError,
   resolveUpstreamOptionsWithSource,
@@ -47,7 +47,6 @@ import {
   type PresetOrStringOptionValue,
   type ResolvedUpstreamOptionValue,
   type UpstreamOptionDefaults,
-  type UpstreamOptionGroupId,
   type UpstreamOptionId,
   type UpstreamOptionOverrides,
   type UpstreamOptionScope,
@@ -65,9 +64,27 @@ import {
   SETTINGS_PAGE_CLASS,
   SETTINGS_SECTION_HEADER_CLASS,
   SettingsCard,
+  SettingsExpander,
+  SettingsExpanderItem,
+  useOutcomeToasts,
 } from '@floway-dev/web-ui';
 import { InlineMarkdown } from '@floway-dev/web-ui/markdown';
-import { Button, Field, InfoButton, makeStyles, Option, Text, ToggleButton } from '@floway-dev/web-winui';
+import {
+  Button,
+  Field,
+  InfoButton,
+  Link,
+  Menu,
+  MenuDivider,
+  MenuItem,
+  MenuItemRadio,
+  MenuList,
+  MenuPopover,
+  MenuTrigger,
+  Option,
+  Text,
+  ToggleButton,
+} from '@floway-dev/web-winui';
 
 const DROPDOWN_POSITIONING = { ...LISTBOX_POSITIONING, align: 'end' } as const;
 const INHERIT_OPTION_VALUE = '__inherit__';
@@ -111,50 +128,6 @@ function OptionHeader({ details, label }: { details: string; label: string }) {
         }}
       />
     </span>
-  );
-}
-
-type BooleanChoice = typeof INHERIT_OPTION_VALUE | 'on' | 'off';
-
-function OverridableBooleanControl({
-  ariaLabel,
-  inheritLabel,
-  onChange,
-  readOnly,
-  value,
-}: {
-  ariaLabel: string;
-  inheritLabel: string;
-  onChange: (next: boolean | undefined) => void;
-  readOnly: boolean;
-  value: boolean | undefined;
-}) {
-  const { t } = useTranslation();
-  const choice: BooleanChoice = value === undefined ? INHERIT_OPTION_VALUE : value ? 'on' : 'off';
-  const labels: Record<BooleanChoice, string> = {
-    [INHERIT_OPTION_VALUE]: inheritLabel,
-    on: t('ui.on'),
-    off: t('ui.off'),
-  };
-
-  return (
-    <Dropdown
-      aria-label={ariaLabel}
-      listWidth="content"
-      onOptionSelect={(_, data) => {
-        if (data.optionValue === undefined) return;
-        const selected = data.optionValue as BooleanChoice;
-        onChange(selected === INHERIT_OPTION_VALUE ? undefined : selected === 'on');
-      }}
-      positioning={DROPDOWN_POSITIONING}
-      readOnly={readOnly}
-      selectedOptions={[choice]}
-      value={labels[choice]}
-    >
-      <Option text={labels[INHERIT_OPTION_VALUE]} value={INHERIT_OPTION_VALUE}>{labels[INHERIT_OPTION_VALUE]}</Option>
-      <Option text={labels.on} value="on">{labels.on}</Option>
-      <Option text={labels.off} value="off">{labels.off}</Option>
-    </Dropdown>
   );
 }
 
@@ -230,16 +203,10 @@ function OverridablePresetComboboxControl({
   value: PresetOrStringOptionValue | undefined;
 }) {
   const { t } = useTranslation();
-  const uniqueSuggestions = useMemo(() => {
-    const seen = new Set<string>();
-    const out: string[] = [];
-    for (const item of suggestions) {
-      if (item.trim() === '' || seen.has(item)) continue;
-      seen.add(item);
-      out.push(item);
-    }
-    return out;
-  }, [suggestions]);
+  const uniqueSuggestions = useMemo(
+    () => [...new Set(suggestions.filter(item => item.trim() !== ''))],
+    [suggestions],
+  );
 
   const isPreset = value !== undefined && 'preset' in value;
   const customFromProp = value !== undefined && 'value' in value ? value.value : '';
@@ -489,12 +456,16 @@ export function UpstreamOptionControl({
 
   if (spec.kind === 'boolean') {
     return (
-      <OverridableBooleanControl
+      <OverridableEnumControl
         ariaLabel={ariaLabel}
         inheritLabel={inheritLabel}
-        onChange={onChange}
+        onChange={next => onChange(next === undefined ? undefined : next === 'on')}
+        options={[
+          { value: 'on', label: t('ui.on') },
+          { value: 'off', label: t('ui.off') },
+        ]}
         readOnly={readOnly}
-        value={value as boolean | undefined}
+        value={value === undefined ? undefined : (value ? 'on' : 'off')}
       />
     );
   }
@@ -592,33 +563,281 @@ const OPTION_ICONS: Record<UpstreamOptionId, ComponentType> = {
   geminiGenerateContentMissingThoughtSignature: ShieldTask24Regular,
 };
 
-const OPTIONS_BY_GROUP: Record<UpstreamOptionGroupId, readonly UpstreamOptionId[]> = {
-  general: UPSTREAM_OPTION_IDS.filter(id => UPSTREAM_OPTION_SPECS[id].group === 'general'),
-  messagesAndTools: UPSTREAM_OPTION_IDS.filter(id => UPSTREAM_OPTION_SPECS[id].group === 'messagesAndTools'),
-  openaiChatCompletions: UPSTREAM_OPTION_IDS.filter(id => UPSTREAM_OPTION_SPECS[id].group === 'openaiChatCompletions'),
-  openaiResponses: UPSTREAM_OPTION_IDS.filter(id => UPSTREAM_OPTION_SPECS[id].group === 'openaiResponses'),
-  anthropicMessages: UPSTREAM_OPTION_IDS.filter(id => UPSTREAM_OPTION_SPECS[id].group === 'anthropicMessages'),
-  geminiGenerateContent: UPSTREAM_OPTION_IDS.filter(id => UPSTREAM_OPTION_SPECS[id].group === 'geminiGenerateContent'),
+const POSITIVE_INT_PATTERN = /^[1-9]\d*$/;
+const { min: MIN_BUDGET_THRESHOLD, max: MAX_BUDGET_THRESHOLD } = UPSTREAM_OPTION_SPECS.budgetToEffortThresholds;
+type ThresholdFieldKey = keyof BudgetToEffortThresholds;
+const THRESHOLD_FIELD_KEYS: readonly ThresholdFieldKey[] = ['lowMax', 'mediumMax', 'highMax'];
+
+const parseThreshold = (raw: string): number | null => {
+  const trimmed = raw.trim();
+  if (!POSITIVE_INT_PATTERN.test(trimmed)) return null;
+  const parsed = Number(trimmed);
+  return parsed >= MIN_BUDGET_THRESHOLD && parsed <= MAX_BUDGET_THRESHOLD ? parsed : null;
 };
 
-const useEditorStyles = makeStyles({
-  root: {
-    display: 'grid',
-    rowGap: '12px',
-    minWidth: 0,
-  },
-  filterBar: {
-    display: 'flex',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: '8px',
-  },
-  searchWrap: {
-    flexGrow: 1,
-    flexBasis: '200px',
-    minWidth: '160px',
+const evaluateThresholds = (drafts: Readonly<Record<ThresholdFieldKey, string>>) => {
+  const lowMax = parseThreshold(drafts.lowMax);
+  const mediumMax = parseThreshold(drafts.mediumMax);
+  const highMax = parseThreshold(drafts.highMax);
+  const errors: Record<ThresholdFieldKey, 'invalid' | 'lowOrder' | 'mediumOrder' | null> = {
+    lowMax: lowMax === null ? 'invalid' : mediumMax !== null && lowMax >= mediumMax ? 'lowOrder' : null,
+    mediumMax: mediumMax === null ? 'invalid' : highMax !== null && mediumMax >= highMax ? 'mediumOrder' : null,
+    highMax: highMax === null ? 'invalid' : null,
+  };
+  const valid = lowMax !== null && mediumMax !== null && highMax !== null && lowMax < mediumMax && mediumMax < highMax
+    ? { lowMax, mediumMax, highMax }
+    : null;
+  return { valid, errors };
+};
+
+function BudgetToEffortExpander({
+  ariaLabel,
+  description,
+  header,
+  icon,
+  onChange,
+  parent,
+  readOnly,
+  value,
+}: {
+  ariaLabel: string;
+  description: ReactNode;
+  header: ReactNode;
+  icon: ReactNode;
+  onChange: (next: BudgetToEffortThresholds | undefined) => void;
+  parent: ResolvedUpstreamOptionValue<BudgetToEffortThresholds> | null;
+  readOnly: boolean;
+  value: BudgetToEffortThresholds | undefined;
+}) {
+  const { t } = useTranslation();
+  const isCustom = value !== undefined;
+  const parentThresholds = parent?.value ?? DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS;
+  const effective = value ?? parentThresholds;
+  const toDrafts = (source: BudgetToEffortThresholds) => ({
+    lowMax: String(source.lowMax),
+    mediumMax: String(source.mediumMax),
+    highMax: String(source.highMax),
+  });
+
+  const [syncedCustom, setSyncedCustom] = useState(isCustom);
+  const [synced, setSynced] = useState(effective);
+  const [drafts, setDrafts] = useState(() => toDrafts(effective));
+  if (
+    isCustom !== syncedCustom
+    || effective.lowMax !== synced.lowMax
+    || effective.mediumMax !== synced.mediumMax
+    || effective.highMax !== synced.highMax
+  ) {
+    setSyncedCustom(isCustom);
+    setSynced(effective);
+    setDrafts(toDrafts(effective));
+  }
+
+  const defaultLabel = t('upstreams.editor.options.entries.budgetToEffortThresholds.defaultThresholds');
+  const customLabel = t('upstreams.editor.options.entries.budgetToEffortThresholds.customThresholds');
+  const inheritLabel = parent === null
+    ? t('upstreams.editor.options.defaultUnavailable')
+    : formatInheritedOptionLabel(
+        parent.source === 'upstream' ? customLabel : defaultLabel,
+        parent.source as InheritedOptionSource,
+        t,
+      );
+
+  const { errors } = evaluateThresholds(drafts);
+  const errorMessages = {
+    invalid: t('upstreams.editor.options.invalidInput'),
+    lowOrder: t('upstreams.editor.options.entries.budgetToEffortThresholds.lowOrderError'),
+    mediumOrder: t('upstreams.editor.options.entries.budgetToEffortThresholds.mediumOrderError'),
+  };
+
+  const handleModeChange = (next: string | undefined) => {
+    if (next === undefined) {
+      onChange(undefined);
+      return;
+    }
+    onChange({ ...(value ?? parent?.value ?? DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS) });
+  };
+
+  const handleFieldChange = (field: ThresholdFieldKey, raw: string) => {
+    if (readOnly || !isCustom) return;
+    const nextDrafts = { ...drafts, [field]: raw };
+    setDrafts(nextDrafts);
+    const evaluated = evaluateThresholds(nextDrafts);
+    if (evaluated.valid === null) return;
+    setSynced(evaluated.valid);
+    onChange(evaluated.valid);
+  };
+
+  return (
+    <SettingsExpander
+      action={(
+        <OverridableEnumControl
+          ariaLabel={ariaLabel}
+          inheritLabel={inheritLabel}
+          onChange={handleModeChange}
+          options={[{ value: 'custom', label: customLabel }]}
+          readOnly={readOnly}
+          value={isCustom ? 'custom' : undefined}
+        />
+      )}
+      contentFlush
+      defaultOpen={isCustom}
+      description={description}
+      expandable={isCustom || parent?.source === 'upstream'}
+      header={header}
+      icon={icon}
+      revealOn={isCustom}
+    >
+      {THRESHOLD_FIELD_KEYS.map(key => {
+        const fieldLabel = t(`upstreams.editor.options.entries.budgetToEffortThresholds.fields.${key}.label`);
+        const fieldDescription = t(`upstreams.editor.options.entries.budgetToEffortThresholds.fields.${key}.description`);
+        const errorCode = isCustom ? errors[key] : null;
+        const error = errorCode === null ? null : errorMessages[errorCode];
+        return (
+          <SettingsExpanderItem
+            key={key}
+            action={(
+              <Field
+                validationMessage={error ?? undefined}
+                validationState={error === null ? 'none' : 'error'}
+              >
+                <Input
+                  aria-label={fieldLabel}
+                  inputMode="numeric"
+                  onChange={(_, data) => handleFieldChange(key, data.value)}
+                  placeholder={String(parentThresholds[key])}
+                  readOnly={readOnly || !isCustom}
+                  value={drafts[key]}
+                />
+              </Field>
+            )}
+            description={<InlineMarkdown>{fieldDescription}</InlineMarkdown>}
+            header={fieldLabel}
+          />
+        );
+      })}
+    </SettingsExpander>
+  );
+}
+
+const VENDOR_PRESET_OPTION_IDS = [
+  'openaiChatCompletionsMaxTokensParam',
+  'openaiChatCompletionsDisableThinkingStyle',
+  'openaiChatCompletionsContinuousUsageStats',
+  'openaiChatCompletionsJsonSchemaFallback',
+  'openaiChatCompletionsStrictFieldWhitelist',
+] as const;
+
+type VendorPresetOptionId = (typeof VENDOR_PRESET_OPTION_IDS)[number];
+type VendorPresetId = 'openai' | 'deepseek' | 'qwen' | 'mistral' | 'vllm';
+
+const vendorPreset = (
+  id: VendorPresetId,
+  openaiChatCompletionsMaxTokensParam: UpstreamOptionValues['openaiChatCompletionsMaxTokensParam'],
+  openaiChatCompletionsDisableThinkingStyle: UpstreamOptionValues['openaiChatCompletionsDisableThinkingStyle'],
+  openaiChatCompletionsContinuousUsageStats: boolean,
+  openaiChatCompletionsJsonSchemaFallback: UpstreamOptionValues['openaiChatCompletionsJsonSchemaFallback'],
+  openaiChatCompletionsStrictFieldWhitelist: UpstreamOptionValues['openaiChatCompletionsStrictFieldWhitelist'],
+) => ({
+  id,
+  values: {
+    openaiChatCompletionsMaxTokensParam,
+    openaiChatCompletionsDisableThinkingStyle,
+    openaiChatCompletionsContinuousUsageStats,
+    openaiChatCompletionsJsonSchemaFallback,
+    openaiChatCompletionsStrictFieldWhitelist,
   },
 });
+
+const CHAT_COMPLETIONS_VENDOR_PRESETS = [
+  vendorPreset('openai', 'max_completion_tokens', 'effort-none', false, 'native', 'none'),
+  vendorPreset('deepseek', 'max_tokens', 'deepseek-thinking-disabled', false, 'downgrade-json-object', 'none'),
+  vendorPreset('qwen', 'max_tokens', 'qwen-enable-thinking-false', false, 'native', 'none'),
+  vendorPreset('mistral', 'max_tokens', 'effort-none', false, 'native', 'mistral'),
+  vendorPreset('vllm', 'max_tokens', 'effort-none', true, 'native', 'none'),
+] as const;
+
+function ChatCompletionsPresetLink({
+  onChange,
+  overrides,
+  parentOptions,
+  readOnly,
+}: {
+  onChange: (next: UpstreamOptionOverrides) => void;
+  overrides: UpstreamOptionOverrides;
+  parentOptions: Readonly<Record<VendorPresetOptionId, ResolvedUpstreamOptionValue<unknown> | null>>;
+  readOnly: boolean;
+}) {
+  const { t } = useTranslation();
+  const toasts = useOutcomeToasts();
+
+  const hasLocalOverride = VENDOR_PRESET_OPTION_IDS.some(id => overrides[id] !== undefined);
+  const hasUpstreamParent = VENDOR_PRESET_OPTION_IDS.some(id => parentOptions[id]?.source === 'upstream');
+  const matched = CHAT_COMPLETIONS_VENDOR_PRESETS.find(preset =>
+    VENDOR_PRESET_OPTION_IDS.every(id => (overrides[id] ?? parentOptions[id]?.value) === preset.values[id])) ?? null;
+
+  const handleClear = () => {
+    const next: UpstreamOptionOverrides = { ...overrides };
+    for (const id of VENDOR_PRESET_OPTION_IDS) delete next[id];
+    onChange(next);
+    toasts.succeed(t(hasUpstreamParent
+      ? 'upstreams.editor.options.presets.restoredInherited'
+      : 'upstreams.editor.options.presets.restoredDefault'));
+  };
+
+  return (
+    // Offset `.fui-Link`'s `-5px` inline margin (`web/winui/src/winui/controls/field.css.ts`)
+    // so its painted focus rect stays inside the surrounding `ScrollArea` scrollport.
+    <span className="inline-flex px-[5px]">
+      <Menu
+        checkedValues={{ preset: matched !== null ? [matched.id] : [] }}
+        hasCheckmarks
+        positioning={{ position: 'below', align: 'end' }}
+      >
+        <MenuTrigger disableButtonEnhancement>
+          <Link
+            as="button"
+            className="inline-flex items-center gap-1 text-fui-base200 leading-[var(--lineHeightBase200)]"
+            disabled={readOnly}
+            type="button"
+          >
+            <span>{t('upstreams.editor.options.presets.trigger')}</span>
+            <ChevronDown12Regular />
+          </Link>
+        </MenuTrigger>
+        <MenuPopover>
+          <MenuList>
+            {CHAT_COMPLETIONS_VENDOR_PRESETS.map(preset => {
+              const label = t(`upstreams.editor.options.presets.items.${preset.id}`);
+              return (
+                <MenuItemRadio
+                  key={preset.id}
+                  name="preset"
+                  onClick={() => {
+                    if (matched?.id === preset.id) return;
+                    onChange({ ...overrides, ...preset.values });
+                    toasts.succeed(t('upstreams.editor.options.presets.applied', { preset: label }));
+                  }}
+                  value={preset.id}
+                >
+                  {label}
+                </MenuItemRadio>
+              );
+            })}
+            {hasLocalOverride && (
+              <>
+                <MenuDivider />
+                <MenuItem onClick={handleClear}>
+                  {t('upstreams.editor.options.presets.clear')}
+                </MenuItem>
+              </>
+            )}
+          </MenuList>
+        </MenuPopover>
+      </Menu>
+    </span>
+  );
+}
 
 export function UpstreamOptionsEditor({
   defaults,
@@ -640,7 +859,6 @@ export function UpstreamOptionsEditor({
   value: UpstreamOptionOverrides;
 }) {
   const { t } = useTranslation();
-  const styles = useEditorStyles();
   const [searchQuery, setSearchQuery] = useState('');
   const [onlyOverridden, setOnlyOverridden] = useState(false);
 
@@ -654,12 +872,12 @@ export function UpstreamOptionsEditor({
         inherited === undefined ? [] : [{ scope: 'upstream', overrides: inherited }],
       );
     }
-    const resolved = {} as Record<UpstreamOptionId, ResolvedUpstreamOptionValue<unknown> | null>;
-    for (const id of UPSTREAM_OPTION_IDS) {
-      const inheritedValue = inherited?.[id];
-      resolved[id] = inheritedValue === undefined ? null : { value: inheritedValue, source: 'upstream' };
-    }
-    return resolved as ParentOptionsMap;
+    return Object.fromEntries(
+      UPSTREAM_OPTION_IDS.map(id => [
+        id,
+        inherited?.[id] === undefined ? null : { value: inherited[id], source: 'upstream' },
+      ]),
+    ) as ParentOptionsMap;
   }, [defaults, inherited]);
 
   const visibility = useMemo(
@@ -667,13 +885,10 @@ export function UpstreamOptionsEditor({
     [inherited, modelProfiles, scope, value],
   );
 
-  const visibleOverrideCount = useMemo(() => {
-    let count = 0;
-    for (const id of visibility.visibleOptionIds) {
-      if (value[id] !== undefined) count += 1;
-    }
-    return count;
-  }, [value, visibility.visibleOptionIds]);
+  const visibleOverrideCount = useMemo(
+    () => [...visibility.visibleOptionIds].filter(id => value[id] !== undefined).length,
+    [value, visibility.visibleOptionIds],
+  );
 
   const setOption = <K extends UpstreamOptionId>(
     id: K,
@@ -697,7 +912,8 @@ export function UpstreamOptionsEditor({
 
   const sections = UPSTREAM_OPTION_GROUPS.map(groupId => {
     const groupLabel = t(`upstreams.editor.options.groups.${groupId}`);
-    const groupOptions = OPTIONS_BY_GROUP[groupId].filter(optionId => {
+    const groupOptions = UPSTREAM_OPTION_IDS.filter(optionId => {
+      if (UPSTREAM_OPTION_SPECS[optionId].group !== groupId) return false;
       if (!visibility.visibleOptionIds.has(optionId)) return false;
       if (onlyOverridden && value[optionId] === undefined) return false;
       if (trimmedQuery === '') return true;
@@ -738,44 +954,17 @@ export function UpstreamOptionsEditor({
             option: label,
           });
           if (optionId === 'budgetToEffortThresholds') {
-            const parent = parentOptions.budgetToEffortThresholds;
-            const currentValue = value.budgetToEffortThresholds;
-            const defaultLabel = t('upstreams.editor.options.entries.budgetToEffortThresholds.defaultThresholds');
-            const customLabel = t('upstreams.editor.options.entries.budgetToEffortThresholds.customThresholds');
-            const inheritLabel = parent === null
-              ? t('upstreams.editor.options.defaultUnavailable')
-              : formatInheritedOptionLabel(
-                  parent.source === 'upstream' ? customLabel : defaultLabel,
-                  parent.source as InheritedOptionSource,
-                  t,
-                );
             return (
               <BudgetToEffortExpander
                 key={optionId}
-                action={
-                  <OverridableEnumControl
-                    ariaLabel={ariaLabel}
-                    inheritLabel={inheritLabel}
-                    onChange={next => {
-                      if (next === undefined) {
-                        setOption('budgetToEffortThresholds', undefined);
-                      } else {
-                        const seed = currentValue ?? parent?.value ?? DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS;
-                        setOption('budgetToEffortThresholds', { ...seed });
-                      }
-                    }}
-                    options={[{ value: 'custom', label: customLabel }]}
-                    readOnly={readOnly}
-                    value={currentValue === undefined ? undefined : 'custom'}
-                  />
-                }
+                ariaLabel={ariaLabel}
                 description={<InlineMarkdown>{description}</InlineMarkdown>}
                 header={<OptionHeader details={details} label={label} />}
                 icon={<OptionIcon />}
                 onChange={next => setOption('budgetToEffortThresholds', next)}
-                parent={parent}
+                parent={parentOptions.budgetToEffortThresholds}
                 readOnly={readOnly}
-                value={currentValue}
+                value={value.budgetToEffortThresholds}
               />
             );
           }
@@ -862,9 +1051,9 @@ export function UpstreamOptionsEditor({
   }).filter(Boolean);
 
   return (
-    <div className={styles.root}>
-      <div className={styles.filterBar}>
-        <div className={styles.searchWrap}>
+    <div className="grid gap-3 min-w-0">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex-[1_1_200px] min-w-[160px]">
           <Input
             aria-label={t('upstreams.editor.options.searchAriaLabel')}
             autoComplete="off"
