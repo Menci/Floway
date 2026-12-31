@@ -1,5 +1,5 @@
 import { ArrowDownloadRegular, EyeOffRegular, EyeRegular, FlashRegular, InfoRegular, TimerRegular, WarningRegular } from '@fluentui/react-icons';
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { useState } from 'react';
 
 import { useTranslation } from '../../i18n/translation';
 import { localizedUpstreamKindLabel, useUpstreamWebRegistration } from '../../upstreams';
@@ -25,12 +25,9 @@ import {
   DialogActions,
   DialogTitle,
   Option,
-  Spinner,
   Text,
   Tooltip,
 } from '@floway-dev/web-winui';
-
-const BodyEditor = lazy(() => import('@floway-dev/web-ui/body-editor'));
 
 const EMPTY_RENDERED_VIEW: RenderedViewResult = { text: '', isJson: false, decodeError: null };
 
@@ -78,29 +75,42 @@ export function RequestDetailPanel({ detail, recordId, retainLastRecord }: {
   const { t } = useTranslation();
   if (!shown.recordId) return <EmptyStateLine className="p-4">{t('requests.selectPrompt')}</EmptyStateLine>;
   if (shown.detail.recordError) return <OutcomeMessageBar className="!m-4">{shown.detail.recordError}</OutcomeMessageBar>;
-  if (!shown.detail.summary || !shown.detail.client || !shown.detail.initialView) return null;
+  if (!shown.detail.editor || !shown.detail.summary || !shown.detail.client || !shown.detail.initialView) return null;
   return <RecordDetail
+    editor={shown.detail.editor}
     client={shown.detail.client}
     initialView={shown.detail.initialView}
     summary={shown.detail.summary}
   />;
 }
 
-interface RecordCacheState {
-  readonly recordId: string;
-  readonly views: Map<string, RenderedViewResult>;
-  readonly events: Map<string, RenderedEventsResult>;
+type RenderedDetail = RenderedViewResult | RenderedEventsResult;
+
+interface Selection {
+  source: RecordDetailSource;
+  index: number;
+  view: RecordDetailView;
+  rendered: RenderedDetail;
+  pending?: Promise<RenderedDetail>;
+  failure?: unknown;
+  cache: Map<string, RenderedDetail>;
+  recordId: string;
 }
 
-const seedRecordCache = (summary: RecordDetailSummary, initialView: RenderedViewResult): RecordCacheState => {
-  const defaultIndex = defaultExchangeIndexOf(summary);
-  const views = new Map<string, RenderedViewResult>([
-    [recordViewCacheKey('response', defaultIndex, 'collected'), initialView],
-  ]);
-  return { recordId: summary.meta.id, views, events: new Map() };
+const initialSelection = (summary: RecordDetailSummary, rendered: RenderedViewResult): Selection => {
+  const index = defaultExchangeIndexOf(summary);
+  return {
+    recordId: summary.meta.id,
+    source: 'response',
+    index,
+    view: 'collected',
+    rendered,
+    cache: new Map([[recordViewCacheKey('response', index, 'collected'), rendered]]),
+  };
 };
 
-function RecordDetail({ client, initialView, summary }: {
+function RecordDetail({ editor: BodyEditor, client, initialView, summary }: {
+  editor: NonNullable<LoadedRecordDetail['editor']>;
   client: RecordDetailViewClient;
   initialView: RenderedViewResult;
   summary: RecordDetailSummary;
@@ -109,142 +119,60 @@ function RecordDetail({ client, initialView, summary }: {
   const locale = useLocale();
   const upstreamRegistration = useUpstreamWebRegistration(summary.meta.upstream?.kind ?? null);
   const exchanges = summary.exchanges;
-  const defaultIndex = defaultExchangeIndexOf(summary);
-  // Keep RecordDetail mounted across record switches so BodyEditor reuses its
-  // Monaco instance; reset per-record view state synchronously on id change.
-  const [prevRecordId, setPrevRecordId] = useState(summary.meta.id);
-  const [source, setSource] = useState<RecordDetailSource>('response');
-  const [view, setView] = useState<RecordDetailView>('collected');
+  // Keep Monaco mounted when changing records, but never carry cached bodies across them.
+  const [selection, setSelection] = useState(() => initialSelection(summary, initialView));
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const [index, setIndex] = useState(defaultIndex);
-  const [cache, setCache] = useState<RecordCacheState>(() => seedRecordCache(summary, initialView));
-  if (prevRecordId !== summary.meta.id) {
-    setPrevRecordId(summary.meta.id);
-    setSource('response');
-    setView('collected');
+  if (selection.recordId !== summary.meta.id) {
+    setSelection(initialSelection(summary, initialView));
     setDetailsOpen(false);
-    setIndex(defaultIndex);
-    setCache(seedRecordCache(summary, initialView));
   }
+
+  if ('failure' in selection && selection.recordId === summary.meta.id) throw selection.failure;
+  const { source, view, index, cache, rendered } = selection;
+  const select = (source: RecordDetailSource, index: number, view: RecordDetailView) => {
+    const key = recordViewCacheKey(source, index, view);
+    const result = cache.get(key) ?? (view === 'events'
+      ? client.renderEvents(source, index)
+      : client.renderView(source, index, view));
+    const show = (rendered: RenderedDetail): Selection => ({
+      source, index, view, rendered, cache, recordId: summary.meta.id,
+    });
+    if (!(result instanceof Promise)) {
+      setSelection(show(result));
+      return;
+    }
+    // Keep labels and body together until the worker has formatted the new view.
+    setSelection({ ...selection, pending: result });
+    void result.then(
+      value => {
+        cache.set(key, value);
+        setSelection(current => current.pending === result ? show(value) : current);
+      },
+      (failure: unknown) => setSelection(current => current.pending === result ? { ...current, failure } : current),
+    );
+  };
 
   const upstream = source === 'upstreamRequest' || source === 'upstreamResponse';
   const request = source === 'request' || source === 'upstreamRequest';
-  const exchange = upstream ? exchanges[index] : undefined;
-  const isLastUpstreamExchange = !exchange || index === exchanges.length - 1;
-  const headers = useMemo(
-    () => upstream
-      ? (request ? exchange?.requestHeaders : exchange?.responseHeaders ?? (summary.hasLegacyUpstream ? summary.legacyUpstreamHeaders : undefined)) ?? []
-      : request
-        ? summary.requestHeaders
-        : summary.responseHeaders,
-    [exchange, request, summary, upstream],
-  );
-  const status = upstream
-    ? exchange?.responseStatus ?? (summary.hasLegacyUpstream ? summary.legacyUpstreamStatus : null)
-    : summary.responseStatus;
-  const endpoint = upstream ? exchange?.requestUrl : summary.requestPath;
-  const method = upstream ? exchange?.requestMethod : summary.requestMethod;
-  const hasRaw = request
-    ? false
-    : upstream
-      ? (exchange?.hasRawResponse ?? false)
-      : summary.hasRawResponse;
-  const rawComplete = request
-    ? true
-    : upstream
-      ? (exchange?.responseComplete ?? true)
-      : summary.rawResponseComplete;
-  const rawError = request
-    ? null
-    : upstream
-      ? (exchange?.responseError ?? null)
-      : summary.rawResponseError;
-  const rawEncoding = request
-    ? null
-    : upstream
-      ? (exchange?.rawResponseEncoding ?? null)
-      : summary.rawResponseEncoding;
-  const bodyType = upstream
-    ? request
-      ? (exchange ? 'bytes' : 'none')
-      : isLastUpstreamExchange && summary.hasLegacyUpstream
-        ? summary.legacyUpstreamBodyType!
-        : hasRaw
-          ? 'bytes'
-          : 'none'
-    : request
-      ? 'bytes'
-      : summary.responseBodyType;
-  const streamEventCount = bodyType === 'stream'
-    ? (upstream ? summary.legacyUpstreamStreamEventCount : summary.responseStreamEventCount)
-    : 0;
-  const collectedError = request
-    ? null
-    : upstream
-      ? (isLastUpstreamExchange ? summary.upstreamCollectedError : null)
-      : summary.collectedError;
-  const collectedTruncated = request
-    ? false
-    : upstream
-      ? (isLastUpstreamExchange ? summary.upstreamCollectedTruncated : false)
-      : summary.collectedTruncated;
+  const exchange = upstream ? exchanges[index] ?? summary.upstream : undefined;
+  const noCapture = upstream && !exchange;
+  const { method, endpoint, requestHeaders, responseHeaders, response } = exchange ?? summary;
+  const status = upstream ? exchange?.status ?? null : summary.status;
+  const headers = noCapture ? [] : request ? requestHeaders : responseHeaders;
+  const bodyType = request ? 'bytes' : noCapture ? 'none' : response.bodyType;
+  const raw = request || noCapture ? undefined : response.raw;
+  const collectedError = !request && !noCapture && response.collectedError;
+  const collectedTruncated = !request && !noCapture && response.truncated;
 
-  const currentViewKey = recordViewCacheKey(source, index, view);
-  const currentEventsKey = `${source}:${index}`;
-
-  const cachedView = cache.recordId === summary.meta.id ? cache.views.get(currentViewKey) : undefined;
-  const syncView = view !== 'events' && cachedView === undefined && client.renderViewSync !== undefined
-    ? client.renderViewSync(source, index, view)
-    : undefined;
-  const resolvedView = cachedView ?? syncView;
-  const viewLoading = view !== 'events' && resolvedView === undefined;
-  const displayed = resolvedView ?? EMPTY_RENDERED_VIEW;
-
-  const cachedEvents = cache.recordId === summary.meta.id ? cache.events.get(currentEventsKey) : undefined;
-  const syncEvents = view === 'events' && bodyType === 'stream' && cachedEvents === undefined && client.renderEventsSync !== undefined
-    ? client.renderEventsSync(source, index)
-    : undefined;
-  const resolvedEvents = cachedEvents ?? syncEvents;
-
-  useEffect(() => {
-    if (view === 'events' || resolvedView !== undefined) return;
-    let cancelled = false;
-    const targetRecordId = summary.meta.id;
-    void client.renderView(source, index, view).then(result => {
-      if (cancelled) return;
-      setCache(current => {
-        if (current.recordId !== targetRecordId) return current;
-        const nextViews = new Map(current.views);
-        nextViews.set(currentViewKey, result);
-        return { ...current, views: nextViews };
-      });
-    });
-    return () => { cancelled = true; };
-  }, [client, currentViewKey, index, resolvedView, source, summary.meta.id, view]);
-
-  useEffect(() => {
-    if (view !== 'events' || bodyType !== 'stream' || resolvedEvents !== undefined) return;
-    let cancelled = false;
-    const targetRecordId = summary.meta.id;
-    void client.renderEvents(source, index).then(result => {
-      if (cancelled) return;
-      setCache(current => {
-        if (current.recordId !== targetRecordId) return current;
-        const nextEvents = new Map(current.events);
-        nextEvents.set(currentEventsKey, result);
-        return { ...current, events: nextEvents };
-      });
-    });
-    return () => { cancelled = true; };
-  }, [bodyType, client, currentEventsKey, index, resolvedEvents, source, summary.meta.id, view]);
+  const displayed = 'text' in rendered ? rendered : EMPTY_RENDERED_VIEW;
 
   const diagnostics = [...new Set([
     errorLabel(summary.meta.error, t),
     summary.meta.clientDisconnected ? t('requests.clientDisconnected') : null,
     exchange?.error,
-    rawError,
+    raw?.error,
     collectedError,
-    hasRaw && !rawComplete ? t('requests.partialCapture') : null,
+    raw && !raw.complete ? t('requests.partialCapture') : null,
     collectedTruncated && !collectedError ? t('requests.truncatedStream') : null,
     displayed.decodeError ? t('requests.decodeError', { error: displayed.decodeError }) : null,
   ].filter((value): value is string => Boolean(value)))];
@@ -257,13 +185,12 @@ function RecordDetail({ client, initialView, summary }: {
   };
   const viewLabels: Record<RecordDetailView, string> = {
     collected: t(bodyType === 'stream' ? 'requests.collected' : 'requests.formattedBody'),
-    events: t('requests.events', { count: streamEventCount }),
-    raw: rawEncoding === 'base64' ? t('requests.base64') : t('requests.raw'),
+    events: t('requests.events', { count: response.streamEventCount }),
+    raw: raw?.encoding === 'base64' ? t('requests.base64') : t('requests.raw'),
   };
   const chooseSource = (value: string | undefined) => {
     if (value === undefined) return;
-    setSource(value as RecordDetailSource);
-    setView('collected');
+    select(value as RecordDetailSource, index, 'collected');
   };
   const handleExport = () => {
     void client.exportRecord().then(({ bytes, filename }) => {
@@ -271,13 +198,13 @@ function RecordDetail({ client, initialView, summary }: {
     });
   };
   const toolbar = <div className="flex items-center gap-2 min-w-0">
-    {upstream && exchanges.length > 1 && <Dropdown size="small" aria-label={t('requests.upstreamCall')} selectedOptions={[String(index)]} value={`${index + 1} / ${exchanges.length}`} onOptionSelect={(_, data) => { setIndex(Number(data.optionValue)); setView('collected'); }}>
-      {exchanges.map((item, i) => <Option key={i} value={String(i)} text={String(i + 1)}>{t('requests.callOption', { number: String(i + 1), count: String(exchanges.length), method: item.requestMethod, status: item.responseStatus === null ? '—' : String(item.responseStatus) })}</Option>)}
+    {upstream && exchanges.length > 1 && <Dropdown size="small" aria-label={t('requests.upstreamCall')} selectedOptions={[String(index)]} value={`${index + 1} / ${exchanges.length}`} onOptionSelect={(_, data) => { select(source, Number(data.optionValue), 'collected'); }}>
+      {exchanges.map((item, i) => <Option key={i} value={String(i)} text={String(i + 1)}>{t('requests.callOption', { number: String(i + 1), count: String(exchanges.length), method: item.method, status: item.responseStatus === null ? '—' : String(item.responseStatus) })}</Option>)}
     </Dropdown>}
-    {(bodyType === 'stream' || hasRaw) ? <Dropdown size="small" aria-label={t('requests.streamView')} selectedOptions={[view]} value={viewLabels[view]} onOptionSelect={(_, data) => { if (data.optionValue) setView(data.optionValue as RecordDetailView); }}>
+    {(bodyType === 'stream' || raw) ? <Dropdown size="small" aria-label={t('requests.streamView')} selectedOptions={[view]} value={viewLabels[view]} onOptionSelect={(_, data) => { if (data.optionValue) select(source, index, data.optionValue as RecordDetailView); }}>
       <Option value="collected">{viewLabels.collected}</Option>
       {bodyType === 'stream' && <Option value="events">{viewLabels.events}</Option>}
-      {hasRaw && <Option value="raw">{viewLabels.raw}</Option>}
+      {raw && <Option value="raw">{viewLabels.raw}</Option>}
     </Dropdown> : <Text size={200} className="text-fui-fg3">{t(request ? 'requests.requestBody' : 'requests.responseBody')}</Text>}
   </div>;
   return <div className="h-full min-h-0 flex flex-col">
@@ -307,21 +234,19 @@ function RecordDetail({ client, initialView, summary }: {
       <TooltipIconButton icon={<ArrowDownloadRegular />} label={t('requests.exportRecord')} onClick={handleExport} />
     </div>
     <div className="flex-1 min-h-0">
-      {view === 'events' && bodyType === 'stream'
-        ? resolvedEvents !== undefined
-          ? <EventList key={`${summary.meta.id}-${source}-${index}`} preRendered={resolvedEvents} toolbarStart={toolbar} />
-          : <div className="h-full flex items-center justify-center"><Spinner /></div>
-        : <Suspense fallback={<Spinner />}><BodyEditor
+      {'events' in rendered
+        ? <EventList key={`${summary.meta.id}-${source}-${index}`} preRendered={rendered} toolbarStart={toolbar} />
+        : <BodyEditor
             text={displayed.text}
             json={displayed.isJson}
             label={labels[source]}
-            loading={viewLoading}
-            emptyText={upstream && !exchange && !summary.hasLegacyUpstream ? t('requests.noUpstreamCapture') : t('requests.emptyBody')}
+            loading={selection.pending !== undefined}
+            emptyText={noCapture ? t('requests.noUpstreamCapture') : t('requests.emptyBody')}
             toolbarStart={toolbar}
-          /></Suspense>}
+          />}
     </div>
     <DialogShell width="editor" open={detailsOpen} onOpenChange={(_, data) => setDetailsOpen(data.open)} title={<DialogTitle>{labels[source]}</DialogTitle>} actions={<DialogActions><Button onClick={() => setDetailsOpen(false)}>{t('ui.dismiss')}</Button></DialogActions>}>
-      <div className="flex items-center gap-2"><HttpMethodBadge method={method ?? summary.requestMethod} /><Text className="font-mono break-all">{endpoint ?? summary.requestPath}</Text><CopyButton text={endpoint ?? summary.requestPath} /></div>
+      <div className="flex items-center gap-2"><HttpMethodBadge method={method} /><Text className="font-mono break-all">{endpoint}</Text><CopyButton text={endpoint} /></div>
       {diagnostics.map((message, i) => <OutcomeMessageBar key={i} intent="warning">{message}</OutcomeMessageBar>)}
       {summary.meta.upstream && (
         <dl className={`m-0 ${TWO_COLUMN_FORM_CLASS} gap-x-6 gap-y-2`}>
@@ -342,7 +267,7 @@ function RecordDetail({ client, initialView, summary }: {
           </div>
         </dl>
       )}
-      {upstream && !exchange && !summary.hasLegacyUpstream && <EmptyStateLine>{t('requests.noUpstreamCapture')}</EmptyStateLine>}
+      {noCapture && <EmptyStateLine>{t('requests.noUpstreamCapture')}</EmptyStateLine>}
       <div className="flex items-center justify-between gap-2"><Text weight="semibold">{t('requests.headers', { count: String(headers.length) })}</Text><CopyButton text={redactHeaderPairs(headers).map(([name, value]) => `${name}: ${value}`).join('\n')} /></div>
       <HeaderTable key={`${summary.meta.id}-${source}-${index}`} headers={headers} revealable={!upstream} />
     </DialogShell>

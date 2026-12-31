@@ -47,14 +47,17 @@ const loadRecordDetail = async (
   recordId: string,
   signal?: AbortSignal,
 ): Promise<LoadedRecordDetail> => {
-  const loaded = await loadRecordDetailOffThread(keyId, recordId, signal);
+  const [loaded, { default: editor }] = await Promise.all([
+    loadRecordDetailOffThread(keyId, recordId, signal),
+    import('@floway-dev/web-ui/body-editor'),
+  ]);
   if (signal?.aborted) return EMPTY_RECORD_DETAIL;
   const kind = loaded.summary?.meta.upstream?.kind;
   if (kind) {
     await ensureUpstreamKindsResolved([kind]);
     if (signal?.aborted) return EMPTY_RECORD_DETAIL;
   }
-  return loaded;
+  return { ...loaded, editor };
 };
 
 // Selecting or closing a record changes only `?record=...`; skip re-running

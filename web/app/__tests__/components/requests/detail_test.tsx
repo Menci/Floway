@@ -4,17 +4,24 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { RequestDetailPanel } from '../../../src/components/requests/detail';
 import {
-  createInlineRecordDetail,
+  localViewClient,
   type LoadedRecordDetail,
 } from '../../../src/components/requests/record-detail-client';
 import {
   createCachedRecordEntry,
+  loadedRecord,
   renderViewFromEntry,
   type RenderedViewResult,
 } from '../../../src/components/requests/record-detail-engine';
 import { i18n } from '../../../src/i18n';
 import type { DumpRecord } from '@floway-dev/gateway-contracts';
+import BodyEditor from '@floway-dev/web-ui/body-editor';
 import { renderInApp } from '@floway-dev/web-winui/testing';
+
+const createInlineRecordDetail = (...args: Parameters<typeof createCachedRecordEntry>): LoadedRecordDetail => {
+  const entry = createCachedRecordEntry(...args);
+  return { ...loadedRecord(entry), editor: BodyEditor, recordError: null, client: localViewClient(() => entry) };
+};
 
 const bodyEditorMounts = vi.fn();
 
@@ -167,6 +174,26 @@ describe('request details dialog metadata and localized errors', () => {
     expect(bodyEditorMounts).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps the most recent view when an earlier worker request finishes late', async () => {
+    const detail = createInlineRecordDetail(record, null, null);
+    const slow = Promise.withResolvers<RenderedViewResult>();
+    const client = {
+      ...detail.client!,
+      renderView: vi.fn(detail.client!.renderView).mockReturnValueOnce(slow.promise),
+    };
+    renderInApp(<RequestDetailPanel detail={{ ...detail, client }} recordId="detail" retainLastRecord={false} />);
+    await screen.findByTestId('body-content');
+    for (const name of ['Client request', 'Upstream request']) {
+      fireEvent.click(screen.getByRole('combobox', { name: 'Request details' }));
+      fireEvent.click(screen.getByRole('option', { name }));
+    }
+    expect(client.renderView).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId('body-content').textContent).toContain('translated request');
+    await act(async () => slow.resolve({ text: 'old view', isJson: false, decodeError: null }));
+    expect(screen.getByTestId('body-content').textContent).toContain('translated request');
+    expect(screen.getByTestId('body-content').getAttribute('data-loading')).toBe('false');
+  });
+
   it('keeps BodyEditor mounted while async worker views format and caches repeat tab visits', async () => {
     bodyEditorMounts.mockClear();
     const entry = createCachedRecordEntry(record, { result: { content: 'initial response' }, truncated: false, error: null }, null);
@@ -177,6 +204,7 @@ describe('request details dialog metadata and localized errors', () => {
       resolveRequestView = resolve;
     }));
     const asyncDetail: LoadedRecordDetail = {
+      editor: BodyEditor,
       summary: entry.summary,
       initialView,
       recordError: null,
@@ -196,6 +224,8 @@ describe('request details dialog metadata and localized errors', () => {
     fireEvent.click(screen.getByRole('option', { name: 'Client request' }));
     await waitFor(() => expect(renderView).toHaveBeenCalledTimes(1));
     expect(screen.getByTestId('body-content').getAttribute('data-loading')).toBe('true');
+    expect(screen.getByTestId('body-content').textContent).toContain('initial response');
+    expect(screen.getByRole('combobox', { name: 'Request details' }).textContent).toContain('Client response');
     expect(bodyEditorMounts).toHaveBeenCalledTimes(1);
 
     await act(async () => {

@@ -10,50 +10,13 @@ import {
   type CollectedStream,
   type RenderedStreamEvent,
 } from './stream-render';
-import type { DumpRecord, DumpResponseBody } from '@floway-dev/gateway-contracts';
+import type { DumpBody, DumpRecord, DumpResponseBody } from '@floway-dev/gateway-contracts';
 import { errorMessage, errorMessageFromPayload } from '@floway-dev/web-lib';
 
 export type RecordDetailSource = 'request' | 'upstreamRequest' | 'upstreamResponse' | 'response';
 export type RecordDetailView = 'collected' | 'events' | 'raw';
 
-export interface RecordExchangeSummary {
-  readonly upstreamId: string;
-  readonly requestMethod: string;
-  readonly requestUrl: string;
-  readonly requestHeaders: Array<[string, string]>;
-  readonly responseStatus: number | null;
-  readonly responseHeaders: Array<[string, string]>;
-  readonly responseComplete: boolean;
-  readonly responseError: string | null;
-  readonly hasRawResponse: boolean;
-  readonly rawResponseEncoding: 'utf8' | 'base64' | null;
-  readonly error: string | null;
-}
-
-export interface RecordDetailSummary {
-  readonly meta: DumpRecord['meta'];
-  readonly requestMethod: string;
-  readonly requestPath: string;
-  readonly requestHeaders: Array<[string, string]>;
-  readonly responseStatus: number | null;
-  readonly responseHeaders: Array<[string, string]>;
-  readonly responseBodyType: DumpRecord['response']['body']['type'];
-  readonly responseStreamEventCount: number;
-  readonly hasRawResponse: boolean;
-  readonly rawResponseComplete: boolean;
-  readonly rawResponseError: string | null;
-  readonly rawResponseEncoding: 'utf8' | 'base64' | null;
-  readonly hasLegacyUpstream: boolean;
-  readonly legacyUpstreamStatus: number | null;
-  readonly legacyUpstreamHeaders: Array<[string, string]>;
-  readonly legacyUpstreamBodyType: DumpRecord['response']['body']['type'] | null;
-  readonly legacyUpstreamStreamEventCount: number;
-  readonly exchanges: readonly RecordExchangeSummary[];
-  readonly collectedError: string | null;
-  readonly collectedTruncated: boolean;
-  readonly upstreamCollectedError: string | null;
-  readonly upstreamCollectedTruncated: boolean;
-}
+export type RecordDetailSummary = ReturnType<typeof summarizeRecord>;
 
 export interface RenderedViewResult {
   readonly text: string;
@@ -83,14 +46,7 @@ export type LoadRecordResult =
     readonly error: string;
   };
 
-export interface CachedRecordEntry {
-  readonly record: DumpRecord;
-  readonly collected: CollectedStream | null;
-  readonly upstreamCollected: CollectedStream | null;
-  readonly summary: RecordDetailSummary;
-  readonly renderedViews: Map<string, RenderedViewResult>;
-  readonly renderedEvents: Map<string, RenderedEventsResult>;
-}
+type CachedRecordEntry = ReturnType<typeof createCachedRecordEntry>;
 
 export const recordViewCacheKey = (
   source: RecordDetailSource,
@@ -101,50 +57,60 @@ export const recordViewCacheKey = (
 export const defaultExchangeIndexOf = (summary: Pick<RecordDetailSummary, 'exchanges'>): number =>
   Math.max(0, summary.exchanges.length - 1);
 
-export const summarizeRecord = (
+type RawCapture = NonNullable<DumpRecord['capture']>['response'];
+
+const responseSummary = (body: DumpResponseBody, raw: RawCapture, collected: CollectedStream | null) => ({
+  bodyType: body.type,
+  streamEventCount: body.type === 'stream' ? body.events.length : 0,
+  raw: raw && { complete: raw.complete, error: raw.error, encoding: raw.body.encoding },
+  collectedError: collected?.error,
+  truncated: collected?.truncated,
+});
+
+const bytes = (part: { body: DumpBody } | undefined): DumpResponseBody =>
+  part ? { type: 'bytes', body: part.body } : { type: 'none' };
+
+// Only the final attempt can have a pre-translation response. Earlier
+// attempts always use their own captured bytes, even when the last one streamed.
+const upstreamBody = (record: DumpRecord, index: number) => {
+  const exchanges = record.capture?.exchanges ?? [];
+  const exchange = exchanges[index];
+  const last = !exchange || index === exchanges.length - 1;
+  const raw = exchange?.response ?? undefined;
+  const body = last && record.response.upstream ? record.response.upstream.body : bytes(raw);
+  return { exchange, last, raw, body };
+};
+
+const summarizeRecord = (
   record: DumpRecord,
   collected: CollectedStream | null,
   upstreamCollected: CollectedStream | null,
-): RecordDetailSummary => {
-  const exchanges = (record.capture?.exchanges ?? []).map((exchange): RecordExchangeSummary => ({
-    upstreamId: exchange.upstreamId,
-    requestMethod: exchange.request.method,
-    requestUrl: exchange.request.url,
-    requestHeaders: exchange.request.headers,
-    responseStatus: exchange.response?.status ?? null,
-    responseHeaders: exchange.response?.headers ?? [],
-    responseComplete: exchange.response?.complete ?? true,
-    responseError: exchange.response?.error ?? null,
-    hasRawResponse: exchange.response !== null,
-    rawResponseEncoding: exchange.response?.body.encoding ?? null,
-    error: exchange.error,
-  }));
-  const legacy = record.response.upstream;
-  const rawResponse = record.capture?.response;
-
+) => {
+  const { request, response, meta, capture } = record;
+  const upstream = response.upstream;
+  const summarizeExchange = (index: number) => {
+    const { exchange, raw, last, body } = upstreamBody(record, index);
+    return {
+      method: exchange?.request.method ?? request.method,
+      endpoint: exchange?.request.url ?? request.path,
+      requestHeaders: exchange?.request.headers ?? [],
+      responseHeaders: exchange ? raw?.headers ?? [] : upstream?.headers ?? [],
+      status: raw?.status ?? upstream?.status ?? null,
+      responseStatus: raw?.status ?? null,
+      error: exchange?.error,
+      response: responseSummary(body, raw, last ? upstreamCollected : null),
+    };
+  };
   return {
-    meta: record.meta,
-    requestMethod: record.request.method,
-    requestPath: record.request.path,
-    requestHeaders: record.request.headers,
-    responseStatus: record.response.status,
-    responseHeaders: record.response.headers,
-    responseBodyType: record.response.body.type,
-    responseStreamEventCount: record.response.body.type === 'stream' ? record.response.body.events.length : 0,
-    hasRawResponse: rawResponse !== undefined,
-    rawResponseComplete: rawResponse?.complete ?? true,
-    rawResponseError: rawResponse?.error ?? null,
-    rawResponseEncoding: rawResponse?.body.encoding ?? null,
-    hasLegacyUpstream: legacy !== undefined,
-    legacyUpstreamStatus: legacy?.status ?? null,
-    legacyUpstreamHeaders: legacy?.headers ?? [],
-    legacyUpstreamBodyType: legacy?.body.type ?? null,
-    legacyUpstreamStreamEventCount: legacy?.body.type === 'stream' ? legacy.body.events.length : 0,
-    exchanges,
-    collectedError: collected?.error ?? null,
-    collectedTruncated: collected?.truncated ?? false,
-    upstreamCollectedError: upstreamCollected?.error ?? null,
-    upstreamCollectedTruncated: upstreamCollected?.truncated ?? false,
+    meta,
+    method: request.method,
+    endpoint: request.path,
+    requestHeaders: request.headers,
+    responseHeaders: response.headers,
+    status: response.status,
+    response: responseSummary(response.body, capture?.response, collected),
+    exchanges: capture?.exchanges.map((_, index) => summarizeExchange(index)) ?? [],
+    upstream: upstream && !capture?.exchanges.length ? summarizeExchange(0) : undefined,
   };
 };
 
@@ -152,52 +118,35 @@ export const createCachedRecordEntry = (
   record: DumpRecord,
   collected: CollectedStream | null,
   upstreamCollected: CollectedStream | null,
-): CachedRecordEntry => ({
+) => ({
   record,
   collected,
   upstreamCollected,
   summary: summarizeRecord(record, collected, upstreamCollected),
-  renderedViews: new Map(),
-  renderedEvents: new Map(),
+  renderedViews: new Map<string, RenderedViewResult>(),
+  renderedEvents: new Map<string, RenderedEventsResult>(),
 });
 
 const resolveSelection = (
-  entry: CachedRecordEntry,
+  { record, collected, upstreamCollected }: CachedRecordEntry,
   source: RecordDetailSource,
   index: number,
 ) => {
-  const { record, collected, upstreamCollected } = entry;
-  const exchanges = record.capture?.exchanges ?? [];
-  const upstream = source === 'upstreamRequest' || source === 'upstreamResponse';
-  const request = source === 'request' || source === 'upstreamRequest';
-  const exchange = upstream ? exchanges[index] : undefined;
-  const legacy = record.response.upstream;
-  const headers = upstream
-    ? (request ? exchange?.request.headers : exchange?.response?.headers ?? legacy?.headers) ?? []
-    : request
-      ? record.request.headers
-      : record.response.headers;
-  const raw = request ? undefined : upstream ? exchange?.response ?? undefined : record.capture?.response;
-  const result = request
-    ? null
-    : upstream
-      ? (!exchange || index === exchanges.length - 1 ? upstreamCollected : null)
-      : collected;
-  const kind = upstream ? collectKindFromTargetApi(record.meta.targetApi) : detectCollectKind(record.meta.path);
-  const body: DumpResponseBody = (() => {
-    if (!upstream) {
-      return request ? { type: 'bytes', body: record.request.body } : record.response.body;
-    }
-    if (request) {
-      return exchange ? { type: 'bytes', body: exchange.request.body } : { type: 'none' };
-    }
-    if ((!exchange || index === exchanges.length - 1) && legacy) {
-      return legacy.body;
-    }
-    return raw ? { type: 'bytes', body: raw.body } : { type: 'none' };
-  })();
-
-  return { body, headers, kind, raw, result };
+  const { request, response } = record;
+  switch (source) {
+  case 'request':
+    return { body: bytes(request), headers: request.headers };
+  case 'response':
+    return { body: response.body, headers: response.headers, raw: record.capture?.response, result: collected };
+  case 'upstreamRequest': {
+    const attempt = record.capture?.exchanges[index]?.request;
+    return { body: bytes(attempt), headers: attempt?.headers ?? [] };
+  }
+  case 'upstreamResponse': {
+    const { body, raw, last } = upstreamBody(record, index);
+    return { body, headers: raw?.headers ?? response.upstream?.headers ?? [], raw, result: last ? upstreamCollected : null };
+  }
+  }
 };
 
 export const renderViewFromEntry = (
@@ -215,12 +164,8 @@ export const renderViewFromEntry = (
   if (view === 'raw' && raw) {
     rendered = { text: raw.body.data, isJson: false, decodeError: null };
   } else if (body.type === 'bytes') {
-    const formatted = renderBody(body.body, contentTypeOf(headers));
-    rendered = {
-      text: formatted.text,
-      isJson: formatted.isJson,
-      decodeError: formatted.decodeError,
-    };
+    const { text, isJson, decodeError } = renderBody(body.body, contentTypeOf(headers));
+    rendered = { text, isJson, decodeError };
   } else {
     rendered = {
       text: result?.result == null ? '' : JSON.stringify(result.result, null, 2),
@@ -242,7 +187,9 @@ export const renderEventsFromEntry = (
   const cached = entry.renderedEvents.get(key);
   if (cached !== undefined) return cached;
 
-  const { body, kind } = resolveSelection(entry, source, index);
+  const { body } = resolveSelection(entry, source, index);
+  const { path, targetApi } = entry.record.meta;
+  const kind = source === 'upstreamResponse' ? collectKindFromTargetApi(targetApi) : detectCollectKind(path);
   const events = body.type === 'stream' ? body.events : [];
   const rendered: RenderedEventsResult = {
     events: renderStreamEvents(kind, events),
@@ -267,22 +214,13 @@ export interface LoadRecordParams {
   readonly token: string | null;
 }
 
-export interface RecordDetailEngine {
-  readonly loadRecord: (params: LoadRecordParams, signal?: AbortSignal) => Promise<LoadRecordResult>;
-  readonly renderView: (
-    cacheKey: string,
-    source: RecordDetailSource,
-    index: number,
-    view: RecordDetailView,
-  ) => RenderedViewResult;
-  readonly renderEvents: (
-    cacheKey: string,
-    source: RecordDetailSource,
-    index: number,
-  ) => RenderedEventsResult;
-  readonly exportRecord: (cacheKey: string) => ExportedRecordResult;
-  readonly clear: () => void;
-}
+export type RecordDetailEngine = ReturnType<typeof createRecordDetailEngine>;
+
+export const loadedRecord = (entry: CachedRecordEntry) => ({
+  ok: true as const,
+  summary: entry.summary,
+  initialView: renderViewFromEntry(entry, 'response', defaultExchangeIndexOf(entry.summary), 'collected'),
+});
 
 export const recordCacheKey = (keyId: string, recordId: string): string => `${keyId}\0${recordId}`;
 
@@ -291,7 +229,7 @@ const DEFAULT_MAX_CACHED_RECORDS = 3;
 export const createRecordDetailEngine = (options?: {
   readonly maxCachedRecords?: number;
   readonly fetchImpl?: typeof fetch;
-}): RecordDetailEngine => {
+}) => {
   const maxCachedRecords = options?.maxCachedRecords ?? DEFAULT_MAX_CACHED_RECORDS;
   const cache = new Map<string, CachedRecordEntry>();
 
@@ -315,19 +253,9 @@ export const createRecordDetailEngine = (options?: {
   };
 
   return {
-    async loadRecord({ keyId, recordId, origin, token }, signal) {
+    async loadRecord({ keyId, recordId, origin, token }: LoadRecordParams, signal?: AbortSignal): Promise<LoadRecordResult> {
       const key = recordCacheKey(keyId, recordId);
-      const cached = cache.get(key);
-      if (cached !== undefined) {
-        remember(key, cached);
-        const initialView = renderViewFromEntry(
-          cached,
-          'response',
-          defaultExchangeIndexOf(cached.summary),
-          'collected',
-        );
-        return { ok: true, summary: cached.summary, initialView };
-      }
+      if (cache.has(key)) return loadedRecord(requireEntry(key));
 
       const fetchFn = options?.fetchImpl ?? fetch;
       const path = `/api/dump/keys/${encodeURIComponent(keyId)}/records/${encodeURIComponent(recordId)}`;
@@ -383,31 +311,12 @@ export const createRecordDetailEngine = (options?: {
       }
 
       const entry = createCachedRecordEntry(record, collected, upstreamCollected);
-      const initialView = renderViewFromEntry(
-        entry,
-        'response',
-        defaultExchangeIndexOf(entry.summary),
-        'collected',
-      );
+      const result = loadedRecord(entry);
       remember(key, entry);
-
-      return { ok: true, summary: entry.summary, initialView };
+      return result;
     },
 
-    renderView(key, source, index, view) {
-      return renderViewFromEntry(requireEntry(key), source, index, view);
-    },
-
-    renderEvents(key, source, index) {
-      return renderEventsFromEntry(requireEntry(key), source, index);
-    },
-
-    exportRecord(key) {
-      return exportEntry(requireEntry(key));
-    },
-
-    clear() {
-      cache.clear();
-    },
+    entry: requireEntry,
+    clear: () => cache.clear(),
   };
 };

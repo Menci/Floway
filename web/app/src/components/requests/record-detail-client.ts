@@ -1,8 +1,6 @@
 import { getSessionToken, invalidateSession } from '../../auth/session';
 import {
-  createCachedRecordEntry,
   createRecordDetailEngine,
-  defaultExchangeIndexOf,
   exportEntry,
   recordCacheKey,
   renderEventsFromEntry,
@@ -21,33 +19,16 @@ import type {
   RecordDetailWorkerResponse,
 } from './record-detail.worker';
 import RecordDetailWorker from './record-detail.worker?worker';
-import type { CollectedStream } from './stream-render';
-import type { DumpRecord } from '@floway-dev/gateway-contracts';
 import { errorMessage } from '@floway-dev/web-lib';
 
 export interface RecordDetailViewClient {
-  readonly renderView: (
-    source: RecordDetailSource,
-    index: number,
-    view: RecordDetailView,
-  ) => Promise<RenderedViewResult>;
-  readonly renderViewSync?: (
-    source: RecordDetailSource,
-    index: number,
-    view: RecordDetailView,
-  ) => RenderedViewResult;
-  readonly renderEvents: (
-    source: RecordDetailSource,
-    index: number,
-  ) => Promise<RenderedEventsResult>;
-  readonly renderEventsSync?: (
-    source: RecordDetailSource,
-    index: number,
-  ) => RenderedEventsResult;
-  readonly exportRecord: () => Promise<ExportedRecordResult>;
+  renderView(source: RecordDetailSource, index: number, view: RecordDetailView): RenderedViewResult | Promise<RenderedViewResult>;
+  renderEvents(source: RecordDetailSource, index: number): RenderedEventsResult | Promise<RenderedEventsResult>;
+  exportRecord(): Promise<ExportedRecordResult>;
 }
 
 export interface LoadedRecordDetail {
+  readonly editor: typeof import('@floway-dev/web-ui/body-editor').default | null;
   readonly summary: RecordDetailSummary | null;
   readonly initialView: RenderedViewResult | null;
   readonly recordError: string | null;
@@ -55,11 +36,15 @@ export interface LoadedRecordDetail {
 }
 
 export const EMPTY_RECORD_DETAIL: LoadedRecordDetail = {
+  editor: null,
   summary: null,
   initialView: null,
   recordError: null,
   client: null,
 };
+
+type WorkerCall = Exclude<RecordDetailWorkerRequest, { type: 'clear' | 'cancel' }>;
+type WorkerResult<T extends WorkerCall['type']> = Extract<RecordDetailWorkerResponse, { type: T }>['result'];
 
 interface PendingRpc {
   readonly resolve: (response: RecordDetailWorkerResponse) => void;
@@ -103,37 +88,33 @@ class WorkerRpcBridge {
     this.pending.clear();
   }
 
-  request<TResponse extends RecordDetailWorkerResponse>(
-    buildMessage: (id: number) => RecordDetailWorkerRequest,
+  async request<T extends WorkerCall>(
+    buildMessage: (id: number) => T,
     signal?: AbortSignal,
-  ): Promise<TResponse> {
-    if (signal?.aborted) {
-      return Promise.reject(new DOMException('The operation was aborted.', 'AbortError'));
-    }
+  ): Promise<WorkerResult<T['type']>> {
+    signal?.throwIfAborted();
     const worker = this.ensureWorker();
-    const id = this.nextId;
-    this.nextId += 1;
-
-    return new Promise<TResponse>((resolve, reject) => {
-      const onAbort = () => {
-        if (!this.pending.delete(id)) return;
-        worker.postMessage({ id, type: 'cancel' } satisfies RecordDetailWorkerRequest);
-        reject(new DOMException('The operation was aborted.', 'AbortError'));
-      };
-      signal?.addEventListener('abort', onAbort, { once: true });
-
-      this.pending.set(id, {
-        resolve: response => {
-          signal?.removeEventListener('abort', onAbort);
-          resolve(response as TResponse);
-        },
-        reject: error => {
-          signal?.removeEventListener('abort', onAbort);
-          reject(error);
-        },
-      });
-      worker.postMessage(buildMessage(id));
-    });
+    const id = this.nextId++;
+    const message = buildMessage(id);
+    const { promise, resolve, reject } = Promise.withResolvers<RecordDetailWorkerResponse>();
+    const onAbort = () => {
+      if (!this.pending.delete(id)) return;
+      worker.postMessage({ id, type: 'cancel' } satisfies RecordDetailWorkerRequest);
+      reject(signal?.reason);
+    };
+    this.pending.set(id, { resolve, reject });
+    signal?.addEventListener('abort', onAbort, { once: true });
+    try {
+      worker.postMessage(message);
+      const response = await promise;
+      if (response.type !== message.type || !('result' in response)) {
+        throw new Error(`Unexpected response to ${message.type}: ${response.type}`);
+      }
+      return response.result as WorkerResult<T['type']>;
+    } finally {
+      signal?.removeEventListener('abort', onAbort);
+      this.pending.delete(id);
+    }
   }
 
   reset(): void {
@@ -141,58 +122,25 @@ class WorkerRpcBridge {
   }
 }
 
-let workerBridge: WorkerRpcBridge | null = null;
-let fallbackEngine: RecordDetailEngine | null = null;
-
-const getFallbackEngine = (): RecordDetailEngine => {
-  fallbackEngine ??= createRecordDetailEngine();
-  return fallbackEngine;
-};
-
-const getWorkerBridge = (): WorkerRpcBridge => {
-  workerBridge ??= new WorkerRpcBridge();
-  return workerBridge;
-};
+const workerBridge = new WorkerRpcBridge();
+let fallbackEngine: RecordDetailEngine | undefined;
 
 const currentOrigin = (): string => {
   if (typeof location === 'undefined') return '';
   return location.origin && location.origin !== 'null' ? location.origin : '';
 };
 
-const buildWorkerViewClient = (bridge: WorkerRpcBridge, cacheKey: string): RecordDetailViewClient => ({
-  async renderView(source, index, view) {
-    const response = await bridge.request<Extract<RecordDetailWorkerResponse, { type: 'renderView' }>>(
-      id => ({ id, type: 'renderView', cacheKey, source, index, view }),
-    );
-    return response.result;
-  },
-  async renderEvents(source, index) {
-    const response = await bridge.request<Extract<RecordDetailWorkerResponse, { type: 'renderEvents' }>>(
-      id => ({ id, type: 'renderEvents', cacheKey, source, index }),
-    );
-    return response.result;
-  },
-  async exportRecord() {
-    const response = await bridge.request<Extract<RecordDetailWorkerResponse, { type: 'export' }>>(
-      id => ({ id, type: 'export', cacheKey }),
-    );
-    return response.result;
-  },
-});
-
-const buildFallbackViewClient = (engine: RecordDetailEngine, cacheKey: string): RecordDetailViewClient => ({
-  renderView: (source, index, view) => Promise.resolve(engine.renderView(cacheKey, source, index, view)),
-  renderViewSync: (source, index, view) => engine.renderView(cacheKey, source, index, view),
-  renderEvents: (source, index) => Promise.resolve(engine.renderEvents(cacheKey, source, index)),
-  renderEventsSync: (source, index) => engine.renderEvents(cacheKey, source, index),
-  exportRecord: () => Promise.resolve(engine.exportRecord(cacheKey)),
+export const localViewClient = (entry: () => ReturnType<RecordDetailEngine['entry']>): RecordDetailViewClient => ({
+  renderView: (source, index, view) => renderViewFromEntry(entry(), source, index, view),
+  renderEvents: (source, index) => renderEventsFromEntry(entry(), source, index),
+  exportRecord: async () => exportEntry(entry()),
 });
 
 export const loadRecordDetailOffThread = async (
   keyId: string,
   recordId: string,
   signal?: AbortSignal,
-): Promise<LoadedRecordDetail> => {
+): Promise<Omit<LoadedRecordDetail, 'editor'>> => {
   const token = getSessionToken();
   const params = {
     keyId,
@@ -206,28 +154,22 @@ export const loadRecordDetailOffThread = async (
   let client: RecordDetailViewClient;
 
   if (typeof Worker !== 'undefined') {
-    const bridge = getWorkerBridge();
     try {
-      const response = await bridge.request<Extract<RecordDetailWorkerResponse, { type: 'load' }>>(
-        id => ({ id, type: 'load', params }),
-        signal,
-      );
-      result = response.result;
-      client = buildWorkerViewClient(bridge, cacheKey);
+      result = await workerBridge.request(id => ({ id, type: 'load', params }), signal);
+      client = {
+        renderView: (source, index, view) => workerBridge.request(id => ({ id, type: 'renderView', cacheKey, source, index, view })),
+        renderEvents: (source, index) => workerBridge.request(id => ({ id, type: 'renderEvents', cacheKey, source, index })),
+        exportRecord: () => workerBridge.request(id => ({ id, type: 'export', cacheKey })),
+      };
     } catch (error) {
       if (signal?.aborted) return EMPTY_RECORD_DETAIL;
       console.error('[requests] request detail worker failed:', error);
-      return {
-        summary: null,
-        initialView: null,
-        recordError: errorMessage(error),
-        client: null,
-      };
+      return { ...EMPTY_RECORD_DETAIL, recordError: errorMessage(error) };
     }
   } else {
-    const engine = getFallbackEngine();
+    const engine = fallbackEngine ??= createRecordDetailEngine();
     result = await engine.loadRecord(params, signal);
-    client = buildFallbackViewClient(engine, cacheKey);
+    client = localViewClient(() => engine.entry(cacheKey));
   }
 
   if (signal?.aborted) return EMPTY_RECORD_DETAIL;
@@ -236,12 +178,7 @@ export const loadRecordDetailOffThread = async (
     if (result.status === 401) {
       invalidateSession(token);
     }
-    return {
-      summary: null,
-      initialView: null,
-      recordError: result.error,
-      client: null,
-    };
+    return { ...EMPTY_RECORD_DETAIL, recordError: result.error };
   }
 
   return {
@@ -252,37 +189,8 @@ export const loadRecordDetailOffThread = async (
   };
 };
 
-// Builds a LoadedRecordDetail from an already-materialized DumpRecord (used by
-// unit tests and callers that hold an in-memory record without a fetch).
-export const createInlineRecordDetail = (
-  record: DumpRecord,
-  collected: CollectedStream | null,
-  upstreamCollected: CollectedStream | null,
-): LoadedRecordDetail => {
-  const entry = createCachedRecordEntry(record, collected, upstreamCollected);
-  const initialView = renderViewFromEntry(
-    entry,
-    'response',
-    defaultExchangeIndexOf(entry.summary),
-    'collected',
-  );
-  return {
-    summary: entry.summary,
-    initialView,
-    recordError: null,
-    client: {
-      renderView: (source, index, view) => Promise.resolve(renderViewFromEntry(entry, source, index, view)),
-      renderViewSync: (source, index, view) => renderViewFromEntry(entry, source, index, view),
-      renderEvents: (source, index) => Promise.resolve(renderEventsFromEntry(entry, source, index)),
-      renderEventsSync: (source, index) => renderEventsFromEntry(entry, source, index),
-      exportRecord: () => Promise.resolve(exportEntry(entry)),
-    },
-  };
-};
-
 export const resetRecordDetailClientForTesting = (): void => {
-  workerBridge?.reset();
-  workerBridge = null;
+  workerBridge.reset();
   fallbackEngine?.clear();
-  fallbackEngine = null;
+  fallbackEngine = undefined;
 };

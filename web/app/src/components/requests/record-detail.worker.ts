@@ -1,5 +1,8 @@
 import {
   createRecordDetailEngine,
+  exportEntry,
+  renderEventsFromEntry,
+  renderViewFromEntry,
   type ExportedRecordResult,
   type LoadRecordParams,
   type LoadRecordResult,
@@ -86,17 +89,17 @@ export const attachRecordDetailWorker = (
     try {
       switch (message.type) {
       case 'renderView': {
-        const result = engine.renderView(message.cacheKey, message.source, message.index, message.view);
+        const result = renderViewFromEntry(engine.entry(message.cacheKey), message.source, message.index, message.view);
         scope.postMessage({ id: message.id, type: 'renderView', result });
         return;
       }
       case 'renderEvents': {
-        const result = engine.renderEvents(message.cacheKey, message.source, message.index);
+        const result = renderEventsFromEntry(engine.entry(message.cacheKey), message.source, message.index);
         scope.postMessage({ id: message.id, type: 'renderEvents', result });
         return;
       }
       case 'export': {
-        const result = engine.exportRecord(message.cacheKey);
+        const result = exportEntry(engine.entry(message.cacheKey));
         scope.postMessage({ id: message.id, type: 'export', result }, [result.bytes]);
         return;
       }

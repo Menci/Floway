@@ -1,6 +1,6 @@
 import { MoreHorizontalRegular, SearchRegular } from '@fluentui/react-icons';
 import 'monaco-editor/languages/features/json/register';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import {
   bodyEditorLanguageFor,
@@ -23,7 +23,6 @@ import {
   MenuList,
   MenuPopover,
   MenuTrigger,
-  Spinner,
   monoEditorFont,
 } from '@floway-dev/web-winui';
 
@@ -77,7 +76,7 @@ export function BodyEditor({
   const initialDarkRef = useRef(dark);
   const initialOptionsRef = useRef({ label, large, wrap });
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const container = containerRef.current;
     if (!container) return;
     ensureReadonlyJsonLanguage();
@@ -98,7 +97,7 @@ export function BodyEditor({
       scrollBeyondLastLine: false,
       tabSize: 2,
       theme: initialDarkRef.current ? 'vs-dark' : 'vs',
-      model: monaco.editor.createModel('', 'plaintext'),
+      model: null,
     });
     editorRef.current = editor;
     return () => {
@@ -112,11 +111,11 @@ export function BodyEditor({
   // Apply large-body editor options before swapping the model so transitioning
   // from a small wrapped document to a multi-megabyte document never triggers
   // word wrapping, folding, or bracket-tree passes on the incoming model.
-  useEffect(() => {
+  useLayoutEffect(() => {
     editorRef.current?.updateOptions(bodyEditorOptionsFor({ label, large, wrap }));
   }, [label, large, wrap]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const editor = editorRef.current;
     if (!editor) return;
     const language = bodyEditorLanguageFor(json, large);
@@ -128,9 +127,10 @@ export function BodyEditor({
     previous?.dispose();
     editor.setScrollTop(0);
     editor.setScrollLeft(0);
+    editor.render(true);
   }, [text, json, large]);
 
-  useEffect(() => { editorRef.current?.updateOptions({ theme: dark ? 'vs-dark' : 'vs' }); }, [dark]);
+  useLayoutEffect(() => { editorRef.current?.updateOptions({ theme: dark ? 'vs-dark' : 'vs' }); }, [dark]);
 
   return <div className="h-full min-h-0 flex flex-col">
     <div className={`${PANEL_BAND_CLASS} flex items-center gap-2 min-w-0 shrink-0`}>
@@ -151,13 +151,8 @@ export function BodyEditor({
         </Menu>
       </div>
     </div>
-    {!loading && !text && emptyText && <EmptyStateLine className="p-4">{emptyText}</EmptyStateLine>}
-    <div className="relative flex-1 min-h-0 min-w-0">
-      <div className="h-full w-full" ref={containerRef} />
-      {loading && <div aria-busy="true" className="absolute inset-0 flex items-center justify-center bg-[var(--colorNeutralBackground1)]/75">
-        <Spinner />
-      </div>}
-    </div>
+    {!text && emptyText && <EmptyStateLine className="p-4">{emptyText}</EmptyStateLine>}
+    <div aria-busy={loading} className="relative flex-1 min-h-0 min-w-0" ref={containerRef} />
   </div>;
 }
 

@@ -111,7 +111,7 @@ describe('request detail worker protocol', () => {
     if (loaded.message.type !== 'load' || !loaded.message.result.ok) throw new Error('expected ok load');
     expect(seenHeaders).toEqual(['tok-123']);
     expect(loaded.message.result.summary.meta.id).toBe('rec-stream');
-    expect(loaded.message.result.summary.responseStreamEventCount).toBe(2);
+    expect(loaded.message.result.summary.response.streamEventCount).toBe(2);
     expect(loaded.message.result.initialView.isJson).toBe(true);
     expect(loaded.message.result.initialView.text).toContain('"content": "world"');
 
