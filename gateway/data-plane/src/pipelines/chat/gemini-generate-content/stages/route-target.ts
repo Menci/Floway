@@ -1,6 +1,6 @@
 import {
   protocolError,
-  translatedResponseEdge,
+  translationEdge,
   type GatewayServices,
 } from '../../../common/index.ts';
 import { geminiRpcErrorPayload } from '../../../common/lib/gemini-errors.ts';
@@ -23,15 +23,8 @@ import {
   required,
   service,
 } from '@floway-dev/pipeline';
-import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
 import type { UploadedFile } from '@floway-dev/protocols/common';
 import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
-import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
-import type {
-  OpenAIImagesEditsRequest,
-  OpenAIImagesGenerationsPayload,
-} from '@floway-dev/protocols/openai-images';
-import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import {
   routeGeminiGenerateContentViaAnthropicMessages,
   routeGeminiGenerateContentViaOpenAIChatCompletions,
@@ -84,48 +77,11 @@ export const routeGeminiGenerateContentTargetStage = defineBranch({
   },
   to: {
     self: {},
-    openaiChatCompletions: {
-      request: {
-        provides: {
-          payload: required<OpenAIChatCompletionsPayloadEx<TextValue>>(),
-        },
-      },
-      response: translatedResponseEdge<'geminiGenerateContent', 'openaiChatCompletions'>(),
-    },
-    anthropicMessages: {
-      request: {
-        provides: {
-          payload: required<AnthropicMessagesPayload<TextValue>>(),
-          anthropicBeta: required<readonly string[]>(),
-        },
-      },
-      response: translatedResponseEdge<'geminiGenerateContent', 'anthropicMessages'>(),
-    },
-    openaiResponses: {
-      request: {
-        provides: {
-          payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
-          action: required<OpenAIResponsesAction>(),
-        },
-      },
-      response: translatedResponseEdge<'geminiGenerateContent', 'openaiResponses'>(),
-    },
-    openaiImagesGenerations: {
-      request: {
-        provides: {
-          payload: required<OpenAIImagesGenerationsPayload>(),
-        },
-      },
-      response: translatedResponseEdge<'geminiGenerateContent', 'openaiImagesGenerations'>(),
-    },
-    openaiImagesEdits: {
-      request: {
-        provides: {
-          payload: required<OpenAIImagesEditsRequest>(),
-        },
-      },
-      response: translatedResponseEdge<'geminiGenerateContent', 'openaiImagesEdits'>(),
-    },
+    openaiChatCompletions: translationEdge<'geminiGenerateContent', 'openaiChatCompletions'>({}),
+    anthropicMessages: translationEdge<'geminiGenerateContent', 'anthropicMessages'>({ anthropicBeta: required<readonly string[]>() }),
+    openaiResponses: translationEdge<'geminiGenerateContent', 'openaiResponses'>({ action: required<OpenAIResponsesAction>() }),
+    openaiImagesGenerations: translationEdge<'geminiGenerateContent', 'openaiImagesGenerations'>({}),
+    openaiImagesEdits: translationEdge<'geminiGenerateContent', 'openaiImagesEdits'>({}),
   },
   execute: async (req, scope) => {
     const targetApi = geminiGenerateContentTargetPicker.pick(req.model, req.payload);
@@ -196,28 +152,27 @@ export const routeGeminiGenerateContentTargetStage = defineBranch({
       return adaptOpenAIImagesTrip(targetApi, 'edit', trip, targetRes);
     }
 
+    const translation = {
+      sourceApi: 'geminiGenerateContent',
+      model: req.model,
+      payload: req.payload,
+      scope,
+      renderInputError: geminiGenerateContentInputError,
+    } as const;
     if (targetApi === 'openaiChatCompletions') {
       return await executePairwiseTranslation({
-        sourceApi: 'geminiGenerateContent',
+        ...translation,
         targetApi: 'openaiChatCompletions',
-        model: req.model,
-        payload: req.payload,
-        scope,
         translate: routeGeminiGenerateContentViaOpenAIChatCompletions,
-        renderInputError: geminiGenerateContentInputError,
         callTarget: targetPayload => scope.to.openaiChatCompletions({ ...req, payload: targetPayload }),
       });
     }
 
     if (targetApi === 'anthropicMessages') {
       return await executePairwiseTranslation({
-        sourceApi: 'geminiGenerateContent',
+        ...translation,
         targetApi: 'anthropicMessages',
-        model: req.model,
-        payload: req.payload,
-        scope,
         translate: routeGeminiGenerateContentViaAnthropicMessages,
-        renderInputError: geminiGenerateContentInputError,
         callTarget: targetPayload => scope.to.anthropicMessages({
           ...req,
           payload: targetPayload,
@@ -227,13 +182,9 @@ export const routeGeminiGenerateContentTargetStage = defineBranch({
     }
 
     return await executePairwiseTranslation({
-      sourceApi: 'geminiGenerateContent',
+      ...translation,
       targetApi: 'openaiResponses',
-      model: req.model,
-      payload: req.payload,
-      scope,
       translate: routeGeminiGenerateContentViaOpenAIResponses,
-      renderInputError: geminiGenerateContentInputError,
       callTarget: targetPayload => scope.to.openaiResponses({
         ...req,
         payload: targetPayload,

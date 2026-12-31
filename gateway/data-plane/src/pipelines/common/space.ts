@@ -7,6 +7,7 @@ import {
   optional,
   required,
   type HttpHeaders,
+  type RequiredSlot,
   type Result,
   type Stream,
 } from '@floway-dev/pipeline';
@@ -21,6 +22,7 @@ import type {
   OperationResponse,
   ProtocolOp,
   ProtocolOperationResult,
+  ProtocolOpMap,
   UpstreamModel,
   UpstreamSnapshot,
 } from '@floway-dev/upstream';
@@ -205,4 +207,20 @@ export const translatedResponseEdge = <
     response: required<ProtocolOperationResult<SourceOp>>(),
     upstreamTranslation: optional<UpstreamTranslationMeta>(),
   },
+});
+
+type TargetExtras<Op extends ProtocolOp> = {
+  readonly [K in Exclude<keyof ProtocolOpMap[Op]['request'], 'payload'>]: RequiredSlot<ProtocolOpMap[Op]['request'][K]>;
+};
+
+export const translationEdge = <Source extends ProtocolOp, Target extends ProtocolOp>(
+  extras: TargetExtras<Target>,
+) => ({
+  request: {
+    provides: {
+      payload: required<ProtocolOpMap[Target]['request']['payload']>(),
+      ...extras,
+    },
+  },
+  response: translatedResponseEdge<Source, Target>(),
 });

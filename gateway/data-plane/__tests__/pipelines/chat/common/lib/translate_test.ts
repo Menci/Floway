@@ -12,6 +12,7 @@ import {
   protocolError,
   runFailoverStage,
   translatedResponseEdge,
+  translationEdge,
   type GatewayServices,
   type UpstreamTranslationMeta,
 } from '../../../../../src/pipelines/common/index.ts';
@@ -61,6 +62,17 @@ import {
 } from '@floway-dev/upstream';
 
 describe('chat/common/translate (pairwise cross-space branch)', () => {
+  it('requires the target protocol’s sibling slots alongside the translated payload', () => {
+    const edge = translationEdge<'geminiGenerateContent', 'anthropicMessages'>({
+      anthropicBeta: required<readonly string[]>(),
+    });
+    expect(Object.keys(edge.request.provides)).toEqual(['payload', 'anthropicBeta']);
+    // @ts-expect-error Responses generation also requires an action.
+    translationEdge<'geminiGenerateContent', 'openaiResponses'>({});
+    // @ts-expect-error Messages count-tokens needs the same beta slot as generation.
+    translationEdge<'openaiResponsesInputTokens', 'anthropicMessagesCountTokens'>({});
+  });
+
   it('translates streams across spaces, captures upstream frames + targetApi, and propagates upstream Err without synthetic completion', async () => {
     const bg: Promise<unknown>[] = [];
     const baseEnv = createTestPipelineEnv();

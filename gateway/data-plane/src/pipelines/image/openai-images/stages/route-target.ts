@@ -1,5 +1,5 @@
 import {
-  translatedResponseEdge,
+  translationEdge,
   type GatewayServices,
 } from '../../../common/index.ts';
 import { localApiError } from '../../../common/lib/openai-errors.ts';
@@ -101,14 +101,7 @@ export const routeOpenAIImagesGenerationsTargetStage = defineBranch({
   },
   to: {
     self: {},
-    geminiGenerateContent: {
-      request: {
-        provides: {
-          payload: required<GeminiGenerateContentPayload<TextValue>>(),
-        },
-      },
-      response: translatedResponseEdge<'openaiImagesGenerations', 'geminiGenerateContent'>(),
-    },
+    geminiGenerateContent: translationEdge<'openaiImagesGenerations', 'geminiGenerateContent'>({}),
   },
   execute: async (req, scope) => {
     const targetApi = openaiImagesGenerationsTargetPicker.pick(req.model);
@@ -141,14 +134,7 @@ export const routeOpenAIImagesEditsTargetStage = defineBranch({
   },
   to: {
     self: {},
-    geminiGenerateContent: {
-      request: {
-        provides: {
-          payload: required<GeminiGenerateContentPayload<TextValue>>(),
-        },
-      },
-      response: translatedResponseEdge<'openaiImagesEdits', 'geminiGenerateContent'>(),
-    },
+    geminiGenerateContent: translationEdge<'openaiImagesEdits', 'geminiGenerateContent'>({}),
   },
   execute: async (req, scope) => {
     const targetApi = openaiImagesEditsTargetPicker.pick(req.model);

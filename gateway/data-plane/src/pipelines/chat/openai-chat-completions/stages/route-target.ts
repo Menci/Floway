@@ -1,5 +1,5 @@
 import {
-  translatedResponseEdge,
+  translationEdge,
   type GatewayServices,
 } from '../../../common/index.ts';
 import { executePairwiseTranslation } from '../../common/index.ts';
@@ -11,10 +11,7 @@ import {
   required,
   service,
 } from '@floway-dev/pipeline';
-import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
-import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import {
   routeOpenAIChatCompletionsViaAnthropicMessages,
   routeOpenAIChatCompletionsViaGeminiGenerateContent,
@@ -38,74 +35,40 @@ export const routeOpenAIChatCompletionsTargetStage = defineBranch({
     response: required<ProtocolOperationResult<'openaiChatCompletions'>>(),
   },
   to: {
-    self: {
-      request: {
-        provides: {
-          payload: required<OpenAIChatCompletionsPayloadEx<TextValue>>(),
-        },
-      },
-      response: translatedResponseEdge<'openaiChatCompletions', 'openaiChatCompletions'>(),
-    },
-    anthropicMessages: {
-      request: {
-        provides: {
-          payload: required<AnthropicMessagesPayload<TextValue>>(),
-          anthropicBeta: required<readonly string[]>(),
-        },
-      },
-      response: translatedResponseEdge<'openaiChatCompletions', 'anthropicMessages'>(),
-    },
-    openaiResponses: {
-      request: {
-        provides: {
-          payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
-          action: required<OpenAIResponsesAction>(),
-        },
-      },
-      response: translatedResponseEdge<'openaiChatCompletions', 'openaiResponses'>(),
-    },
-    geminiGenerateContent: {
-      request: {
-        provides: {
-          payload: required<GeminiGenerateContentPayload<TextValue>>(),
-        },
-      },
-      response: translatedResponseEdge<'openaiChatCompletions', 'geminiGenerateContent'>(),
-    },
+    self: translationEdge<'openaiChatCompletions', 'openaiChatCompletions'>({}),
+    anthropicMessages: translationEdge<'openaiChatCompletions', 'anthropicMessages'>({ anthropicBeta: required<readonly string[]>() }),
+    openaiResponses: translationEdge<'openaiChatCompletions', 'openaiResponses'>({ action: required<OpenAIResponsesAction>() }),
+    geminiGenerateContent: translationEdge<'openaiChatCompletions', 'geminiGenerateContent'>({}),
   },
   execute: async (req, scope) => {
     const targetApi = openaiChatCompletionsTargetPicker.pick(req.model);
+    if (
+      targetApi === 'openaiChatCompletions'
+      && !scope.services.auth.clientSettings.openaiChatCompletionsNormalizeSameProtocolReasoning.value
+    ) {
+      return await scope.to.self(req);
+    }
+    const translation = {
+      sourceApi: 'openaiChatCompletions',
+      model: req.model,
+      payload: { ...req.payload, stream: true },
+      scope,
+      renderInputError: openaiChatCompletionsInputError,
+    } as const;
     if (targetApi === 'openaiChatCompletions') {
-      if (!scope.services.auth.clientSettings.openaiChatCompletionsNormalizeSameProtocolReasoning.value) {
-        return await scope.to.self(req);
-      }
       return await executePairwiseTranslation({
-        sourceApi: 'openaiChatCompletions',
+        ...translation,
         targetApi: 'openaiChatCompletions',
-        model: req.model,
-        payload: req.payload,
-        scope,
-        translate: (payload, options) => routeOpenAIChatCompletionsViaOpenAIChatCompletions(
-          { ...payload, stream: true },
-          options,
-        ),
-        renderInputError: openaiChatCompletionsInputError,
+        translate: routeOpenAIChatCompletionsViaOpenAIChatCompletions,
         callTarget: targetPayload => scope.to.self({ ...req, payload: targetPayload }),
       });
     }
 
     if (targetApi === 'anthropicMessages') {
       return await executePairwiseTranslation({
-        sourceApi: 'openaiChatCompletions',
+        ...translation,
         targetApi: 'anthropicMessages',
-        model: req.model,
-        payload: req.payload,
-        scope,
-        translate: (payload, options) => routeOpenAIChatCompletionsViaAnthropicMessages(
-          { ...payload, stream: true },
-          options,
-        ),
-        renderInputError: openaiChatCompletionsInputError,
+        translate: routeOpenAIChatCompletionsViaAnthropicMessages,
         callTarget: targetPayload => scope.to.anthropicMessages({
           ...req,
           payload: targetPayload,
@@ -116,16 +79,9 @@ export const routeOpenAIChatCompletionsTargetStage = defineBranch({
 
     if (targetApi === 'openaiResponses') {
       return await executePairwiseTranslation({
-        sourceApi: 'openaiChatCompletions',
+        ...translation,
         targetApi: 'openaiResponses',
-        model: req.model,
-        payload: req.payload,
-        scope,
-        translate: (payload, options) => routeOpenAIChatCompletionsViaOpenAIResponses(
-          { ...payload, stream: true },
-          options,
-        ),
-        renderInputError: openaiChatCompletionsInputError,
+        translate: routeOpenAIChatCompletionsViaOpenAIResponses,
         callTarget: targetPayload => scope.to.openaiResponses({
           ...req,
           payload: targetPayload,
@@ -135,16 +91,9 @@ export const routeOpenAIChatCompletionsTargetStage = defineBranch({
     }
 
     return await executePairwiseTranslation({
-      sourceApi: 'openaiChatCompletions',
+      ...translation,
       targetApi: 'geminiGenerateContent',
-      model: req.model,
-      payload: req.payload,
-      scope,
-      translate: (payload, options) => routeOpenAIChatCompletionsViaGeminiGenerateContent(
-        { ...payload, stream: true },
-        options,
-      ),
-      renderInputError: openaiChatCompletionsInputError,
+      translate: routeOpenAIChatCompletionsViaGeminiGenerateContent,
       callTarget: targetPayload => scope.to.geminiGenerateContent({ ...req, payload: targetPayload }),
     });
   },

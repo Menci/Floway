@@ -1,5 +1,5 @@
 import {
-  translatedResponseEdge,
+  translationEdge,
   type GatewayServices,
 } from '../../../common/index.ts';
 import { executePairwiseTranslation } from '../../common/index.ts';
@@ -11,9 +11,6 @@ import {
   required,
   service,
 } from '@floway-dev/pipeline';
-import type { AnthropicMessagesPayload } from '@floway-dev/protocols/anthropic-messages';
-import type { GeminiGenerateContentPayload } from '@floway-dev/protocols/gemini-generate-content';
-import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
 import {
   routeOpenAIResponsesViaAnthropicMessages,
@@ -37,31 +34,9 @@ export const routeOpenAIResponsesTargetStage = defineBranch({
   },
   to: {
     self: {},
-    anthropicMessages: {
-      request: {
-        provides: {
-          payload: required<AnthropicMessagesPayload<TextValue>>(),
-          anthropicBeta: required<readonly string[]>(),
-        },
-      },
-      response: translatedResponseEdge<'openaiResponses', 'anthropicMessages'>(),
-    },
-    geminiGenerateContent: {
-      request: {
-        provides: {
-          payload: required<GeminiGenerateContentPayload<TextValue>>(),
-        },
-      },
-      response: translatedResponseEdge<'openaiResponses', 'geminiGenerateContent'>(),
-    },
-    openaiChatCompletions: {
-      request: {
-        provides: {
-          payload: required<OpenAIChatCompletionsPayloadEx<TextValue>>(),
-        },
-      },
-      response: translatedResponseEdge<'openaiResponses', 'openaiChatCompletions'>(),
-    },
+    anthropicMessages: translationEdge<'openaiResponses', 'anthropicMessages'>({ anthropicBeta: required<readonly string[]>() }),
+    geminiGenerateContent: translationEdge<'openaiResponses', 'geminiGenerateContent'>({}),
+    openaiChatCompletions: translationEdge<'openaiResponses', 'openaiChatCompletions'>({}),
   },
   execute: async (req, scope) => {
     const targetApi = openaiResponsesTargetPicker.pick(req.model);
@@ -69,15 +44,18 @@ export const routeOpenAIResponsesTargetStage = defineBranch({
       return await scope.to.self(req);
     }
 
+    const translation = {
+      sourceApi: 'openaiResponses',
+      model: req.model,
+      payload: { ...req.payload, stream: true },
+      scope,
+      renderInputError: openaiResponsesInputError,
+    } as const;
     if (targetApi === 'anthropicMessages') {
       return await executePairwiseTranslation({
-        sourceApi: 'openaiResponses',
+        ...translation,
         targetApi: 'anthropicMessages',
-        model: req.model,
-        payload: req.payload,
-        scope,
-        translate: (payload, options) => routeOpenAIResponsesViaAnthropicMessages({ ...payload, stream: true }, options),
-        renderInputError: openaiResponsesInputError,
+        translate: routeOpenAIResponsesViaAnthropicMessages,
         callTarget: targetPayload => scope.to.anthropicMessages({
           ...req,
           payload: targetPayload,
@@ -88,25 +66,17 @@ export const routeOpenAIResponsesTargetStage = defineBranch({
 
     if (targetApi === 'geminiGenerateContent') {
       return await executePairwiseTranslation({
-        sourceApi: 'openaiResponses',
+        ...translation,
         targetApi: 'geminiGenerateContent',
-        model: req.model,
-        payload: req.payload,
-        scope,
-        translate: (payload, options) => routeOpenAIResponsesViaGeminiGenerateContent({ ...payload, stream: true }, options),
-        renderInputError: openaiResponsesInputError,
+        translate: routeOpenAIResponsesViaGeminiGenerateContent,
         callTarget: targetPayload => scope.to.geminiGenerateContent({ ...req, payload: targetPayload }),
       });
     }
 
     return await executePairwiseTranslation({
-      sourceApi: 'openaiResponses',
+      ...translation,
       targetApi: 'openaiChatCompletions',
-      model: req.model,
-      payload: req.payload,
-      scope,
-      translate: (payload, options) => routeOpenAIResponsesViaOpenAIChatCompletions({ ...payload, stream: true }, options),
-      renderInputError: error => openaiResponsesInputError(error),
+      translate: routeOpenAIResponsesViaOpenAIChatCompletions,
       callTarget: targetPayload => scope.to.openaiChatCompletions({ ...req, payload: targetPayload }),
     });
   },

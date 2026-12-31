@@ -93,6 +93,7 @@ export {
   INBOUND_WS_REQUEST,
   INBOUND_WS_RESPONSE,
   translatedResponseEdge,
+  translationEdge,
   type GatewayAuth,
   type GatewayCoreOutput,
   type GatewayRequest,
