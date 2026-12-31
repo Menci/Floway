@@ -4,14 +4,21 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { FluentChartPlot } from '../src/fluent-plot';
 import { ChartHost } from '../src/host';
-import { chartMargins } from '../src/layout';
+import { chartMargins, chartTickCount } from '../src/layout';
 import { LinkedChartHoverProvider } from '../src/linked-hover';
+import { chartTickValues } from '../src/time';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
 const HOUR = 3_600_000;
 const START = Date.UTC(2026, 11, 14);
 const WIDTH = 720;
 const PLOT_WIDTH = WIDTH - chartMargins.left - chartMargins.right;
+
+it('retains the time endpoints on narrow plots even for short series', () => {
+  const buckets = Array.from({ length: 7 }, (_, i) => ({ date: new Date(START + i * HOUR) }));
+  expect(chartTickValues(buckets, chartTickCount(220))).toEqual([buckets[0], buckets[6]]);
+  expect(chartTickValues(buckets.slice(0, 1), chartTickCount(220))).toEqual([buckets[0]]);
+});
 
 const data: ChartProps = {
   lineChartData: ['one', 'two'].map((legend, series) => ({

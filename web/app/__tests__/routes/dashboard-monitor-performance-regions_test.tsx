@@ -2,6 +2,7 @@ import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { createPerformanceLoader } from '../../src/components/performance/data';
 import type { PerformanceOverviewView } from '../../src/components/performance/overview';
 import { i18n } from '../../src/i18n';
 import DashboardMonitorPerformance from '../../src/routes/dashboard-monitor-performance';
@@ -32,10 +33,12 @@ const overview: PerformanceOverviewView = {
 
 const renderPage = (regionAvailable: boolean | null, groupBy: 'model' | 'runtimeLocation' = 'model') => {
   primeDefaultSession();
+  const performanceLoader = createPerformanceLoader();
   const router = createMemoryRouter([{
     path: '/',
     Component: () => <OutcomeToastProvider><DashboardMonitorPerformance
       loaderData={{
+        performanceLoader,
         currentUserId: '1',
         error: null,
         loadedAt: Date.UTC(2026, 7, 5, 12),
@@ -72,10 +75,11 @@ describe('Performance Region dimensions', () => {
       filters: { model: [], upstream: [], operation: [], runtimeLocation: [], userId: ['999'], keyId: [] },
       hidden: [],
     };
+    const performanceLoader = createPerformanceLoader();
     const router = createMemoryRouter([{
       path: '/',
       Component: () => <OutcomeToastProvider><DashboardMonitorPerformance
-        loaderData={{ currentUserId: '1', error: null, loadedAt: Date.UTC(2026, 7, 5, 12), overview, regionAvailable: false, state }}
+        loaderData={{ performanceLoader, currentUserId: '1', error: null, loadedAt: Date.UTC(2026, 7, 5, 12), overview, regionAvailable: false, state }}
         matches={[] as never}
         params={{}}
       /></OutcomeToastProvider>,

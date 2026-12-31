@@ -2,12 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
 import type { GlobalError } from '../api/client';
-import { dashboardChartBuckets, sameDashboardRange } from '../components/monitoring/dashboard-time';
 import { MonitoringFilterFields } from '../components/monitoring/dimension-controls';
 import { MonitoringDisplayOptionsMenu } from '../components/monitoring/display-options-menu';
-import { changeMonitoringFilter, changeMonitoringGroupBy, scopeMonitoringIdentity } from '../components/monitoring/filter-state';
+import { scopeMonitoringIdentity } from '../components/monitoring/filter-state';
 import { MonitoringTimeRange } from '../components/monitoring/time-range';
-import { useMonitoringPolling } from '../components/monitoring/use-poll';
+import { useMonitoringQuery } from '../components/monitoring/use-poll';
 import { SEARCH_BACKEND_LABEL_KEYS } from '../components/search/backend';
 import { UsageChartSection } from '../components/usage/chart-section';
 import { createUsageOverviewLoader, loadUsagePageData, type UsageOverviewLoader } from '../components/usage/data';
@@ -15,7 +14,7 @@ import { usageDimensions } from '../components/usage/dimensions';
 import { UsageGrouping } from '../components/usage/grouping';
 import { buildSearchChart } from '../components/usage/plot';
 import { TokenUsageCharts } from '../components/usage/token-charts';
-import type { UsageGroupBy, UsageMetric, UsageRange } from '../components/usage/types';
+import type { UsageMetric } from '../components/usage/types';
 import { parseUsageUrlState, serializeUsageUrlState, type UsageUrlState } from '../components/usage/url-state';
 import { useTranslation } from '../i18n/translation';
 import { useUserPreferences } from '../stores/use-preferences';
@@ -24,7 +23,7 @@ import { requireDashboardUser } from './guards';
 import { revalidateOnPathnameChange } from './revalidation';
 import { useLocale } from '@floway-dev/web-i18n';
 import { formatCount, useEntryRewrite } from '@floway-dev/web-lib';
-import { PageHeader, EmptyStateLine, OutcomeMessageBar, PANEL_STACK_CLASS, Panel, ResourceListActions, useRefreshOnChange } from '@floway-dev/web-ui';
+import { PageHeader, EmptyStateLine, OutcomeMessageBar, PANEL_STACK_CLASS, Panel, ResourceListActions } from '@floway-dev/web-ui';
 
 type LoaderData = Awaited<ReturnType<typeof loadUsagePageData>> & {
   currentUserId: string;
@@ -59,28 +58,15 @@ export default function DashboardMonitorUsage({ loaderData }: Route.ComponentPro
   const [, setSearchParams] = useSearchParams();
   const rewrite = useEntryRewrite();
   const initialState = loaderData.state;
-  const [query, setQuery] = useState(() => ({
-    filters: initialState.filters,
-    groupBy: initialState.groupBy,
-    range: initialState.range,
-  }));
-  const [usage, setUsage] = useState(loaderData.usage);
-  const [search, setSearch] = useState(loaderData.search);
-  const [upstreams, setUpstreams] = useState(loaderData.upstreams);
+  const [{ usage, search, upstreams }, setData] = useState<Awaited<ReturnType<typeof loadUsagePageData>>>(loaderData);
   const [metric, setMetric] = useState<UsageMetric>(initialState.metric);
-  const [hiddenSeries, setHiddenSeries] = useState<Set<string>>(() => new Set(initialState.hidden));
   const [hiddenSearch, setHiddenSearch] = useState<Set<string>>(() => new Set(initialState.hiddenSearch));
   const [error, setError] = useState<GlobalError | null>(loaderData.error);
   const visibleUserIdsRef = useRef(loaderData.usage?.visibleUserIds ?? [Number(loaderData.currentUserId)]);
   const locale = useLocale();
   const { foldSmallSeries } = useUserPreferences();
-  const identityContext = {
-    currentUserId: loaderData.currentUserId,
-    fallbackGroup: 'model' as const,
-    userDimensionAvailable: true,
-  };
 
-  const reload = useCallback(async (signal: AbortSignal, { background, requestedAt }: { background: boolean; requestedAt: number }) => {
+  const reload = useCallback(async (query: Pick<UsageUrlState, 'filters' | 'range' | 'groupBy'>, signal: AbortSignal, { background, requestedAt }: { background: boolean; requestedAt: number }) => {
     if (!background) setError(null);
     const next = await loadUsagePageData(loaderData.loadOverview, loaderData.currentUserId, query.range, query.groupBy, query.filters, requestedAt, signal, visibleUserIdsRef.current);
     if (signal.aborted) return false;
@@ -88,34 +74,16 @@ export default function DashboardMonitorUsage({ loaderData }: Route.ComponentPro
       setError(next.error);
       return false;
     }
-    setUsage(next.usage);
+    setData(next);
     visibleUserIdsRef.current = next.usage.visibleUserIds;
-    setSearch(next.search);
-    setUpstreams(next.upstreams);
     setError(next.error);
     return true;
-  }, [loaderData.loadOverview, loaderData.currentUserId, query]);
+  }, [loaderData.loadOverview, loaderData.currentUserId]);
 
-  const onQueryCommit = useCallback((previous: typeof query, next: typeof query) => {
-    if (previous.groupBy !== next.groupBy) setHiddenSeries(new Set());
-  }, []);
-  const { loadedAt, loadedQuery, poll, refresh, refreshing } = useRefreshOnChange(
-    query,
-    loaderData.loadedAt,
-    reload,
-    setQuery,
-    onQueryCommit,
-  );
-  const [editingRange, setEditingRange] = useState(false);
-  const refreshingRef = useRef(refreshing);
-  useEffect(() => {
-    refreshingRef.current = refreshing;
-  }, [refreshing]);
-  const pollIfIdle = useCallback(async (options: { background: boolean }) => {
-    if (refreshingRef.current) return;
-    await poll(options);
-  }, [poll]);
-  useMonitoringPolling(pollIfIdle, loadedQuery.range, !editingRange);
+  const {
+    buckets, changeGroupBy, changeRange, hiddenSeries, loadedAt, loadedQuery,
+    refresh, refreshing, setEditingRange, setFilter, setHiddenSeries,
+  } = useMonitoringQuery(loaderData, reload);
 
   const urlState = useMemo<UsageUrlState>(
     () => ({ ...loadedQuery, metric, hidden: [...hiddenSeries], hiddenSearch: [...hiddenSearch] }),
@@ -126,7 +94,6 @@ export default function DashboardMonitorUsage({ loaderData }: Route.ComponentPro
   }, [rewrite, setSearchParams, urlState]);
   const addressOf = (patch: Partial<UsageUrlState>) => `?${serializeUsageUrlState({ ...urlState, ...patch })}`;
 
-  const buckets = useMemo(() => dashboardChartBuckets(loadedQuery.range, loadedAt), [loadedAt, loadedQuery.range]);
   const availableDimensions = useMemo(() => usage === null ? null : usageDimensions({
     usage, upstreams,
     currentUserId: loaderData.currentUserId, t,
@@ -145,25 +112,6 @@ export default function DashboardMonitorUsage({ loaderData }: Route.ComponentPro
   // Recorded search traffic stays visible after the operator turns search off.
   // A failed fetch does not establish that there was no search traffic.
   const showSearch = searchChart === null || searchChart.entries.length > 0 || (searchChart.other?.members.length ?? 0) > 0;
-
-  const changeGroupBy = (next: UsageGroupBy) => {
-    if (next === query.groupBy) return;
-    setQuery(current => ({
-      ...current,
-      ...changeMonitoringGroupBy(current, next, identityContext),
-    }));
-  };
-  const changeRange = (next: UsageRange) => {
-    if (sameDashboardRange(next, query.range)) {
-      void refresh();
-      return;
-    }
-    setQuery(current => ({ ...current, range: next }));
-  };
-  const setFilter = (key: UsageGroupBy, values: string[]) => setQuery(current => ({
-    ...current,
-    ...changeMonitoringFilter(current, key, values, identityContext),
-  }));
 
   return <section className="dashboard-page">
     <PageHeader

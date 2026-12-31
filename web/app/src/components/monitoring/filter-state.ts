@@ -66,7 +66,7 @@ export const changeMonitoringGroupBy = <Filters extends MonitoringIdentityFilter
   context: MonitoringIdentityContext<Group>,
 ): MonitoringIdentityState<Filters, Group> => scopeMonitoringIdentity(
   groupBy,
-  clearGroupedMonitoringFilters(state.filters, groupBy),
+  state.filters,
   context,
 );
 
@@ -86,7 +86,7 @@ export const changeMonitoringFilter = <Filters extends MonitoringIdentityFilters
   if (dimension === 'userId' && !isCurrentUserOnly(values, context.currentUserId)) {
     const groupBy = state.groupBy === 'keyId' ? context.fallbackGroup : state.groupBy;
     return scopeMonitoringIdentity(groupBy, {
-      ...clearGroupedMonitoringFilters(filters, groupBy),
+      ...filters,
       keyId: [],
     }, context);
   }

@@ -3,12 +3,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
 import type { GlobalError } from '../api/client';
-import { dashboardChartBuckets, sameDashboardRange } from '../components/monitoring/dashboard-time';
 import { MonitoringFilterFields, MonitoringGroupByField, type MonitoringDimension } from '../components/monitoring/dimension-controls';
 import { MonitoringDisplayOptionsMenu } from '../components/monitoring/display-options-menu';
-import { changeMonitoringFilter, changeMonitoringGroupBy, scopeMonitoringIdentity } from '../components/monitoring/filter-state';
+import { scopeMonitoringIdentity } from '../components/monitoring/filter-state';
 import { MonitoringTimeRange } from '../components/monitoring/time-range';
-import { useMonitoringPolling } from '../components/monitoring/use-poll';
+import { useMonitoringQuery } from '../components/monitoring/use-poll';
 import { PerformanceChartSection } from '../components/performance/chart';
 import {
   buildPerformanceChartData,
@@ -26,12 +25,10 @@ import {
   performancePercentiles,
   performancePercentileTailOf,
   serializePerformanceUrlState,
-  type PerformanceFilters,
   type PerformanceGroupBy,
   type PerformanceMetric,
   type PerformanceOverviewView,
   type PerformancePercentile,
-  type PerformanceRange,
   type PerformanceTableSort,
   type PerformanceUrlState,
 } from '../components/performance/overview';
@@ -56,7 +53,6 @@ import {
   Panel,
   ResourceListActions,
   useRefresh,
-  useRefreshOnChange,
 } from '@floway-dev/web-ui';
 import { ScrollArea } from '@floway-dev/web-ui/scroll-area';
 import {
@@ -76,6 +72,8 @@ interface LoaderData {
   // render zeroes the page does not know to be true.
   overview: PerformanceOverviewView | null;
   dataset?: PerformanceDataset | undefined;
+  performanceLoader: ReturnType<typeof createPerformanceLoader>;
+  rankingError?: GlobalError | undefined;
   state: PerformanceUrlState;
   regionAvailable: boolean | null;
 }
@@ -87,40 +85,53 @@ type RankingRead = {
   scopeKey: string | undefined;
 };
 
+const loadChart = async (
+  loader: LoaderData['performanceLoader'],
+  query: PerformanceQuery,
+  now: number,
+  regionAvailable: boolean | null,
+  signal?: AbortSignal,
+) => {
+  const bootstrap = useBootstrapStore.getState();
+  const [initial, runtime] = regionAvailable === null
+    ? await Promise.all([loader.load(query, query.groupBy, now), bootstrap.load(signal)])
+    : [];
+  const region = regionAvailable ?? (runtime?.data ? runtime.data.runtime.kind === 'cloudflare' : null);
+  const normalized = region === null
+    ? { state: query, changed: false }
+    : normalizePerformanceDimensionsForRuntime({ ...query, hidden: [] }, region);
+  const { filters, groupBy } = normalized.state;
+  const effective = normalized.changed ? { filters, groupBy, range: query.range } : query;
+  const result = initial && !normalized.changed ? initial : await loader.load(effective, groupBy, now);
+  return { query: effective, region, dataset: result.data, error: result.error ?? runtime?.error ?? null };
+};
+
 export async function clientLoader({ request }: Route.ClientLoaderArgs): Promise<LoaderData> {
-  const user = await requireDashboardUser(request);
+  const currentUserId = String((await requireDashboardUser(request)).id);
   const parsed = parsePerformanceUrlState(new URL(request.url).searchParams);
   const scoped = scopeMonitoringIdentity(parsed.groupBy, parsed.filters, {
-    currentUserId: String(user.id),
+    currentUserId,
     fallbackGroup: 'model',
     userDimensionAvailable: true,
   });
   const loadedAt = Date.now();
-  const requestedState = { ...parsed, ...scoped };
   const performanceLoader = createPerformanceLoader();
-  const [initialOverview, bootstrap] = await Promise.all([
-    performanceLoader.load(requestedState, requestedState.groupBy, loadedAt),
-    useBootstrapStore.getState().load(),
-  ]);
-  const regionAvailable = bootstrap.error ? null : bootstrap.data.runtime.kind === 'cloudflare';
-  const normalization = regionAvailable === null
-    ? { changed: false, state: requestedState }
-    : normalizePerformanceDimensionsForRuntime(requestedState, regionAvailable);
-  const state = {
-    ...normalization.state,
-    breakdown: regionAvailable === null ? normalization.state.breakdown : normalizePerformanceBreakdownForRuntime(normalization.state.breakdown, regionAvailable),
-  };
-  const overview = !normalization.changed
-    ? initialOverview
-    : await performanceLoader.load(normalization.state, normalization.state.groupBy, loadedAt);
+  const requested = { ...parsed, ...scoped };
+  const { query, region, dataset, error } = await loadChart(performanceLoader, requested, loadedAt, null);
+  const breakdown = region === null ? parsed.breakdown : normalizePerformanceBreakdownForRuntime(parsed.breakdown, region);
+  const ranking = dataset && region !== null && breakdown !== query.groupBy
+    ? await performanceLoader.load(query, breakdown, loadedAt, JSON.stringify(dataset.snapshot.scope))
+    : undefined;
   return {
-    currentUserId: String(user.id),
-    error: overview.error ?? bootstrap.error ?? null,
+    currentUserId,
+    performanceLoader,
+    rankingError: ranking?.error,
     loadedAt,
-    overview: overview.data === undefined ? null : performanceOverviewForDisplay(overview.data),
-    dataset: overview.data,
-    regionAvailable,
-    state,
+    error,
+    overview: dataset ? performanceOverviewForDisplay(dataset) : null,
+    dataset,
+    regionAvailable: region,
+    state: { ...parsed, ...query, breakdown, hidden: requested.groupBy === query.groupBy ? parsed.hidden : [] },
   };
 }
 
@@ -131,19 +142,13 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
   const [, setSearchParams] = useSearchParams();
   const rewrite = useEntryRewrite();
   const initialState = loaderData.state;
-  const [performanceLoader] = useState(() => createPerformanceLoader(loaderData.dataset));
+  const { performanceLoader } = loaderData;
   const [regionAvailable, setRegionAvailable] = useState(loaderData.regionAvailable);
-  const [query, setQuery] = useState(() => ({
-    filters: initialState.filters,
-    groupBy: initialState.groupBy,
-    range: initialState.range,
-  }));
   const [metric, setMetric] = useState<PerformanceMetric>(initialState.metric);
   const [percentile, setPercentile] = useState<PerformancePercentile>(initialState.percentile);
   const [breakdownGroup, setBreakdownGroup] = useState<PerformanceGroupBy>(initialState.breakdown);
   const [pendingBreakdown, setPendingBreakdown] = useState<PerformanceGroupBy>();
   const [sort, setSort] = useState<PerformanceTableSort>(initialState.sort);
-  const [hiddenSeries, setHiddenSeries] = useState<Set<string>>(() => new Set(initialState.hidden));
   const [dataset, setDataset] = useState<PerformanceDataset | null>(loaderData.dataset ?? null);
   const overview = useMemo<PerformanceOverviewView | null>(
     () => (dataset === null || dataset === loaderData.dataset
@@ -154,105 +159,65 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
   const scope = dataset?.snapshot.scope;
   const [error, setError] = useState<GlobalError | null>(loaderData.error);
   const [ranking, setRanking] = useState<RankingRead>();
-  const [rankingFailure, setRankingFailure] = useState<RankingRead & { error: GlobalError }>();
+  const [rankingFailure, setRankingFailure] = useState<{
+    dataset: PerformanceDataset | null;
+    dimension: PerformanceGroupBy;
+    error: GlobalError;
+  } | undefined>(() => loaderData.rankingError && { dataset, dimension: breakdownGroup, error: loaderData.rankingError });
+  const scopeKey = scope === undefined ? undefined : JSON.stringify(scope);
+  const visibleRanking = useRef({ breakdownGroup, scopeKey });
+  useEffect(() => {
+    visibleRanking.current = { breakdownGroup, scopeKey };
+  }, [breakdownGroup, scopeKey]);
   const pageWindow = useRef<{ query: PerformanceQuery; requestedAt: number } | undefined>(undefined);
   const locale = useLocale();
   const { foldSmallSeries, mergeModelVariants } = useUserPreferences();
-  const identityContext = {
-    currentUserId: loaderData.currentUserId,
-    fallbackGroup: 'model' as const,
-    userDimensionAvailable: true,
-  };
 
   // A background poll must not clear a failure the operator has not read.
-  const reload = useCallback(async (signal: AbortSignal, { background, requestedAt }: { background: boolean; requestedAt: number }) => {
+  const reload = useCallback(async (query: PerformanceQuery, signal: AbortSignal, { background, requestedAt }: { background: boolean; requestedAt: number }) => {
     if (!background) setError(null);
     const window = { query, requestedAt };
     pageWindow.current = window;
-    const failed = (error?: GlobalError) => {
+    const runtime = useBootstrapStore.getState().runtime;
+    const region = regionAvailable ?? (runtime ? runtime.kind === 'cloudflare' : null);
+    const next = await loadChart(performanceLoader, query, requestedAt, region, signal);
+    if (signal.aborted || !next.dataset || next.region === null) {
       if (pageWindow.current === window) pageWindow.current = undefined;
-      if (error !== undefined) setError(error);
+      if (!signal.aborted) {
+        if (next.query === query) setRegionAvailable(next.region);
+        setError(next.error);
+      }
       return false;
-    };
-    if (regionAvailable !== null) {
-      const result = await performanceLoader.load(query, query.groupBy, requestedAt);
-      if (signal.aborted) return failed();
-      if (result.error) return failed(result.error);
-      setDataset(result.data);
-      return true;
     }
-
-    const cachedRuntime = useBootstrapStore.getState().runtime;
-    let nextRegionAvailable: boolean;
-    let initialOverviewResult: Awaited<ReturnType<typeof performanceLoader.load>> | null = null;
-    if (cachedRuntime === null) {
-      const [overviewResult, bootstrapResult] = await Promise.all([
-        performanceLoader.load(query, query.groupBy, requestedAt),
-        useBootstrapStore.getState().load(signal),
-      ]);
-      if (signal.aborted) return failed();
-      if (bootstrapResult.error) {
-        return failed(overviewResult.error ?? bootstrapResult.error);
+    const visible = visibleRanking.current;
+    const dimension = normalizePerformanceBreakdownForRuntime(visible.breakdownGroup, next.region);
+    const nextScope = JSON.stringify(next.dataset.snapshot.scope);
+    // Do not retain a revoked ranking while waiting for its replacement.
+    if (dimension !== next.query.groupBy && visible.scopeKey === nextScope) {
+      const result = await performanceLoader.load(next.query, dimension, requestedAt, nextScope);
+      if (signal.aborted) return false;
+      if (result.error && visible === visibleRanking.current) {
+        setRankingFailure({ dimension, dataset: next.dataset, error: result.error });
       }
-      nextRegionAvailable = bootstrapResult.data.runtime.kind === 'cloudflare';
-      initialOverviewResult = overviewResult;
-    } else {
-      nextRegionAvailable = cachedRuntime.kind === 'cloudflare';
     }
-    const normalization = normalizePerformanceDimensionsForRuntime({
-      ...query,
-      hidden: [] as string[],
-    }, nextRegionAvailable);
-    const committedQuery = normalization.changed
-      ? {
-          filters: normalization.state.filters,
-          groupBy: normalization.state.groupBy,
-          range: query.range,
-        }
-      : query;
-    const result = !normalization.changed && initialOverviewResult !== null
-      ? initialOverviewResult
-      : await performanceLoader.load(committedQuery, committedQuery.groupBy, requestedAt);
-    if (signal.aborted) return failed();
-    if (result.error) {
-      if (!normalization.changed) {
-        setRegionAvailable(nextRegionAvailable);
-      }
-      return failed(result.error);
+    if (regionAvailable === null) {
+      setRegionAvailable(next.region);
+      setBreakdownGroup(dimension);
     }
-    setRegionAvailable(nextRegionAvailable);
-    setBreakdownGroup(current => normalizePerformanceBreakdownForRuntime(current, nextRegionAvailable));
-    setPendingBreakdown(current => current === undefined ? undefined : normalizePerformanceBreakdownForRuntime(current, nextRegionAvailable));
-    setDataset(result.data);
-    return normalization.changed ? committedQuery : true;
-  }, [query, regionAvailable, performanceLoader]);
+    setDataset(next.dataset);
+    return next.query;
+  }, [regionAvailable, performanceLoader]);
 
-  const onQueryCommit = useCallback((previous: typeof query, next: typeof query) => {
-    if (previous.groupBy !== next.groupBy) setHiddenSeries(new Set());
-  }, []);
-  const { loadedAt, loadedQuery, poll, refresh, refreshing } = useRefreshOnChange(
-    query,
-    loaderData.loadedAt,
-    reload,
-    setQuery,
-    onQueryCommit,
-  );
-
-  const [editingRange, setEditingRange] = useState(false);
-  const refreshingRef = useRef(refreshing);
-  useEffect(() => {
-    refreshingRef.current = refreshing;
-  }, [refreshing]);
-  const pollIfIdle = useCallback(async (options: { background: boolean }) => {
-    if (refreshingRef.current) return;
-    await poll(options);
-  }, [poll]);
-  useMonitoringPolling(pollIfIdle, loadedQuery.range, !editingRange);
+  const {
+    buckets, changeGroupBy, changeRange, hiddenSeries, loadedAt, loadedQuery,
+    refresh, refreshing, setEditingRange, setFilter, setHiddenSeries,
+  } = useMonitoringQuery(loaderData, reload);
 
   const rankingDimension = pendingBreakdown ?? breakdownGroup;
+  const prepared = performanceLoader.get(loadedQuery, rankingDimension, loadedAt, scopeKey);
+  const rankingError = rankingFailure?.dataset === dataset ? rankingFailure : undefined;
   const needsRanking = overview !== null && regionAvailable !== null
-    && (rankingDimension !== loadedQuery.groupBy || pendingBreakdown !== undefined);
-  const scopeKey = scope === undefined ? undefined : JSON.stringify(scope);
+    && (pendingBreakdown !== undefined || (rankingDimension !== loadedQuery.groupBy && rankingError?.dimension !== rankingDimension && prepared?.loadedAt !== loadedAt));
   const rankingReload = useCallback(async (signal: AbortSignal) => {
     if (rankingDimension === loadedQuery.groupBy) {
       setBreakdownGroup(rankingDimension);
@@ -264,7 +229,7 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
     const result = await performanceLoader.load(loadedQuery, rankingDimension, requestedAt, scopeKey);
     if (signal.aborted) return;
     if (result.error) {
-      setRankingFailure({ ...read, error: result.error });
+      setRankingFailure({ dimension: rankingDimension, dataset, error: result.error });
     } else {
       if (performanceLoader.get(loadedQuery, rankingDimension, requestedAt, scopeKey) === undefined) return;
       setRanking(read);
@@ -272,7 +237,7 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
       setBreakdownGroup(rankingDimension);
     }
     setPendingBreakdown(undefined);
-  }, [performanceLoader, loadedQuery, rankingDimension, loadedAt, scopeKey]);
+  }, [performanceLoader, loadedQuery, rankingDimension, loadedAt, scopeKey, dataset]);
   const {
     cancel: cancelRanking, refresh: refreshRanking, refreshInBackground: refreshRankingInBackground,
     backgroundRefreshing: rankingPolling, refreshing: rankingRefreshing,
@@ -295,29 +260,6 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
   // choice carries the address its own view would be read at.
   const addressOf = (patch: Partial<PerformanceUrlState>) => `?${serializePerformanceUrlState({ ...urlState, ...patch })}`;
 
-  // Fluent's single-select reports a click on the already-selected option too;
-  // a fresh filters object for it would refetch and move the chart's bucket
-  // axis under an operator who chose nothing.
-  // https://github.com/microsoft/fluentui/blob/6dee27b023a2d989f032b4adacb2135d336a67fb/packages/react-components/react-combobox/library/src/utils/useSelection.ts#L23-L26
-  const changeGroupBy = (next: PerformanceGroupBy) => {
-    if (next === query.groupBy) return;
-    setQuery(current => ({
-      ...current,
-      ...changeMonitoringGroupBy(current, next, identityContext),
-    }));
-  };
-  const changeRange = (next: PerformanceRange) => {
-    if (sameDashboardRange(next, query.range)) {
-      void refresh();
-      return;
-    }
-    setQuery(current => ({ ...current, range: next }));
-  };
-  const setFilter = (key: keyof PerformanceFilters, value: string[]) => setQuery(current => ({
-    ...current,
-    ...changeMonitoringFilter(current, key, value, identityContext),
-  }));
-  const buckets = useMemo(() => dashboardChartBuckets(loadedQuery.range, loadedAt), [loadedAt, loadedQuery.range]);
   const labels = useMemo(() => overview && performanceLabels(overview, overview.upstreams), [overview]);
   const chartData = useMemo(() => {
     if (overview === null || labels === null || dataset === null) return null;
@@ -370,9 +312,7 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
     }
     return !showRanking && overview !== null ? { rows: overview.rows } : undefined;
   }, [breakdownGroup, dataset, mergeModelVariants, overview, rankingDataset, showRanking]);
-  const rankingError = rankingFailure?.query === loadedQuery && rankingFailure.scopeKey === scopeKey ? rankingFailure : undefined;
-  const rankingBusy = pendingBreakdown !== undefined
-    || (needsRanking && (rankingPolling || rankingRefreshing || (tableView === undefined && rankingError === undefined)));
+  const rankingBusy = pendingBreakdown !== undefined || rankingRefreshing || rankingPolling;
   const summary = overview?.summary;
   const summaryCards = [
     ['requests', formatCount(summary?.requests ?? 0, locale)],
@@ -491,7 +431,7 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
             <ScrollArea axes="horizontal" className="min-w-0 flex-1 -m-0.5" viewportClassName="p-0.5"><TabList aria-label={t('monitoring.performance.breakdown')} selectTabOnFocus={false} selectedValue={activeBreakdown.key} onTabSelect={(_, data) => changeBreakdown(data.value as PerformanceGroupBy)}>
               {availableDimensions.map(({ key }) => <Tab key={key} value={key}>{t(`monitoring.performance.groupBy.${key}`)}</Tab>)}
             </TabList></ScrollArea>
-            {rankingBusy && <Spinner size="tiny" className="flex-none" aria-label={t('monitoring.performance.actions.refreshBreakdown')} />}
+            {(pendingBreakdown !== undefined || rankingRefreshing) && <Spinner size="tiny" className="flex-none" aria-label={t('monitoring.performance.actions.refreshBreakdown')} />}
           </div>
           {rankingError !== undefined && <OutcomeMessageBar action={<Button size="small" appearance="subtle" onClick={() => {
             if (rankingError.dimension === breakdownGroup) void refreshRanking();

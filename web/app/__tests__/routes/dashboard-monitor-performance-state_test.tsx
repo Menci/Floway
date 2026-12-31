@@ -3,7 +3,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { dashboardFixedBucketFrames } from '../../src/components/monitoring/dashboard-time';
-import { buildPerformanceQuery, type PerformanceDataset } from '../../src/components/performance/data';
+import { buildPerformanceQuery, createPerformanceLoader, type PerformanceDataset } from '../../src/components/performance/data';
 import { parsePerformanceUrlState, type PerformanceDisplayRecord, type PerformanceOverviewView } from '../../src/components/performance/overview';
 import { i18n } from '../../src/i18n';
 import DashboardMonitorPerformance from '../../src/routes/dashboard-monitor-performance';
@@ -57,6 +57,7 @@ const overview: PerformanceOverviewView = {
 const renderPage = (search: string, data = overview, dataset?: PerformanceDataset) => {
   primeDefaultSession();
   const state = parsePerformanceUrlState(new URLSearchParams(search));
+  const performanceLoader = createPerformanceLoader(dataset);
   const router = createMemoryRouter([{
     path: '/',
     Component: () => <OutcomeToastProvider><DashboardMonitorPerformance
@@ -66,6 +67,7 @@ const renderPage = (search: string, data = overview, dataset?: PerformanceDatase
         loadedAt,
         overview: data,
         dataset,
+        performanceLoader,
         regionAvailable: true,
         state,
       }}

@@ -3,7 +3,7 @@ import { useMemo, type ReactNode } from 'react';
 
 import { useTranslation } from '../../i18n/translation';
 import type { PerformancePlot, PerformanceChartPointDetails } from './plot';
-import { ChartSection, type ChartSectionOther, type ChartSeries, ChartCalloutTable, chartTickValues, formatAxisDate, formatCalloutTitle, useChartFrame, ChartHost, FluentChartPlot, visibleSeriesData } from '@floway-dev/web-charts';
+import { ChartSection, type ChartSectionOther, type ChartSeries, ChartCalloutTable, chartTickCount, chartTickValues, formatAxisDate, formatCalloutTitle, useChartFrame, ChartHost, FluentChartPlot, visibleSeriesData } from '@floway-dev/web-charts';
 import { useLocale } from '@floway-dev/web-i18n';
 import { formatDuration, formatTokenRate } from '@floway-dev/web-lib';
 import { makeStyles } from '@floway-dev/web-winui';
@@ -92,7 +92,22 @@ function PerformanceChart({ chart, hidden }: { chart: PerformancePlot; hidden: S
 
   return <ChartHost className={chartStyles.root} emptyText={t('monitoring.performance.empty')} hasData={Boolean(visibleData.lineChartData?.length)}>
     {({ element, size }) => <FluentChartPlot data={visibleData} element={element} end={chart.buckets.at(-1)!.date.getTime()} form="line" margins={chartMargins} renderCallout={pointerCallout} size={size} start={chart.buckets[0]!.date.getTime()}>
-      <LineChart styles={chartRootStyles} customDateTimeFormatter={formatAxisDate} data={visibleData} enablePerfOptimization height={size.height} hideLegend margins={chartMargins} onRenderCalloutPerStack={focusCallout} tickValues={chartTickValues(chart.buckets).map(bucket => bucket.date)} width={size.width} xAxistickSize={-Math.max(0, size.height - chartMargins.top - chartMargins.bottom)} yAxisTickFormat={(value: number) => labelledOnLogAxis(value) ? formatter(value) : ''} {...yRange} yScaleType="log" />
+      <LineChart
+        styles={chartRootStyles}
+        customDateTimeFormatter={formatAxisDate}
+        data={visibleData}
+        enablePerfOptimization
+        height={size.height}
+        hideLegend
+        margins={chartMargins}
+        onRenderCalloutPerStack={focusCallout}
+        tickValues={chartTickValues(chart.buckets, chartTickCount(size.width - chartMargins.left - chartMargins.right)).map(bucket => bucket.date)}
+        width={size.width}
+        xAxistickSize={-Math.max(0, size.height - chartMargins.top - chartMargins.bottom)}
+        yAxisTickFormat={(value: number) => labelledOnLogAxis(value) ? formatter(value) : ''}
+        {...yRange}
+        yScaleType="log"
+      />
     </FluentChartPlot>}
   </ChartHost>;
 }

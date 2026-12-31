@@ -39,6 +39,19 @@ describe('where the performance page reads upstream names from', () => {
     expect(data.error).toBeNull();
   });
 
+  it('loads the requested breakdown before committing a direct link and reuses its chart window', async () => {
+    useAuthStore.getState().primeFromLogin({ token: 'operator-session', user: testSessionUser({ id: 2, username: 'operator', isAdmin: false }) });
+    const fetch = vi.fn(gatewayForOperator);
+    vi.stubGlobal('fetch', fetch);
+    const request = new Request('http://localhost/dashboard/monitor/performance?tab=upstream');
+    const data = await clientLoader({ request } as never);
+    const requests = fetch.mock.calls.map(([input]) => new URL(String(input), 'http://localhost'))
+      .filter(url => url.pathname === '/api/performance/overview');
+    expect(requests.map(url => url.searchParams.get('dimension'))).toEqual(['model', 'upstream']);
+    const scope = JSON.stringify(data.dataset!.snapshot.scope);
+    expect(data.performanceLoader.get(data.state, 'upstream', data.loadedAt, scope)?.loadedAt).toBe(data.loadedAt);
+  });
+
   it('re-reads a Node overview after removing stale Region URL state', async () => {
     useAuthStore.getState().primeFromLogin({ token: 'operator-session', user: testSessionUser({ id: 2, username: 'operator', isAdmin: false }) });
     const fetch = vi.fn(gatewayForOperator);
