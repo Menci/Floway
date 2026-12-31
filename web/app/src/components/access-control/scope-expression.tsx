@@ -1,5 +1,5 @@
 import { CubeRegular, MoreHorizontal16Regular, PeopleRegular, PersonRegular, TextAsteriskRegular } from '@fluentui/react-icons';
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ComponentProps, ReactNode, Ref, RefObject } from 'react';
 
 import type { ControlPlaneModel, PermissionsGroup, PermissionsUser, UpstreamOption } from '../../api/types';
@@ -79,31 +79,18 @@ export function ScopeExpression({ className, data, framed = false, onChange, onN
   const { t } = useTranslation();
   const expressionRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const [editingPart, setActive] = useState<Part | null>(null);
-  const active = readOnly ? null : editingPart;
-  const [query, setQuery] = useState('');
-  const [dirty, setDirty] = useState(false);
+  const [draft, setDraft] = useState<{ part: Part; query: string; dirty: boolean } | null>(null);
   const [pendingKind, setPendingKind] = useState<ScopeKind | null>(null);
-  const editRevision = useRef(0);
-  const activePartRef = useRef<Part | null>(null);
   const keyboardNavigatedRef = useRef(false);
-  // A deferred blur must not commit after replacement or a read-only transition.
-  useEffect(() => () => { editRevision.current++; activePartRef.current = null; keyboardNavigatedRef.current = false; }, [readOnly]);
-  if (readOnly && editingPart !== null) {
-    setActive(null);
-    setQuery('');
-    setDirty(false);
-  }
+  if (readOnly && draft) setDraft(null);
+  const active = draft?.part ?? null;
+  const query = draft?.query ?? '';
   const kind = (purpose === 'scope' ? pendingKind : null) ?? scopeKind(value);
   const interactive = !readOnly || onNavigate !== undefined;
 
-  const resetInput = (nextActive: Part | null, nextQuery = '') => {
-    editRevision.current++;
-    activePartRef.current = nextActive;
+  const resetInput = (part: Part | null, query = '') => {
     keyboardNavigatedRef.current = false;
-    setActive(nextActive);
-    setQuery(nextQuery);
-    setDirty(false);
+    setDraft(part && { part, query, dirty: false });
   };
   const closeInput = () => {
     resetInput(null);
@@ -127,13 +114,9 @@ export function ScopeExpression({ className, data, framed = false, onChange, onN
     if (nextKind !== scopeKind(value) || purpose === 'filter') {
       onChange?.(collectionScope(nextKind));
     }
-    if (!advance || nextKind === 'self') {
-      setPendingKind(null);
-      resetInput(null);
-      return;
-    }
-    setPendingKind(nextKind);
-    resetInput('instance');
+    const next = advance && nextKind !== 'self' ? nextKind : null;
+    setPendingKind(next);
+    resetInput(next && 'instance');
   };
   const commitInstance = (id: string, advance = true) => {
     if (kind === 'upstream') {
@@ -141,22 +124,15 @@ export function ScopeExpression({ className, data, framed = false, onChange, onN
         ? { ...value, upstreamId: id }
         : { kind: 'upstream' as const, upstreamId: id };
       onChange?.(next);
-      setPendingKind(null);
-      if (advance) resetInput('model');
-      else resetInput(null);
-      return;
-    }
-    if (kind === 'user') onChange?.({ kind: 'user', userId: Number(id) });
-    if (kind === 'group') onChange?.({ kind: 'group', groupId: Number(id) });
+    } else if (kind === 'user') onChange?.({ kind: 'user', userId: Number(id) });
+    else if (kind === 'group') onChange?.({ kind: 'group', groupId: Number(id) });
     setPendingKind(null);
-    closeInput();
+    resetInput(kind === 'upstream' && advance ? 'model' : null);
   };
   const commitModel = (option: string) => {
     if (!hasUpstreamInstance(value)) return;
-    const [patternKind, pattern] = option.startsWith('regex:')
-      ? ['regex', option.slice(6)] as const
-      : ['exact', option.slice(6)] as const;
-    onChange?.({ kind: 'upstreamModel', upstreamId: value.upstreamId, model: { kind: patternKind, value: pattern } });
+    const model = { kind: option.startsWith('regex:') ? 'regex' : 'exact', value: option.slice(6) } as const;
+    onChange?.({ kind: 'upstreamModel', upstreamId: value.upstreamId, model });
     closeInput();
   };
   const commitOption = (part: Part, option: string, advance = true) => {
@@ -170,19 +146,13 @@ export function ScopeExpression({ className, data, framed = false, onChange, onN
   );
   const defaultOption = options.find(option => option.matched) ?? null;
   const commitBlur = () => {
-    if (!dirty || active === null) {
-      closeInput();
-      return;
-    }
-    const trimmed = query.trim();
-    if (!trimmed || defaultOption === null || defaultOption.value === currentOptionValue(active, kind, value)) {
-      closeInput();
-      return;
-    }
-    commitOption(active, defaultOption.value, false);
+    if (draft?.dirty && query.trim() && defaultOption && defaultOption.value !== currentOptionValue(active, kind, value)) {
+      commitOption(draft.part, defaultOption.value, false);
+    } else closeInput();
   };
-  const onInputBlur = (part: Part, event: Parameters<NonNullable<ComponentProps<typeof InlineCombobox>['onBlur']>>[0]) => {
-    if (activePartRef.current !== part) return;
+  const onInputBlur: NonNullable<ComponentProps<typeof InlineCombobox>['onBlur']> = event => {
+    const input = inputRef.current;
+    if (!input || input !== event.target) return;
     const next = event.relatedTarget;
     // A submit click reads the parent's scope after focus leaves this editor.
     // Internal focus and option selection must still be able to replace a draft.
@@ -191,9 +161,9 @@ export function ScopeExpression({ className, data, framed = false, onChange, onN
       commitBlur();
       return;
     }
-    const revision = editRevision.current;
+    // A replaced editor, even for the same segment, must not commit its predecessor's draft.
     window.setTimeout(() => {
-      if (editRevision.current === revision && activePartRef.current === part) commitBlur();
+      if (inputRef.current === input) commitBlur();
     });
   };
 
@@ -204,15 +174,15 @@ export function ScopeExpression({ className, data, framed = false, onChange, onN
     else closeInput();
   };
   const input = active === null ? null : <PartInput
-    ariaLabel={t(`permissions.scope.${active === 'kind' ? 'kind' : active === 'instance' ? 'instance' : 'model'}`)}
+    ariaLabel={t(`permissions.scope.${active}`)}
     emptyMessage={t('permissions.scope.noMatches')}
     inputRef={inputRef}
     name={`scope-${active}`}
-    onBlur={event => onInputBlur(active, event)}
+    onBlur={onInputBlur}
     onChange={next => {
       keyboardNavigatedRef.current = false;
-      setDirty(true);
-      setQuery(active === 'model' && purpose === 'scope' ? next.replace(/^\//, '').replace(/\/$/, '') : next);
+      const query = active === 'model' && purpose === 'scope' ? next.replace(/^\//, '').replace(/\/$/, '') : next;
+      setDraft({ part: active, query, dirty: true });
     }}
     onSelect={option => commitOption(active, option)}
     options={options}
@@ -234,47 +204,59 @@ export function ScopeExpression({ className, data, framed = false, onChange, onN
         : null;
   const discardSegment = (part: Part, reason: 'remove' | 'backspace') => {
     setPendingKind(null);
-    if (part === 'model') {
-      const next = value?.kind === 'upstreamModel' ? { kind: 'upstream' as const, upstreamId: value.upstreamId } : value;
-      resetInput('instance', partValue('instance', kind, next, data, t));
-      if (next !== value) onChange?.(next);
-      inputRef.current?.focus();
-    } else if (part === 'instance') {
-      const next = hasInstance ? collectionScope(kind) : value;
-      resetInput('kind', partValue('kind', kind, next, data, t));
-      if (next !== value) onChange?.(next);
-      inputRef.current?.focus();
-    } else {
+    if (part === 'kind') {
       resetInput(reason === 'backspace' ? 'kind' : null);
       if (value !== null) onChange?.(null);
+      return;
     }
+    const previous = part === 'model' ? 'instance' : 'kind';
+    const next = part === 'model'
+      ? value?.kind === 'upstreamModel' ? { kind: 'upstream' as const, upstreamId: value.upstreamId } : value
+      : hasInstance ? collectionScope(kind) : value;
+    resetInput(previous, partValue(previous, kind, next, data, t));
+    if (next !== value) onChange?.(next);
+    inputRef.current?.focus();
   };
   const removeLast = () => {
     if (deepestPart !== null) discardSegment(deepestPart, 'remove');
   };
+  const segment = (part: Part, empty: boolean) => ({
+    part,
+    input,
+    interactive,
+    keyboardNavigatedRef,
+    active: active === part,
+    dirty: draft?.dirty === true,
+    onActivate: () => activate(part),
+    onBackspace: editable && empty ? () => discardSegment(part, 'backspace') : undefined,
+    onCancel: closeInput,
+    onEnter: commitEnter,
+  });
 
   const expression = <div aria-label={interactive ? t('permissions.fields.scope') : undefined} className={mergeClasses('floway-scope-expression', !framed && className)} ref={expressionRef} role={interactive ? 'group' : undefined}
     onMouseDown={event => {
       if (onNavigate) event.preventDefault();
     }}
   >
-    <Segment active={active === 'kind'} dirty={dirty} input={input} interactive={interactive} keyboardNavigatedRef={keyboardNavigatedRef} onActivate={() => activate('kind')} onBackspace={editable && active === 'kind' && query === '' && value !== null ? () => discardSegment('kind', 'backspace') : undefined} onCancel={closeInput} onEnter={commitEnter} part="kind">{kind === null
+    <Segment {...segment('kind', active === 'kind' && query === '' && value !== null)}>{kind === null
       ? !readOnly && <AppendTrigger label={t('permissions.scope.kind')} />
       : <PartToken className="floway-scope-expression-kind">{kindLabel(kind, t)}</PartToken>}
     </Segment>
 
-    {showInstance && <Segment active={active === 'instance'} dirty={dirty} input={input} interactive={interactive} keyboardNavigatedRef={keyboardNavigatedRef} onActivate={() => activate('instance')} onBackspace={editable && (active === 'instance' ? query === '' : !hasInstance) ? () => discardSegment('instance', 'backspace') : undefined} onCancel={closeInput} onEnter={commitEnter} part="instance">{hasInstance
+    {showInstance && <Segment {...segment('instance', active === 'instance' ? query === '' : !hasInstance)}>{hasInstance
       ? <InstancePart data={data} kind={kind} t={t} value={value} />
       : <AppendTrigger label={t('permissions.scope.instance')} />}
     </Segment>}
 
-    {showModel && <Segment active={active === 'model'} dirty={dirty} input={input} interactive={interactive} keyboardNavigatedRef={keyboardNavigatedRef} onActivate={() => activate('model')} onBackspace={editable && (active === 'model' ? query === '' : value.kind !== 'upstreamModel') ? () => discardSegment('model', 'backspace') : undefined} onCancel={closeInput} onEnter={commitEnter} part="model">{value.kind === 'upstreamModel'
+    {showModel && <Segment {...segment('model', active === 'model' ? query === '' : value.kind !== 'upstreamModel')}>{value.kind === 'upstreamModel'
       ? <ModelPart scope={value} />
       : <AppendTrigger label={t('permissions.scope.model')} />}
     </Segment>}
   </div>;
   return framed ? <ScopeEditorSurface className={className} expressionRef={expressionRef} onActivate={() => activate(lastPart)} onRemove={kind === null ? undefined : removeLast} readOnly={readOnly}>{expression}</ScopeEditorSurface> : expression;
 }
+
+const NAVIGATION_KEYS = new Set(['ArrowDown', 'ArrowUp', 'Home', 'End', 'PageDown', 'PageUp']);
 
 function Segment({ active, children, dirty, input, interactive, keyboardNavigatedRef, onActivate, onBackspace, onCancel, onEnter, part }: {
   active: boolean;
@@ -298,34 +280,25 @@ function Segment({ active, children, dirty, input, interactive, keyboardNavigate
     }
   }, [active]);
   return <SegmentContext value={{ onActivate, readOnly: active || !interactive, triggerRef }}><span className="floway-scope-expression-segment" data-scope-part={part} onKeyDownCapture={event => {
-    if (active && !event.nativeEvent.isComposing) {
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End' || event.key === 'PageDown' || event.key === 'PageUp') {
-        keyboardNavigatedRef.current = true;
-        return;
-      }
-      if (event.key === 'Enter' && !event.altKey && !event.ctrlKey && !event.metaKey) {
-        const navigatedOption = keyboardNavigatedRef.current
-          && event.target instanceof HTMLElement
-          && Boolean(event.target.getAttribute('aria-activedescendant'));
-        if (!navigatedOption) {
-          event.preventDefault();
-          event.stopPropagation();
-          onEnter();
-          return;
-        }
-      }
-    }
-    if (active && event.key === 'Escape' && !event.nativeEvent.isComposing) {
-      event.preventDefault();
-      event.stopPropagation();
+    if (event.nativeEvent.isComposing) return;
+    const modified = event.altKey || event.ctrlKey || event.metaKey;
+    const key = event.key;
+    let handle: (() => void) | undefined;
+    if (active && NAVIGATION_KEYS.has(key)) {
+      keyboardNavigatedRef.current = true;
+    } else if (active && key === 'Escape') {
       restoreFocus.current = true;
-      onCancel();
-    } else if (onBackspace && event.key === 'Backspace' && !event.nativeEvent.isComposing
-      && !event.altKey && !event.ctrlKey && !event.metaKey) {
-      event.preventDefault();
-      event.stopPropagation();
-      onBackspace();
+      handle = onCancel;
+    } else if (!modified && key === 'Backspace') {
+      handle = onBackspace;
+    } else if (active && !modified && key === 'Enter') {
+      if (keyboardNavigatedRef.current && event.target instanceof HTMLElement && event.target.getAttribute('aria-activedescendant')) return;
+      handle = onEnter;
     }
+    if (!handle) return;
+    event.preventDefault();
+    event.stopPropagation();
+    handle();
   }}><Slash onActivate={interactive ? onActivate : undefined} />{active
       ? <span className="floway-scope-expression-part-editor" data-pristine={!dirty ? true : undefined}>
           {!dirty && <span aria-hidden className="floway-scope-expression-part-preview" inert>{children}</span>}
