@@ -160,6 +160,45 @@ describe('rerank response translation', () => {
     }
   });
 
+  test('preserves option validation order ahead of query and document validation when multiple inputs are invalid', () => {
+    expect(() => parseRerankRequest('jina-v1', {
+      model: 'm',
+      query: { text: 't' },
+      documents: [{ text: 'a' }, { image: 'b' }],
+      return_documents: '',
+    })).toThrow('return_documents must be a boolean');
+
+    expect(() => parseRerankRequest('voyage-v1', {
+      model: 'm',
+      query: { text: 't' },
+      documents: [{ text: 'a' }, { image: 'b' }],
+      return_documents: null,
+    })).toThrow('return_documents must be a boolean');
+
+    expect(() => parseRerankRequest('voyage-v1', {
+      model: 'm',
+      query: { text: 't' },
+      documents: [{ text: 'a' }, { image: 'b' }],
+      truncation: null,
+    })).toThrow('truncation must be a boolean');
+
+    expect(() => parseRerankRequest('cohere-v1', {
+      model: 'm',
+      query: 123,
+      documents: [],
+      rank_fields: [],
+      top_n: 0,
+    })).toThrow('rank_fields must be a non-empty array of strings');
+
+    expect(() => parseRerankResponse('cohere-v2', {
+      results: [],
+      meta: {
+        billed_units: { search_units: -1 },
+        tokens: { input_tokens: 'bad' },
+      },
+    })).toThrow('meta.tokens.input_tokens must be a finite number');
+  });
+
   test('renders source-specific result containers and reconstructs requested documents', () => {
     const request = parseRerankRequest('voyage-v1', {
       model: 'public', query: 'query', documents: ['one', 'two'], return_documents: true,

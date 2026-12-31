@@ -25,6 +25,7 @@ import type { DecisionProtocol } from '@floway-dev/protocols/decision';
 // https://developers.openai.com/api/reference/resources/decisions/methods/create
 // https://docs.typesafe.ai/images
 // https://aistudio.google.com/docs/decisions-api#input
+// https://aistudio.google.com/docs/decisions-api#request
 interface DecisionTextPart {
   type: 'text';
   text: string;
@@ -97,10 +98,12 @@ export interface CanonicalDecisionRequest {
   raw?: Record<string, unknown>;
   state: DecisionState;
   questions: readonly DecisionQuestion[];
+  // System One asset references inside criteria or structured instructions cannot be lifted to cross-dialect targets.
   // https://docs.typesafe.ai/images
   uncarriedAssetReferences?: readonly { question: string; reference: string }[];
 }
 
+// Probabilities preserve raw JSON number tokens so digits like 1.0 or out-of-double values round-trip verbatim.
 interface DecisionNoulAnswer {
   type: 'noul';
   name: string;
@@ -182,6 +185,7 @@ const rejectUnknownTopLevel = (body: Record<string, unknown>, allowed: ReadonlyS
 // https://developers.openai.com/api/reference/resources/decisions/methods/create
 // https://docs.typesafe.ai/primitives/score
 // https://aistudio.google.com/docs/decisions-api#limits
+// OpenAI's stricter 2-255 choices and 2-10 levels bounds are applied to System One as well.
 const CHOICE_MIN = 2;
 const CHOICE_MAX = 255;
 const SCORE_MIN = 2;
@@ -222,6 +226,7 @@ const buildSystemOneAssetIndex = (assets: unknown): SystemOneAssetIndex => {
   return { byRef, keysLongestFirst: [...byRef.keys()].sort((a, b) => b.length - a.length) };
 };
 
+// Whole values match first; in longer strings, references resolve left-to-right with longest-key tie-breaking.
 // https://docs.typesafe.ai/images#references
 const scanSystemOneString = (
   text: string,
@@ -269,6 +274,7 @@ const walkAssetImages = (value: unknown, index: SystemOneAssetIndex, visit: (ref
   else if (isJsonObject(value)) for (const item of Object.values(value)) walkAssetImages(item, index, visit);
 };
 
+// Emit jpeg rather than jpg so both TypeSafe and Microsoft Foundry (Microsoft-Decision-1.1) accept JPEG assets.
 // https://api.typesafe.ai/openapi.json
 // https://techcommunity.microsoft.com/blog/azure-ai-foundry-blog/introducing-microsoft-decision-1-1-build-faster-more-efficient-ai-applications-w/4573877
 const systemOneAsset = (part: DecisionMediaPart, index: number): { readonly format: 'png' | 'jpeg'; readonly dataBase64: TextValue } | string => {
@@ -353,7 +359,10 @@ const parseSystemOneRequest = (value: Record<string, unknown>): CanonicalDecisio
     const images: DecisionMediaPart[] = [];
     const seen = new Set<string>();
     walkAssetImages(value.state, assetIndex, (ref, img) => {
-      if (!seen.has(ref)) { seen.add(ref); images.push(img); }
+      if (!seen.has(ref)) {
+        seen.add(ref);
+        images.push(img);
+      }
     });
     state = { kind: 'json', value: value.state, ...(images.length === 0 ? {} : { images }) };
   } else {
@@ -415,7 +424,9 @@ const parseSystemOneRequest = (value: Record<string, unknown>): CanonicalDecisio
 
   const uncarried = questions.flatMap(q => {
     const found = new Set<string>();
-    const walk = (v: unknown): void => walkAssetImages(v, assetIndex, ref => { found.add(ref); });
+    const walk = (v: unknown): void => walkAssetImages(v, assetIndex, ref => {
+      found.add(ref);
+    });
     if (q.instructions?.kind === 'json') walk(q.instructions.value);
     if (q.type === 'noul') {
       walk(q.criteria?.true);
@@ -423,7 +434,10 @@ const parseSystemOneRequest = (value: Record<string, unknown>): CanonicalDecisio
     } else if (q.type === 'choice') {
       for (const opt of q.options) walk(opt.description);
     } else {
-      for (const lvl of q.levels) { walk(lvl.label); walk(lvl.description); }
+      for (const lvl of q.levels) {
+        walk(lvl.label);
+        walk(lvl.description);
+      }
     }
     return [...found].map(reference => ({ question: q.name, reference }));
   });
@@ -516,6 +530,7 @@ export const parseSystemOneMultipartRequest = async (
       : await readLazyBase64PrefixBytes(image.file.lazyBase64, PNG_SIGNATURE.length, fileStore);
     const format = detectSystemOneImageFormat(header);
     if (format === undefined) throw new Error(`System One multipart part ${JSON.stringify(entry.part)} must be a PNG or JPEG image`);
+    // Per TypeSafe's contract, `part` takes precedence over `data_base64`.
     normalizedAssets.push([ref, { type: 'image', format, data_base64: image.kind === 'eager' ? encodeBase64(image.bytes) : image.file.lazyBase64 }]);
   }
   for (const name of imageParts.keys()) {
@@ -583,6 +598,8 @@ const geminiTextBlock = (block: unknown, field: string): string => {
   return block.text;
 };
 
+// Gemini Decisions concatenates adjacent text blocks without a separator.
+// https://aistudio.google.com/docs/decisions-api#input
 const geminiInputState = (input: unknown): DecisionState => {
   if (typeof input === 'string') {
     if (input === '') throw new Error('input must not be empty');
@@ -628,6 +645,8 @@ const parseGeminiDecisionsRequest = (value: Record<string, unknown>): CanonicalD
   const questions: DecisionQuestion[] = Object.entries(value.questions).map(([name, entry]) => {
     if (!GEMINI_KEY.test(name)) throw new Error(`questions key ${JSON.stringify(name)} must be 1-64 characters of A-Z, a-z, 0-9, _ or -`);
     if (!isJsonObject(entry)) throw new Error(`questions.${name} must be an object`);
+    // Instructions are text only; at least one block is required.
+    // https://aistudio.google.com/api-reference/decisions#Resource:Question
     const instRaw = entry.instructions;
     const instField = `questions.${name}.instructions`;
     if (instRaw == null) throw new Error(`${instField} is required`);
@@ -657,6 +676,8 @@ const parseGeminiDecisionsRequest = (value: Record<string, unknown>): CanonicalD
       const options = Object.entries(entry.criteria).map(([key, desc]): DecisionChoiceOption => {
         if (!isGeminiOptionKey(key)) throw new Error(`${cf} key ${JSON.stringify(key)} is not a Gemini option ID`);
         if (typeof desc !== 'string') throw new Error(`${cf}.${key} must be a string`);
+        // An empty description indicates that the option ID explains itself.
+        // https://aistudio.google.com/docs/decisions-api#choice
         return desc === '' ? { value: key } : { value: key, description: desc };
       });
       return { type: 'choice', name, instructions, options: bounded(options, cf, CHOICE_MIN, CHOICE_MAX) };
@@ -686,6 +707,8 @@ export const parseDecisionRequest = (protocol: DecisionProtocol, value: unknown)
 const levelEntry = (level: DecisionScoreLevel): DecisionDescription =>
   level.description === undefined ? level.label : { label: level.label, description: level.description };
 
+// Gemini Decisions passes structured JSON as serialized text so inner keys are not read as content blocks.
+// https://aistudio.google.com/docs/decisions-api#structured-data
 const geminiText = (entry: DecisionEntry): string =>
   typeof entry === 'string' ? entry : JSON.stringify(entry);
 
@@ -846,6 +869,7 @@ export const serializeDecisionRequest = (protocol: DecisionProtocol, model: stri
     return { model, state: stateValue, questions, ...(Object.keys(assets).length === 0 ? {} : { assets }) };
   }
   case 'openai-decisions': {
+    // https://developers.openai.com/api/docs/guides/decisions
     const instVal = (inst: DecisionInstructions): unknown =>
       inst.kind === 'text' ? inst.value : inst.kind === 'json' ? JSON.stringify(inst.value) : openAIContentParts(inst.parts);
     const { state } = request;
@@ -921,6 +945,7 @@ export const serializeDecisionRequest = (protocol: DecisionProtocol, model: stri
   }
 };
 
+// Object.fromEntries defines own properties so keys like __proto__ do not invoke the inherited setter.
 const requiredNumberRecord = (value: unknown, field: string): Record<string, MaybeRaw<number>> => {
   if (!isJsonObject(value)) throw new Error(`${field} must be an object`);
   return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, parseJsonNumber(v, `${field}.${k}`)]));
@@ -929,6 +954,7 @@ const requiredNumberRecord = (value: unknown, field: string): Record<string, May
 const legendEntry = (legend: Record<string, DecisionEntry> | undefined, level: string): DecisionEntry | undefined =>
   legend !== undefined && Object.hasOwn(legend, level) ? legend[level] : undefined;
 
+// https://aistudio.google.com/api-reference/decisions#Resource:Answer
 const mapKeyedAnswer = (name: string, value: unknown, gemini: boolean): DecisionAnswer => {
   if (!isJsonObject(value)) throw new Error(`answers.${name} must be an object`);
   if (value.type === 'noul') {
@@ -962,6 +988,8 @@ const mapKeyedAnswer = (name: string, value: unknown, gemini: boolean): Decision
 };
 
 export const parseDecisionResponse = (protocol: DecisionProtocol, body: Record<string, unknown>): CanonicalDecisionResponse => {
+  // https://developers.openai.com/api/reference/resources/decisions/methods/create
+  // https://aistudio.google.com/api-reference/decisions#Resource:CreateDecisionResponse
   const rawUsage = isJsonObject(body.usage) ? body.usage : undefined;
   let usage: DecisionUsage = {};
   if (rawUsage !== undefined) {
@@ -1038,6 +1066,7 @@ export const parseDecisionResponse = (protocol: DecisionProtocol, body: Record<s
     }
     if (entry.type === 'score') {
       if (!Array.isArray(entry.probabilities)) throw new Error(`${probField} must be an array`);
+      // Derive a legend from OpenAI's inline level labels so System One and Gemini targets receive level names.
       const legend: Record<string, string> = {};
       const probabilities = entry.probabilities.map((p, pi) => {
         if (!isJsonObject(p)) throw new Error(`${probField}[${pi}] must be an object`);
@@ -1061,6 +1090,7 @@ export const parseDecisionResponse = (protocol: DecisionProtocol, body: Record<s
   return { raw: body, ...(typeof body.model === 'string' ? { model: body.model } : {}), answers, usage };
 };
 
+// Exact decimal complement avoids IEEE-754 drift such as 1 - 0.07 = 0.9299999999999999.
 const decimalComplement = (probability: number): number => {
   if (probability <= 0) return 1;
   if (probability >= 1) return 1 - probability;
@@ -1138,6 +1168,7 @@ export const renderDecisionResponse = (protocol: DecisionProtocol, response: Can
     if (a.type === 'refusal') throw new Error(`answers.${a.name} is a refusal, which ${dialect} cannot express`);
     if (a.type === 'noul') {
       if (!gemini) return [a.name, { type: 'noul', noul: a.noul }];
+      // https://aistudio.google.com/docs/decisions-api#confidence
       const noul = typeof a.noul === 'number' ? a.noul : Number(a.noul.rawJSON);
       return [a.name, { type: 'noul', noul: a.noul, confidence: Math.max(noul, decimalComplement(noul)) }];
     }

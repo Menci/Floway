@@ -48,20 +48,26 @@ export interface ParsedRerankRequest {
 }
 
 const requiredString = (value: unknown, field: string): string => {
-  if (typeof value !== 'string' || value.length === 0) throw new Error(`${field} must be a non-empty string`);
+  if (typeof value !== 'string' || value.length === 0) {
+    throw new Error(`${field} must be a non-empty string`);
+  }
   return value;
 };
 
 const optionalBoolean = (value: unknown, field: string, nullable = false): boolean | undefined => {
   if (value === undefined || (nullable && value === null)) return undefined;
-  if (typeof value !== 'boolean') throw new Error(`${field} must be a boolean`);
+  if (typeof value !== 'boolean') {
+    throw new Error(`${field} must be a boolean`);
+  }
   return value;
 };
 
 const optionalPositiveInteger = (value: unknown, field: string, nullable = false): number | undefined => {
   if (value === undefined || (nullable && value === null)) return undefined;
   const parsed = readSafeJsonInteger(value);
-  if (parsed === undefined || parsed < 1) throw new Error(`${field} must be a positive integer`);
+  if (parsed === undefined || parsed < 1) {
+    throw new Error(`${field} must be a positive integer`);
+  }
   return parsed;
 };
 
@@ -81,13 +87,17 @@ const jinaInput = (value: unknown, field: string, keys: readonly ('text' | 'imag
 };
 
 const mapDocuments = <T>(value: unknown, map: (item: unknown, index: number) => T): T[] => {
-  if (!Array.isArray(value) || value.length === 0) throw new Error('documents must be a non-empty array');
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new Error('documents must be a non-empty array');
+  }
   return value.map(map);
 };
 
 const rejectFields = (body: Record<string, unknown>, protocol: RerankSourceProtocol, fields: readonly string[]): void => {
   const unsupported = fields.filter(field => body[field] !== undefined);
-  if (unsupported.length > 0) throw new Error(`${protocol} does not support ${unsupported.join(', ')}`);
+  if (unsupported.length > 0) {
+    throw new Error(`${protocol} does not support ${unsupported.join(', ')}`);
+  }
 };
 
 export const parseRerankRequest = (protocol: RerankSourceProtocol, value: unknown): ParsedRerankRequest => {
@@ -97,8 +107,8 @@ export const parseRerankRequest = (protocol: RerankSourceProtocol, value: unknow
   switch (protocol) {
   case 'cohere-v1': {
     rejectFields(value, protocol, ['max_tokens_per_doc', 'priority', 'top_k']);
-    const topN = optionalPositiveInteger(value.top_n, 'top_n');
     const rankFields = value.rank_fields === undefined ? undefined : stringArray(value.rank_fields, 'rank_fields');
+    const topN = optionalPositiveInteger(value.top_n, 'top_n');
     const returnDocuments = optionalBoolean(value.return_documents, 'return_documents');
     const maxChunksPerDocument = optionalPositiveInteger(value.max_chunks_per_doc, 'max_chunks_per_doc');
     return {
@@ -143,7 +153,10 @@ export const parseRerankRequest = (protocol: RerankSourceProtocol, value: unknow
   }
   case 'jina-v1': {
     rejectFields(value, protocol, ['top_k', 'rank_fields', 'max_chunks_per_doc', 'max_tokens_per_doc', 'priority']);
-    // Jina returns documents unless explicitly disabled. https://api.jina.ai/openapi.json
+    // Jina returns documents unless explicitly disabled. Its live OpenAPI is
+    // the authority for the model-discriminated text and multimodal inputs:
+    // https://api.jina.ai/openapi.json
+    const returnDocuments = optionalBoolean(value.return_documents, 'return_documents', true) ?? true;
     const topN = optionalPositiveInteger(value.top_n, 'top_n', true);
     const truncation = optionalBoolean(value.truncation, 'truncation', true);
     const maxDocumentLength = optionalPositiveInteger(value.max_doc_length, 'max_doc_length');
@@ -155,7 +168,7 @@ export const parseRerankRequest = (protocol: RerankSourceProtocol, value: unknow
         query: jinaInput(value.query, 'query', ['image']),
         documents: mapDocuments(value.documents, (doc, i) => jinaInput(doc, `documents[${i}]`, ['text', 'image'])),
         ...(topN === undefined ? {} : { topN }),
-        returnDocuments: optionalBoolean(value.return_documents, 'return_documents', true) ?? true,
+        returnDocuments,
         ...(truncation === undefined ? {} : { truncation }),
         ...(maxDocumentLength === undefined ? {} : { maxDocumentLength }),
         ...(returnEmbeddings === undefined ? {} : { returnEmbeddings }),
@@ -164,7 +177,10 @@ export const parseRerankRequest = (protocol: RerankSourceProtocol, value: unknow
   }
   case 'voyage-v1': {
     rejectFields(value, protocol, ['top_n', 'rank_fields', 'max_chunks_per_doc', 'max_tokens_per_doc', 'priority', 'max_doc_length', 'return_embeddings']);
-    // Voyage REST defaults return_documents=false and truncation=true: https://docs.voyageai.com/reference/reranker-api.md
+    // Voyage REST defaults return_documents=false and truncation=true:
+    // https://docs.voyageai.com/reference/reranker-api.md
+    const returnDocuments = optionalBoolean(value.return_documents, 'return_documents') ?? false;
+    const truncation = optionalBoolean(value.truncation, 'truncation') ?? true;
     const topN = optionalPositiveInteger(value.top_k, 'top_k', true);
     return {
       model,
@@ -173,26 +189,40 @@ export const parseRerankRequest = (protocol: RerankSourceProtocol, value: unknow
         query: requiredString(value.query, 'query'),
         documents: stringArray(value.documents, 'documents'),
         ...(topN === undefined ? {} : { topN }),
-        returnDocuments: optionalBoolean(value.return_documents, 'return_documents') ?? false,
-        truncation: optionalBoolean(value.truncation, 'truncation') ?? true,
+        returnDocuments,
+        truncation,
       },
     };
   }
   }
 };
 
-const stringInput = (input: RerankInput): string =>
-  typeof input === 'string' ? input : typeof input.text === 'string' ? input.text : JSON.stringify(input);
+const stringInput = (input: RerankInput): string => {
+  if (typeof input === 'string') return input;
+  return typeof input.text === 'string' ? input.text : JSON.stringify(input);
+};
 
 export const rerankRequestIncompatibility = (protocol: RerankProtocol, request: CanonicalRerankRequest): string | null => {
   const hasJinaImage = request.sourceProtocol === 'jina-v1'
     && [request.query, ...request.documents].some(input => typeof input !== 'string' && typeof input.image === 'string');
-  if (hasJinaImage && protocol !== 'jina-v1' && protocol !== 'dashscope-native') return 'image query/documents require a Jina or DashScope native target';
-  if (protocol !== 'cohere-v1' && (request.rankFields !== undefined || request.maxChunksPerDocument !== undefined)) return 'rank_fields and max_chunks_per_doc require a Cohere v1 target';
-  if (protocol !== 'cohere-v2' && (request.maxTokensPerDocument !== undefined || request.priority !== undefined)) return 'max_tokens_per_doc and priority require a Cohere v2 target';
-  if (protocol !== 'jina-v1' && request.maxDocumentLength !== undefined) return 'max_doc_length requires a Jina target';
-  if (protocol !== 'jina-v1' && request.returnEmbeddings === true) return 'return_embeddings=true requires a Jina target';
-  if (protocol !== 'jina-v1' && protocol !== 'voyage-v1' && request.truncation === false) return 'truncation=false requires a Jina or Voyage target';
+  if (hasJinaImage && protocol !== 'jina-v1' && protocol !== 'dashscope-native') {
+    return 'image query/documents require a Jina or DashScope native target';
+  }
+  if (protocol !== 'cohere-v1' && (request.rankFields !== undefined || request.maxChunksPerDocument !== undefined)) {
+    return 'rank_fields and max_chunks_per_doc require a Cohere v1 target';
+  }
+  if (protocol !== 'cohere-v2' && (request.maxTokensPerDocument !== undefined || request.priority !== undefined)) {
+    return 'max_tokens_per_doc and priority require a Cohere v2 target';
+  }
+  if (protocol !== 'jina-v1' && request.maxDocumentLength !== undefined) {
+    return 'max_doc_length requires a Jina target';
+  }
+  if (protocol !== 'jina-v1' && request.returnEmbeddings === true) {
+    return 'return_embeddings=true requires a Jina target';
+  }
+  if (protocol !== 'jina-v1' && protocol !== 'voyage-v1' && request.truncation === false) {
+    return 'truncation=false requires a Jina or Voyage target';
+  }
   return null;
 };
 
@@ -262,7 +292,10 @@ const resultsArray = (value: unknown, field: string): CanonicalRerankResult[] =>
     const f = `${field}[${i}]`;
     if (!isJsonObject(item)) throw new Error(`${f} must be an object`);
     const index = readSafeJsonInteger(item.index);
-    if (index === undefined || index < 0) throw new Error(`${f}.index must be a non-negative integer`);
+    if (index === undefined || index < 0) {
+      throw new Error(`${f}.index must be a non-negative integer`);
+    }
+    const relevanceScore = parseJsonNumber(item.relevance_score, `${f}.relevance_score`);
     if (item.embedding != null && (!Array.isArray(item.embedding) || item.embedding.some(v => !isJsonNumber(v) || readFiniteJsonNumber(v) === undefined))) {
       throw new Error(`${f}.embedding must be an array of finite numbers`);
     }
@@ -271,18 +304,17 @@ const resultsArray = (value: unknown, field: string): CanonicalRerankResult[] =>
     }
     return {
       index,
-      relevanceScore: parseJsonNumber(item.relevance_score, `${f}.relevance_score`),
+      relevanceScore,
       ...(item.document == null ? {} : { document: item.document }),
       ...(item.embedding == null ? {} : { embedding: item.embedding as MaybeRaw<number>[] }),
     };
   });
 };
 
-const optionalNonNegative = (value: unknown, field: string): number | undefined => {
+const optionalFiniteNumber = (value: unknown, field: string): number | undefined => {
   if (value == null) return undefined;
   const parsed = readFiniteJsonNumber(value);
   if (parsed === undefined) throw new Error(`${field} must be a finite number`);
-  if (parsed < 0) throw new Error(`${field} must not be negative`);
   return parsed;
 };
 
@@ -296,8 +328,16 @@ export const parseRerankResponse = (protocol: RerankProtocol, value: unknown): C
   if (!isJsonObject(value)) throw new Error('Rerank response body must be an object');
   if (protocol === 'cohere-v1' || protocol === 'cohere-v2') {
     const meta = optionalRecord(value.meta, 'meta');
-    const searchUnits = optionalNonNegative(optionalRecord(meta?.billed_units, 'meta.billed_units')?.search_units, 'meta.billed_units.search_units');
-    const totalTokens = optionalNonNegative(optionalRecord(meta?.tokens, 'meta.tokens')?.input_tokens, 'meta.tokens.input_tokens');
+    const billed = optionalRecord(meta?.billed_units, 'meta.billed_units');
+    const tokens = optionalRecord(meta?.tokens, 'meta.tokens');
+    const searchUnits = optionalFiniteNumber(billed?.search_units, 'meta.billed_units.search_units');
+    const totalTokens = optionalFiniteNumber(tokens?.input_tokens, 'meta.tokens.input_tokens');
+    if (searchUnits !== undefined && searchUnits < 0) {
+      throw new Error('meta.billed_units.search_units must not be negative');
+    }
+    if (totalTokens !== undefined && totalTokens < 0) {
+      throw new Error('meta.tokens.input_tokens must not be negative');
+    }
     return {
       raw: value,
       ...(typeof value.id === 'string' ? { id: value.id } : {}),
@@ -316,13 +356,19 @@ export const parseRerankResponse = (protocol: RerankProtocol, value: unknown): C
   const usage = totalTokens === undefined ? {} : { totalTokens };
   if (protocol === 'dashscope-native') {
     if (!isJsonObject(value.output)) throw new Error('output must be an object');
-    return { raw: value, id: requiredString(value.request_id, 'request_id'), results: resultsArray(value.output.results, 'output.results'), ...usage };
+    return {
+      raw: value,
+      id: requiredString(value.request_id, 'request_id'),
+      results: resultsArray(value.output.results, 'output.results'),
+      ...usage,
+    };
   }
   if (value.object !== 'list') throw new Error('object must be "list"');
+  const model = requiredString(value.model, 'model');
   return {
     raw: value,
     ...(protocol === 'dashscope-compatible' ? { id: requiredString(value.id, 'id') } : {}),
-    model: requiredString(value.model, 'model'),
+    model,
     results: protocol === 'voyage-v1' ? resultsArray(value.data, 'data') : resultsArray(value.results, 'results'),
     ...usage,
   };
@@ -330,7 +376,9 @@ export const parseRerankResponse = (protocol: RerankProtocol, value: unknown): C
 
 const sourceDocument = (request: CanonicalRerankRequest, result: CanonicalRerankResult): RerankInput => {
   const source = request.documents[result.index];
-  if (source === undefined) throw new Error(`Rerank response result index ${result.index} is outside the request documents array`);
+  if (source === undefined) {
+    throw new Error(`Rerank response result index ${result.index} is outside the request documents array`);
+  }
   return source;
 };
 
