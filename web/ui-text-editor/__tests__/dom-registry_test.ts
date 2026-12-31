@@ -49,8 +49,10 @@ describe('UiTextEditorDomRegistry', () => {
       hostB.append(textNode);
       expect(registry.resolveAtPoint(document, 20, 20)).toBeNull();
 
-      textNode.data = 'Plain text';
       stack = [hostB, container, document.body];
+      expect(registry.resolveAtPoint(document, 20, 60)?.candidates).toEqual(['ui.cancel']);
+
+      textNode.data = 'Plain text';
       expect(registry.resolveAtPoint(document, 20, 60)).toBeNull();
     } finally {
       if (originalElementsFromPoint === undefined) {

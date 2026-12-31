@@ -1,4 +1,4 @@
-import { defaultKeyMarkerChannel, type KeyMarkerChannel, type TextKeySegment } from './markers';
+import { defaultKeyMarkerChannel, type ExtractedText, type KeyMarkerChannel, type TextKeySegment } from './markers';
 
 export const DEFAULT_EDITOR_ROOT_ATTR = 'data-ui-text-editor-root';
 
@@ -19,11 +19,6 @@ const isVisibleAttributeOnElement = (element: Element, attr: (typeof VISIBLE_ATT
   return element instanceof HTMLImageElement || element instanceof HTMLAreaElement
     || (element instanceof HTMLInputElement && element.type === 'image');
 };
-
-interface AttributeKeyRecord {
-  attribute: string;
-  key: string;
-}
 
 export interface HitTarget {
   element: Element;
@@ -315,11 +310,9 @@ export interface DomRegistryOptions {
 }
 
 export class UiTextEditorDomRegistry {
-  private readonly textSegments = new WeakMap<Text, TextKeySegment[]>();
-  private readonly strippedTextValue = new WeakMap<Text, string>();
+  private readonly text = new WeakMap<Text, ExtractedText>();
   private readonly elementTexts = new WeakMap<Element, Set<Text>>();
-  private readonly elementAttrs = new WeakMap<Element, AttributeKeyRecord[]>();
-  private readonly strippedAttrValues = new WeakMap<Element, Map<string, string>>();
+  private readonly attributes = new WeakMap<Element, Map<string, ExtractedText>>();
   private observer: MutationObserver | null = null;
   private root: HTMLElement | null = null;
   readonly rootAttr: string;
@@ -426,184 +419,92 @@ export class UiTextEditorDomRegistry {
     }
   }
 
-  private processTextNode(textNode: Text): void {
-    if (isInsideEditorRoot(textNode, null, this.rootAttr)) return;
-    const parent = textNode.parentElement;
-    if (isRestrictedElement(parent)) return;
-    const raw = textNode.data;
+  private processTextNode(node: Text): void {
+    const parent = node.parentElement;
+    if (!parent || isRestrictedElement(parent) || isInsideEditorRoot(node, null, this.rootAttr)) return;
 
-    if (!this.channel.mayContain(raw)) {
-      // Preserve mappings for the MutationObserver echo of the stripped value;
-      // invalidate them when plain text changes.
-      if (this.strippedTextValue.get(textNode) !== raw) {
-        this.textSegments.delete(textNode);
-        this.strippedTextValue.delete(textNode);
-        if (parent) this.elementTexts.get(parent)?.delete(textNode);
-      }
+    const raw = node.data;
+    if (this.channel.mayContain(raw)) {
+      const extracted = this.channel.extract(raw);
+      if (!extracted.hadMarkers) return;
+      this.text.set(node, extracted);
+      node.data = extracted.text;
+    } else if (this.text.get(node)?.text !== raw) {
+      this.text.delete(node);
+      this.elementTexts.get(parent)?.delete(node);
       return;
     }
 
-    const extracted = this.channel.extract(raw);
-    if (!extracted.hadMarkers) return;
-
-    // Strip invisible markers immediately so selection, copy, and layout see
-    // plain text while the registry retains exact segment offsets.
-    this.strippedTextValue.set(textNode, extracted.text);
-    textNode.data = extracted.text;
-    this.textSegments.set(textNode, extracted.segments);
-
-    if (parent) {
-      let set = this.elementTexts.get(parent);
-      if (!set) {
-        set = new Set<Text>();
-        this.elementTexts.set(parent, set);
-      }
-      set.add(textNode);
+    // Both the observer echo and a reparented node carry the stripped text.
+    // Re-index against the current parent without losing segment offsets.
+    let nodes = this.elementTexts.get(parent);
+    if (!nodes) {
+      nodes = new Set();
+      this.elementTexts.set(parent, nodes);
     }
+    nodes.add(node);
   }
 
   private processElementAttributes(element: Element): void {
-    const isFormValueHost = element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement;
+    const control = element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement;
     for (const attr of MONITORED_ATTRIBUTES) {
-      if (attr === 'value' && isFormValueHost) continue;
-      if (element.hasAttribute(attr) || this.strippedAttrValues.get(element)?.has(attr)) {
+      if (attr === 'value' && control) {
+        // Controlled inputs need not reflect the live value in the attribute.
+        if (element.type !== 'password') this.processAttribute(element, attr, element);
+      } else if (element.hasAttribute(attr) || this.attributes.get(element)?.has(attr)) {
         this.processAttribute(element, attr);
-      }
-    }
-    // Inputs and textareas carry controlled text on their DOM `value` property
-    // without necessarily mirroring it onto the HTML `value` attribute.
-    if (isFormValueHost) {
-      if (element.type !== 'password') {
-        const val = element.value;
-        if (this.channel.mayContain(val)) {
-          const extracted = this.channel.extract(val);
-          if (extracted.hadMarkers) {
-            this.recordStrippedAttr(element, 'value', extracted.text);
-            element.value = extracted.text;
-            this.recordAttributeKeys(element, 'value', extracted.segments);
-          }
-        } else if (this.strippedAttrValues.get(element)?.get('value') !== val) {
-          this.clearAttributeKeys(element, 'value');
-        }
       }
     }
   }
 
-  private processAttribute(element: Element, attr: string): void {
+  private processAttribute(element: Element, attr: string, control?: HTMLInputElement | HTMLTextAreaElement): void {
     if (isInsideEditorRoot(element, null, this.rootAttr) || isRestrictedElement(element)) return;
-    const raw = element.getAttribute(attr);
-    if (raw === null) {
-      this.clearAttributeKeys(element, attr);
-      return;
-    }
-    if (!this.channel.mayContain(raw)) {
-      if (this.strippedAttrValues.get(element)?.get(attr) !== raw) {
-        this.clearAttributeKeys(element, attr);
-      }
+    let attrs = this.attributes.get(element);
+    const raw = control ? control.value : element.getAttribute(attr);
+    if (raw === null || !this.channel.mayContain(raw)) {
+      if (attrs?.get(attr)?.text !== raw) attrs?.delete(attr);
       return;
     }
 
     const extracted = this.channel.extract(raw);
     if (!extracted.hadMarkers) return;
-
-    this.recordStrippedAttr(element, attr, extracted.text);
-    element.setAttribute(attr, extracted.text);
-    this.recordAttributeKeys(element, attr, extracted.segments);
-  }
-
-  private recordStrippedAttr(element: Element, attr: string, value: string): void {
-    let map = this.strippedAttrValues.get(element);
-    if (!map) {
-      map = new Map<string, string>();
-      this.strippedAttrValues.set(element, map);
+    if (!attrs) {
+      attrs = new Map();
+      this.attributes.set(element, attrs);
     }
-    map.set(attr, value);
+    attrs.set(attr, extracted);
+    if (control) control.value = extracted.text;
+    else element.setAttribute(attr, extracted.text);
   }
 
-  private recordAttributeKeys(element: Element, attribute: string, segments: TextKeySegment[]): void {
-    const existing = this.elementAttrs.get(element) ?? [];
-    const filtered = existing.filter(entry => entry.attribute !== attribute);
-    for (const seg of segments) {
-      filtered.push({ attribute, key: seg.key });
-    }
-    this.elementAttrs.set(element, filtered);
-  }
-
-  private clearAttributeKeys(element: Element, attribute: string): void {
-    this.strippedAttrValues.get(element)?.delete(attribute);
-    const existing = this.elementAttrs.get(element);
-    if (!existing) return;
-    const filtered = existing.filter(entry => entry.attribute !== attribute);
-    if (filtered.length === 0) {
-      this.elementAttrs.delete(element);
-    } else {
-      this.elementAttrs.set(element, filtered);
-    }
-  }
-
-  private findTextSegmentHitInElement(
-    element: Element,
-    clientX: number,
-    clientY: number,
-  ): { key: string; rect: DOMRect; rects: DOMRect[]; allKeys: string[] } | null {
-    const textNodes = this.elementTexts.get(element);
-    if (!textNodes) return null;
-    const allKeys: string[] = [];
-    let matched: { key: string; rect: DOMRect; rects: DOMRect[] } | null = null;
-    for (const textNode of textNodes) {
-      if (!textNode.isConnected || textNode.parentElement !== element) {
-        textNodes.delete(textNode);
+  private *segments(element: Element) {
+    const nodes = this.elementTexts.get(element);
+    if (!nodes) return;
+    for (const node of nodes) {
+      if (!node.isConnected || node.parentElement !== element) {
+        nodes.delete(node);
         continue;
       }
-      const segments = this.textSegments.get(textNode);
-      if (!segments) continue;
-      for (const seg of segments) {
-        allKeys.push(seg.key);
-        if (!matched) {
-          const metrics = matchTextSegmentAtPoint(textNode, seg.start, seg.end, clientX, clientY);
-          if (metrics) matched = { key: seg.key, rect: metrics.boundingRect, rects: metrics.lineRects };
-        }
-      }
+      for (const segment of this.text.get(node)!.segments) yield { node, segment };
     }
-    return matched ? { ...matched, allKeys } : null;
-  }
-
-  private collectTextKeys(element: Element): string[] {
-    const out: string[] = [];
-    const textNodes = this.elementTexts.get(element);
-    if (textNodes) {
-      for (const textNode of textNodes) {
-        if (!textNode.isConnected || textNode.parentElement !== element) {
-          textNodes.delete(textNode);
-          continue;
-        }
-        const segments = this.textSegments.get(textNode);
-        if (!segments) continue;
-        for (const seg of segments) {
-          out.push(seg.key);
-        }
-      }
-    }
-    return out;
   }
 
   private collectVisibleAttributeKeys(element: Element): string[] {
-    const attrs = this.elementAttrs.get(element);
-    if (!attrs) return [];
+    const attrs = this.attributes.get(element);
     const out: string[] = [];
-    for (const attr of VISIBLE_ATTRIBUTES) {
-      if (!isVisibleAttributeOnElement(element, attr)) continue;
-      for (const entry of attrs) {
-        if (entry.attribute === attr) out.push(entry.key);
+    if (attrs) {
+      for (const attr of VISIBLE_ATTRIBUTES) {
+        const value = attrs.get(attr);
+        if (value && isVisibleAttributeOnElement(element, attr)) {
+          for (const segment of value.segments) out.push(segment.key);
+        }
       }
     }
     return out;
   }
 
   private collectAriaLabelKeys(element: Element): string[] {
-    const attrs = this.elementAttrs.get(element);
-    if (!attrs) return [];
-    return attrs.filter(entry => entry.attribute === 'aria-label').map(entry => entry.key);
+    return this.attributes.get(element)?.get('aria-label')?.segments.map(segment => segment.key) ?? [];
   }
 
   // Collects invisible keys owned directly by `element`: its own `aria-label`
@@ -621,32 +522,29 @@ export class UiTextEditorDomRegistry {
     return dedupeKeys(collected);
   }
 
+  private *renderedSubtree(element: Element) {
+    let visibility = classifyElementVisibility(element);
+    if (visibility === 'unrendered') return;
+    const walker = element.ownerDocument.createTreeWalker(element, NodeFilter.SHOW_ELEMENT, {
+      acceptNode: node => {
+        if (!(node instanceof Element) || node.hasAttribute(this.rootAttr)) return NodeFilter.FILTER_REJECT;
+        visibility = classifyElementVisibility(node);
+        return visibility === 'unrendered' ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+      },
+    });
+    do {
+      yield { element: walker.currentNode as Element, visibility };
+    } while (walker.nextNode());
+  }
+
   private collectSubtreeKeys(element: Element): string[] {
     const visible: string[] = [];
     const invisible: string[] = [];
-    const rootAttr = this.rootAttr;
-    const walker = element.ownerDocument.createTreeWalker(
-      element,
-      NodeFilter.SHOW_ELEMENT,
-      {
-        acceptNode(candidate) {
-          if (candidate instanceof Element) {
-            if (candidate.hasAttribute(rootAttr) || classifyElementVisibility(candidate) === 'unrendered') {
-              return NodeFilter.FILTER_REJECT;
-            }
-          }
-          return NodeFilter.FILTER_ACCEPT;
-        },
-      },
-    );
-    let current: Element | null = element;
-    while (current) {
-      const visibility = classifyElementVisibility(current);
-      if (visibility === 'unrendered') break;
+    for (const { element: current, visibility } of this.renderedSubtree(element)) {
       const target = visibility === 'visually-hidden' ? invisible : visible;
-      target.push(...this.collectTextKeys(current), ...this.collectVisibleAttributeKeys(current));
+      for (const { segment } of this.segments(current)) target.push(segment.key);
+      target.push(...this.collectVisibleAttributeKeys(current));
       invisible.push(...this.collectAriaLabelKeys(current));
-      current = walker.nextNode() as Element | null;
     }
     return dedupeKeys([...visible, ...invisible]);
   }
@@ -658,55 +556,24 @@ export class UiTextEditorDomRegistry {
   private resolveUniqueSubtreeVisibleTarget(container: Element): HitTarget | null {
     const visibleKeys = new Set<string>();
     let target: { element: Element; metrics: TextSegmentMetrics | null } | null = null;
-    const rootAttr = this.rootAttr;
-    const walker = container.ownerDocument.createTreeWalker(
-      container,
-      NodeFilter.SHOW_ELEMENT,
-      {
-        acceptNode(candidate) {
-          if (candidate instanceof Element) {
-            if (candidate.hasAttribute(rootAttr) || classifyElementVisibility(candidate) === 'unrendered') {
-              return NodeFilter.FILTER_REJECT;
-            }
-          }
-          return NodeFilter.FILTER_ACCEPT;
-        },
-      },
-    );
-
-    let el: Element | null = container;
-    while (el) {
-      const visibility = classifyElementVisibility(el);
-      if (visibility === 'visible') {
-        const textNodes = this.elementTexts.get(el);
-        if (textNodes) {
-          for (const textNode of textNodes) {
-            if (!textNode.isConnected || textNode.parentElement !== el) {
-              textNodes.delete(textNode);
-              continue;
-            }
-            const segments = this.textSegments.get(textNode);
-            if (!segments) continue;
-            for (const seg of segments) {
-              visibleKeys.add(seg.key);
-              if (visibleKeys.size > 1) return null;
-              target ??= { element: el, metrics: getTextSegmentMetrics(textNode, seg.start, seg.end) };
-            }
-          }
+    const invisibleKeys: string[] = [];
+    for (const { element: el, visibility } of this.renderedSubtree(container)) {
+      if (visibility === 'visually-hidden') {
+        for (const { segment } of this.segments(el)) invisibleKeys.push(segment.key);
+        invisibleKeys.push(...this.collectVisibleAttributeKeys(el));
+      } else {
+        for (const { node, segment } of this.segments(el)) {
+          visibleKeys.add(segment.key);
+          if (visibleKeys.size > 1) return null;
+          target ??= { element: el, metrics: getTextSegmentMetrics(node, segment.start, segment.end) };
         }
         for (const key of this.collectVisibleAttributeKeys(el)) {
           visibleKeys.add(key);
           if (visibleKeys.size > 1) return null;
-          if (!target) {
-            const rect = el.getBoundingClientRect();
-            target = {
-              element: el,
-              metrics: isNonZeroRect(rect) ? { lineRects: [rect], boundingRect: rect } : null,
-            };
-          }
+          target ??= { element: el, metrics: null };
         }
       }
-      el = walker.nextNode() as Element | null;
+      invisibleKeys.push(...this.collectAriaLabelKeys(el));
     }
 
     if (visibleKeys.size !== 1 || !target) return null;
@@ -724,7 +591,7 @@ export class UiTextEditorDomRegistry {
       }
     }
     const rects = target.metrics?.lineRects ?? [rect];
-    const candidates = dedupeKeys([primaryKey, ...this.collectSubtreeKeys(container)]);
+    const candidates = dedupeKeys([primaryKey, ...invisibleKeys]);
     return { element: target.element, rect, rects, primaryKey, candidates };
   }
 
@@ -735,7 +602,7 @@ export class UiTextEditorDomRegistry {
     // segment under the pointer.
     const caret = caretAtPoint(doc, clientX, clientY);
     if (caret && caret.node instanceof Text && !isInsideEditorRoot(caret.node, null, this.rootAttr)) {
-      const segments = this.textSegments.get(caret.node);
+      const segments = this.text.get(caret.node)?.segments;
       const parent = caret.node.parentElement;
       if (segments && segments.length > 0 && parent && classifyElementVisibility(parent) === 'visible') {
         const hitSegment = findSegmentAtOffset(segments, caret.offset);
@@ -766,7 +633,7 @@ export class UiTextEditorDomRegistry {
       }
     }
 
-    // Walk elementsFromPoint in three priority passes: exact visible text and
+    // Resolve elementsFromPoint in priority order: exact visible text and
     // painted attributes first (so transparent full-row aria-label overlays do
     // not shadow visible text beneath them), then direct text without Range
     // metrics, then bounded unique-key controls and direct invisible labels.
@@ -775,117 +642,59 @@ export class UiTextEditorDomRegistry {
     for (const element of rawStack) {
       if (isInsideEditorRoot(element, null, this.rootAttr)) return null;
       this.processElementAttributes(element);
-      stack.push(element);
+      if (classifyElementVisibility(element) === 'visible') stack.push(element);
     }
 
+    let fallback: HitTarget | undefined;
     for (const element of stack) {
-      if (classifyElementVisibility(element) !== 'visible') continue;
-      const textHit = this.findTextSegmentHitInElement(element, clientX, clientY);
-      if (textHit) {
-        const candidates = dedupeKeys([
-          textHit.key,
-          ...textHit.allKeys,
-          ...this.collectVisibleAttributeKeys(element),
-          ...this.collectOwnInvisibleKeys(element),
-        ]);
+      const keys: string[] = [];
+      let measured = false;
+      let hit: { key: string; metrics: TextSegmentMetrics } | undefined;
+      for (const { node, segment } of this.segments(element)) {
+        keys.push(segment.key);
+        if (hit) continue;
+        const metrics = getTextSegmentMetrics(node, segment.start, segment.end);
+        if (!metrics) continue;
+        measured = true;
+        if (metrics.lineRects.some(rect => pointInsideRect(rect, clientX, clientY, 3))) {
+          hit = { key: segment.key, metrics };
+        }
+      }
+      const attrs = this.collectVisibleAttributeKeys(element);
+      if (hit) {
         return {
           element,
-          rect: textHit.rect,
-          rects: textHit.rects,
-          primaryKey: textHit.key,
-          candidates,
+          rect: hit.metrics.boundingRect,
+          rects: hit.metrics.lineRects,
+          primaryKey: hit.key,
+          candidates: dedupeKeys([hit.key, ...keys, ...attrs, ...this.collectOwnInvisibleKeys(element)]),
         };
       }
 
-      const visibleAttrs = dedupeKeys(this.collectVisibleAttributeKeys(element));
-      if (visibleAttrs.length > 0) {
-        const rect = element.getBoundingClientRect();
-        if (rect.width > 0 || rect.height > 0) {
-          const candidates = dedupeKeys([
-            ...visibleAttrs,
-            ...this.collectTextKeys(element),
-            ...this.collectOwnInvisibleKeys(element),
-          ]);
-          return {
-            element,
-            rect,
-            rects: [rect],
-            primaryKey: candidates[0]!,
-            candidates,
-          };
-        }
-      }
+      // Only text without Range geometry may fall back to the whole box.
+      // A measured miss includes the blank space to the right of a wrapped line.
+      if (!attrs.length && (fallback || measured || !keys.length)) continue;
+      const rect = element.getBoundingClientRect();
+      if (!isNonZeroRect(rect)) continue;
+      const candidates = dedupeKeys([...attrs, ...keys, ...this.collectOwnInvisibleKeys(element)]);
+      const box = { element, rect, rects: [rect], primaryKey: candidates[0]!, candidates };
+      if (attrs.length) return box;
+      fallback = box;
     }
-
-    // Match the element box directly when tracked text has no non-zero Range
-    // metrics.
-    for (const element of stack) {
-      if (classifyElementVisibility(element) !== 'visible') continue;
-      const textKeys = dedupeKeys(this.collectTextKeys(element));
-      if (textKeys.length > 0) {
-        const textNodes = this.elementTexts.get(element);
-        let hasNonZeroTextRect = false;
-        if (textNodes) {
-          for (const textNode of textNodes) {
-            const segments = this.textSegments.get(textNode);
-            if (!segments) continue;
-            for (const seg of segments) {
-              if (getTextSegmentMetrics(textNode, seg.start, seg.end)) {
-                hasNonZeroTextRect = true;
-                break;
-              }
-            }
-            if (hasNonZeroTextRect) break;
-          }
-        }
-        // When real text rects exist but the pointer missed them (for instance,
-        // hovering empty space to the right of a block-level label), let the
-        // next pass resolve an enclosing overlay/button instead.
-        if (hasNonZeroTextRect) continue;
-
-        const rect = element.getBoundingClientRect();
-        if (rect.width > 0 || rect.height > 0) {
-          const candidates = dedupeKeys([
-            ...textKeys,
-            ...this.collectVisibleAttributeKeys(element),
-            ...this.collectOwnInvisibleKeys(element),
-          ]);
-          return {
-            element,
-            rect,
-            rects: [rect],
-            primaryKey: candidates[0]!,
-            candidates,
-          };
-        }
-      }
-    }
+    if (fallback) return fallback;
 
     for (const element of stack) {
-      if (classifyElementVisibility(element) !== 'visible') continue;
       if (isBoundedControlElement(element)) {
-        const uniqueTarget = this.resolveUniqueSubtreeVisibleTarget(element);
-        if (uniqueTarget) {
-          return uniqueTarget;
-        }
+        const target = this.resolveUniqueSubtreeVisibleTarget(element);
+        if (target) return target;
       }
-
-      const invisibleKeys = this.collectOwnInvisibleKeys(element);
-      if (invisibleKeys.length > 0) {
-        const rect = element.getBoundingClientRect();
-        if (rect.width > 0 || rect.height > 0) {
-          return {
-            element,
-            rect,
-            rects: [rect],
-            primaryKey: invisibleKeys[0]!,
-            primaryInvisible: true,
-            candidates: invisibleKeys,
-          };
-        }
+      const candidates = this.collectOwnInvisibleKeys(element);
+      if (!candidates.length) continue;
+      const rect = element.getBoundingClientRect();
+      if (isNonZeroRect(rect)) {
+        return { element, rect, rects: [rect], primaryKey: candidates[0]!, primaryInvisible: true, candidates };
       }
     }
-
     return null;
   }
 }
