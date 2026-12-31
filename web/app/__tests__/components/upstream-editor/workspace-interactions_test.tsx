@@ -1,8 +1,8 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { forwardRef, useState } from 'react';
 import type { PropsWithChildren } from 'react';
 import { FormProvider, useForm } from 'react-hook-form';
-import { MemoryRouter } from 'react-router';
+import { createBrowserRouter, MemoryRouter, RouterProvider } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
 
@@ -117,9 +117,12 @@ describe('upstream model workspace field-array transitions', () => {
     fireEvent.click(screen.getByRole('button', { name: i18n.t('models.editor.editNamed', { name: 'model-b' }) }));
     const secondInput = screen.getByRole('textbox', { name: models('upstreamId') });
     expect(secondInput).not.toBe(firstInput);
-    fireEvent.change(secondInput, { target: { value: 'model-a' } });
-    fireEvent.blur(secondInput);
-    expect(screen.getByRole('textbox', { name: models('upstreamId') })).toBe(secondInput);
+    fireEvent.click(screen.getByRole('tab', { name: models('options') }));
+    fireEvent.click(screen.getByRole('tab', { name: models('details') }));
+    const reopenedSecondInput = screen.getByRole('textbox', { name: models('upstreamId') });
+    fireEvent.change(reopenedSecondInput, { target: { value: 'model-a' } });
+    fireEvent.blur(reopenedSecondInput);
+    expect(screen.getByRole('textbox', { name: models('upstreamId') })).toBe(reopenedSecondInput);
     fireEvent.click(screen.getByRole('button', { name: models('back') }));
 
     await screen.findByRole('table', { name: models('title') });
@@ -249,5 +252,114 @@ describe('upstream model workspace field-array transitions', () => {
     expect(screen.queryByRole('switch', { name: models('textOutput') })).toBeNull();
     expect(screen.queryByText(models('reasoning'))).toBeNull();
     expect(screen.queryByText(models('opaqueBlobCompatibility'))).toBeNull();
+  });
+
+  it('switches immediately to the target model detail on same-path popstate, Back, and Forward without painting stale model fields', async () => {
+    const mixedRecord = upstreamRecord('up_mixed', {
+      name: 'Mixed',
+      kind: 'custom',
+      config: {
+        baseUrl: 'https://example.com',
+        apiKey: '',
+        endpoints: { openaiResponses: {} },
+        ingressHeadersRules: [],
+        modelsFetch: { enabled: false, authStyle: 'bearer' },
+        openaiResponsesRetentionSeconds: 0,
+        openaiResponsesWebSocket: false,
+      },
+      manual_models: [
+        {
+          ...model('chat'),
+          pricing: { entries: [{ rates: { input_tokens: '0.000001' } }] },
+        },
+        {
+          upstreamModelId: 'rank',
+          publicModelId: 'rank',
+          display_name: 'rank',
+          kind: 'rerank',
+          endpoints: { rerank: {} },
+          rerankTarget: { protocol: 'cohere-v2' },
+        },
+      ],
+      state: null,
+    });
+
+    const initialHref = `${window.location.pathname}${window.location.search}`;
+    window.history.replaceState({ idx: 0, key: 'chat' }, '', '/editor?tab=models&model=chat');
+
+    const renderedIds: string[] = [];
+    function BrowserHarness() {
+      const form = useForm<UpstreamEditorValues>({ defaultValues: valuesFromRecord(mixedRecord) });
+      const [modelsYamlDraft, setModelsYamlDraft] = useState<ModelsYamlDraft | null>(null);
+      return (
+        <FormProvider {...form}>
+          <UpstreamWorkspace
+            editLevel="full"
+            discovered={[]}
+            modelsYamlDraft={modelsYamlDraft}
+            modelsLoading={false}
+            modelsError={null}
+            onModelsYamlDraftChange={setModelsYamlDraft}
+            onRefreshModels={vi.fn()}
+            record={mixedRecord}
+          />
+        </FormProvider>
+      );
+    }
+
+    const router = createBrowserRouter([{ path: '/editor', element: <BrowserHarness /> }]);
+    const view = renderInApp(<RouterProvider router={router} />);
+    const observer = new MutationObserver(() => {
+      const input = document.querySelector<HTMLInputElement>('input.font-mono');
+      if (input) renderedIds.push(`${window.location.search}=>${input.value}`);
+    });
+    observer.observe(view.container, { attributes: true, childList: true, subtree: true });
+
+    try {
+      expect((screen.getByRole('textbox', { name: models('upstreamId') }) as HTMLInputElement).value).toBe('chat');
+      expect(screen.queryByRole('combobox', { name: models('rerankProtocol') })).toBeNull();
+      expect(screen.queryByText(models('noPricingEntries'))).toBeNull();
+
+      act(() => {
+        const currentState = (window.history.state ?? { idx: 0 }) as { idx?: number };
+        window.history.pushState(
+          { ...currentState, idx: (currentState.idx ?? 0) + 1, key: 'rank' },
+          '',
+          '/editor?tab=models&model=rank',
+        );
+        window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
+      });
+
+      expect(window.location.search).toBe('?tab=models&model=rank');
+      expect((screen.getByRole('textbox', { name: models('upstreamId') }) as HTMLInputElement).value).toBe('rank');
+      expect(screen.getByRole('combobox', { name: models('rerankProtocol') }).textContent).toBe(
+        i18n.t('models.editor.rerankProtocols.cohere-v2'),
+      );
+      expect(screen.getByText(models('noPricingEntries'))).toBeTruthy();
+
+      act(() => {
+        window.history.replaceState({ idx: 0, key: 'chat' }, '', '/editor?tab=models&model=chat');
+        window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
+      });
+      expect((screen.getByRole('textbox', { name: models('upstreamId') }) as HTMLInputElement).value).toBe('chat');
+      expect(screen.queryByRole('combobox', { name: models('rerankProtocol') })).toBeNull();
+      expect(screen.queryByText(models('noPricingEntries'))).toBeNull();
+
+      act(() => {
+        window.history.replaceState({ idx: 1, key: 'rank' }, '', '/editor?tab=models&model=rank');
+        window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
+      });
+      expect((screen.getByRole('textbox', { name: models('upstreamId') }) as HTMLInputElement).value).toBe('rank');
+      expect(screen.getByRole('combobox', { name: models('rerankProtocol') }).textContent).toBe(
+        i18n.t('models.editor.rerankProtocols.cohere-v2'),
+      );
+      expect(screen.getByText(models('noPricingEntries'))).toBeTruthy();
+      expect(renderedIds.filter(entry => entry === '?tab=models&model=rank=>chat')).toEqual([]);
+    } finally {
+      observer.disconnect();
+      view.unmount();
+      router.dispose();
+      window.history.replaceState(null, '', initialHref);
+    }
   });
 });

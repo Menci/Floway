@@ -100,6 +100,12 @@ interface WorkspaceLocation {
   section: ModelDetailTab;
   view: 'list' | 'yaml';
 }
+interface ScopedModelSelection {
+  locator: string;
+  nextLocator?: string | undefined;
+  opening?: boolean | undefined;
+  target: string | number;
+}
 
 const TAB_PARAM = 'tab';
 const MODEL_PARAM = 'model';
@@ -245,9 +251,12 @@ export function UpstreamWorkspace({
   }, [editedConfig, record, registration, rows]);
   const [params, setParams] = useSearchParams();
   const rewrite = useEntryRewrite();
-  // Holds either the active row's stable key or a newly appended manual index
-  // across the render before its field-array key is promoted.
-  const [selection, setSelection] = useState<string | number | null>(null);
+  // Scoped to the URL `model` locator that selected it so same-path history
+  // transitions (Back/Forward or direct `?model=` updates) resolve the incoming
+  // locator on first render instead of painting the previous row's detail,
+  // while keeping stable row identity across live renames, duplicates, adds,
+  // source promotions, and detail section switches.
+  const [selection, setSelection] = useState<ScopedModelSelection | null>(null);
   const [modelValidationAttempted, setModelValidationAttempted] = useState(false);
   const [YamlEditor, setYamlEditor] = useState<ModelsYamlEditorComponent | null>(() => loadedModelsYamlEditor);
   const [search, setSearch] = useState('');
@@ -273,18 +282,34 @@ export function UpstreamWorkspace({
   const modelDetailTab: ModelDetailTab = params.get(SECTION_PARAM) === 'options' ? 'options' : 'details';
   const showModelDetail = modelView === 'detail';
 
+  const activeSelection = selection !== null && (
+    selection.locator === selectedUpstreamModelId
+    || selection.nextLocator === selectedUpstreamModelId
+  )
+    ? selection.target
+    : null;
   const selectedRow = selectedUpstreamModelId === null
     ? null
-    : (typeof selection === 'string'
-        ? rows.find(row => row.key === selection)
-        : typeof selection === 'number'
-          ? rows[selection]
+    : (typeof activeSelection === 'string'
+        ? rows.find(row => row.key === activeSelection)
+        : typeof activeSelection === 'number'
+          ? rows[activeSelection]
           : undefined)
       ?? rows.find(row => row.config.upstreamModelId === selectedUpstreamModelId)
       ?? null;
 
-  if (selectedRow !== null && selection !== selectedRow.key) {
-    setSelection(selectedRow.key);
+  if (selectedUpstreamModelId === null) {
+    if (selection !== null && !selection.opening) setSelection(null);
+  } else if (
+    selectedRow !== null
+    && (
+      selection?.opening === true
+      || (selection?.locator !== selectedUpstreamModelId && selection?.nextLocator !== selectedUpstreamModelId)
+      || selection.target !== selectedRow.key
+      || (selection.nextLocator === selectedUpstreamModelId && selection.locator !== selectedUpstreamModelId)
+    )
+  ) {
+    setSelection({ locator: selectedUpstreamModelId, target: selectedRow.key });
   }
 
   useEffect(() => {
@@ -347,7 +372,7 @@ export function UpstreamWorkspace({
     view: next === 'yaml' ? 'yaml' : 'list',
   });
   const openModel = (nextSelection: string | number | null, locator: string | null) => {
-    setSelection(nextSelection);
+    setSelection(locator === null || nextSelection === null ? null : { locator, opening: true, target: nextSelection });
     setModelValidationAttempted(false);
     navigate({ tab, model: locator, section: 'details', view: 'list' });
   };
@@ -360,6 +385,13 @@ export function UpstreamWorkspace({
   };
   const commitModelLocator = (upstreamModelId: string) => {
     if (selectedUpstreamModelId !== null && upstreamModelId !== selectedUpstreamModelId) {
+      if (selectedRow !== null) {
+        setSelection({
+          locator: selectedUpstreamModelId,
+          nextLocator: upstreamModelId,
+          target: selectedRow.key,
+        });
+      }
       navigate({ tab, model: upstreamModelId, section: modelDetailTab, view: 'list' });
     }
   };
@@ -400,12 +432,16 @@ export function UpstreamWorkspace({
       if (registration.decisionTarget?.mode !== 'configurable') {
         delete manualConfig.decisionTarget;
       }
-      setSelection(fields.length);
+      if (selectedUpstreamModelId !== null) {
+        setSelection({ locator: selectedUpstreamModelId, target: fields.length });
+      }
       append(manualConfig);
       return;
     }
     if (source === 'auto' && row.manualIndex !== null && row.hasAuto) {
-      setSelection(`auto:${row.config.upstreamModelId}`);
+      if (selectedUpstreamModelId !== null) {
+        setSelection({ locator: selectedUpstreamModelId, target: `auto:${row.config.upstreamModelId}` });
+      }
       remove(row.manualIndex);
     }
   };
@@ -480,6 +516,7 @@ export function UpstreamWorkspace({
 
     if (modelView === 'detail' && selectedRow !== null) {
       return <ModelDetail
+        key={selectedRow.key}
         section={modelDetailTab}
         row={selectedRow}
         readOnly={!editableModels || readOnlyCatalog}
