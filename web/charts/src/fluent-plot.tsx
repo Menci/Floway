@@ -42,7 +42,9 @@ export const useFluentSeriesPlot = (
       visibleData.lineChartData?.flatMap(series => {
         const entry = entryByLegend.get(series.legend);
         const point = series.data.find(candidate => candidate.x instanceof Date && candidate.x.getTime() === time);
-        return entry && point ? [{ entry, color: series.color!, value: Number(point.y) }] : [];
+        return entry && point && series.color !== undefined
+          ? [{ entry, color: series.color, value: Number(point.y) }]
+          : [];
       }) ?? [],
     ),
   });

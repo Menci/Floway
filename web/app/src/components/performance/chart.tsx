@@ -2,7 +2,7 @@ import { LineChart } from '@fluentui/react-charts';
 import { useMemo, type ReactNode } from 'react';
 
 import { useTranslation } from '../../i18n/translation';
-import type { PerformancePlot, PerformanceChartPointDetails } from './data';
+import type { PerformancePlot, PerformanceChartPointDetails } from './plot';
 import {
   ChartCalloutTable,
   ChartHost,

@@ -1,8 +1,9 @@
+import { InfoRegular } from '@fluentui/react-icons';
 import { useId, type ReactNode } from 'react';
 
 import { monitoringDimensionExcludedByGroup } from './filter-state';
-import { Dropdown, MultiselectCombobox, type MultiselectOption } from '@floway-dev/web-ui';
-import { Field, Option } from '@floway-dev/web-winui';
+import { CONTROL_ROW_CLASS, Dropdown, MultiselectCombobox, type MultiselectOption } from '@floway-dev/web-ui';
+import { Button, Field, Option, Tooltip } from '@floway-dev/web-winui';
 
 export interface MonitoringDimension<Key extends string> {
   key: Key;
@@ -20,6 +21,7 @@ export function MonitoringGroupByField<Key extends string>({
   groupByAdornment,
   groupByLabel,
   onGroupByChange,
+  scopeInfo,
 }: {
   disabled: boolean;
   dimensions: readonly Pick<MonitoringDimension<Key>, 'key' | 'groupLabel'>[];
@@ -27,6 +29,7 @@ export function MonitoringGroupByField<Key extends string>({
   groupByAdornment?: ReactNode | undefined;
   groupByLabel: string;
   onGroupByChange: (key: Key) => void;
+  scopeInfo?: { info: string; label: string } | false | undefined;
 }) {
   const groupByLabelId = useId();
   const selectedGroup = dimensions.find(dimension => dimension.key === groupBy);
@@ -44,6 +47,11 @@ export function MonitoringGroupByField<Key extends string>({
       >
         {dimensions.map(dimension => <Option key={dimension.key} value={dimension.key}>{dimension.groupLabel}</Option>)}
       </Dropdown>
+      {scopeInfo && (
+        <Tooltip content={scopeInfo.info} relationship="description">
+          <Button appearance="subtle" aria-label={scopeInfo.label} className={CONTROL_ROW_CLASS} icon={<InfoRegular />} />
+        </Tooltip>
+      )}
       {groupByAdornment}
     </div>
   </Field>;

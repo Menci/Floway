@@ -192,7 +192,9 @@ export const buildSearchChart = ({
     let otherWeight = 0;
     for (const id of folded.otherIds) {
       if (hidden.has(id)) continue;
-      for (const [bucket, count] of groups.get(id)!) {
+      const memberBuckets = groups.get(id);
+      if (memberBuckets === undefined) continue;
+      for (const [bucket, count] of memberBuckets) {
         otherBuckets.set(bucket, (otherBuckets.get(bucket) ?? 0) + count);
         otherWeight += count;
       }
@@ -233,16 +235,16 @@ const aggregateTokenRecords = (
 
   for (const record of records) {
     const bucket = record.bucket;
-    if (!values.has(bucket)) continue;
+    const bucketValues = values.get(bucket);
+    const bucketDetails = details.get(bucket);
+    if (bucketValues === undefined || bucketDetails === undefined) continue;
 
     const group = record.group;
-    const bucketDetails = details.get(bucket)!;
     const detail = bucketDetails.get(group) ?? emptyCounters();
     addRecordToCounters(detail, record);
     bucketDetails.set(group, detail);
 
     if (metricConfig[metric].kind !== 'percent') {
-      const bucketValues = values.get(bucket)!;
       const value = plottableMetricValue(countersForRecord(record), metric);
       if (value !== null) {
         bucketValues.set(group, (bucketValues.get(group) ?? 0) + value);

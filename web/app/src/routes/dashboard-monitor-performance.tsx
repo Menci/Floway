@@ -1,4 +1,3 @@
-import { InfoRegular } from '@fluentui/react-icons';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
@@ -10,7 +9,6 @@ import { MonitoringTimeRange } from '../components/monitoring/time-range';
 import { useMonitoringQuery } from '../components/monitoring/use-poll';
 import { PerformanceChartSection } from '../components/performance/chart';
 import {
-  buildPerformanceChart,
   buildPerformanceChartData,
   createPerformanceLoader,
   performanceOverviewForDisplay,
@@ -21,11 +19,9 @@ import {
 import {
   normalizePerformanceBreakdownForRuntime,
   normalizePerformanceDimensionsForRuntime,
-  parsePerformanceUrlState,
   performanceLabels,
   performancePercentiles,
   performancePercentileTailOf,
-  serializePerformanceUrlState,
   type PerformanceGroupBy,
   type PerformanceMetric,
   type PerformanceOverviewView,
@@ -33,7 +29,9 @@ import {
   type PerformanceTableSort,
   type PerformanceUrlState,
 } from '../components/performance/overview';
+import { buildPerformanceChart } from '../components/performance/plot';
 import { PerformanceTable } from '../components/performance/table';
+import { parsePerformanceUrlState, serializePerformanceUrlState } from '../components/performance/url-state';
 import { useTranslation } from '../i18n/translation';
 import { useBootstrapStore } from '../stores/bootstrap-store';
 import { useUserPreferences } from '../stores/use-preferences';
@@ -47,7 +45,6 @@ import {
   ChoiceGroup,
   PageHeader,
   EmptyStateLine,
-  CONTROL_ROW_CLASS,
   PANEL_STACK_CLASS,
   OutcomeMessageBar,
   Panel,
@@ -61,7 +58,6 @@ import {
   Tab,
   TabList,
   Text,
-  Tooltip,
 } from '@floway-dev/web-winui';
 
 interface LoaderData {
@@ -340,16 +336,12 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
               disabled={refreshing}
               dimensions={availableDimensions}
               groupBy={loadedQuery.groupBy}
-              groupByAdornment={loadedQuery.groupBy === 'keyId' && <Tooltip content={t('monitoring.performance.apiKeyScopeInfo')} relationship="description">
-                <Button
-                  appearance="subtle"
-                  aria-label={t('monitoring.performance.apiKeyScopeLabel')}
-                  className={CONTROL_ROW_CLASS}
-                  icon={<InfoRegular />}
-                />
-              </Tooltip>}
               groupByLabel={t('monitoring.performance.groupBy.label')}
               onGroupByChange={changeGroupBy}
+              scopeInfo={loadedQuery.groupBy === 'keyId' && {
+                info: t('monitoring.performance.apiKeyScopeInfo'),
+                label: t('monitoring.performance.apiKeyScopeLabel'),
+              }}
             />
             <div className="ml-auto flex-none">
               <MonitoringTimeRange

@@ -1,11 +1,9 @@
-import type { ChartProps } from '@fluentui/react-charts';
-
 import { api, callApi, type ApiResult } from '../../api/client';
 import { dashboardFixedRangeQuery, type ChartBucket } from '../monitoring/dashboard-time';
 import { groupModelNames } from '../monitoring/model-grouping';
 import { canContinueMonitoringSnapshot, mergeMonitoringSnapshot, sameMonitoringBucketGrid, sameMonitoringScope } from '../monitoring/snapshot';
 import {
-  performanceValue,
+  comparePerformanceKeyGroup,
   resolvePerformanceGroup,
   type PerformanceDisplayRecord,
   type PerformanceFilters,
@@ -13,11 +11,9 @@ import {
   type PerformanceLabels,
   type PerformanceMetric,
   type PerformanceOverviewView,
-  type PerformancePercentile,
   type PerformanceRange,
 } from './overview';
 import {
-  compareApiKeysByName,
   type HistogramBucket,
   percentileFromBuckets,
   type PerformanceSlice,
@@ -28,10 +24,7 @@ import {
 } from '@floway-dev/gateway-contracts';
 import {
   foldChartSeries,
-  hueForSeriesSlot,
-  lineSeries,
   OTHER_SERIES_ID,
-  withUniqueSeriesLegends,
   type ChartSectionOther,
   type ChartSeries,
   type SeriesLegendEntry,
@@ -147,16 +140,6 @@ const addHistogram = (accumulator: Map<number, HistogramBucket>, delta: readonly
   }
 };
 
-const compareKeyGroup = (left: string, right: string, keyNames: ReadonlyMap<string, string>): number => {
-  if (left === right) return 0;
-  if (left === OTHER_SERIES_ID) return 1;
-  if (right === OTHER_SERIES_ID) return -1;
-  return compareApiKeysByName(
-    { id: left, name: keyNames.get(left) ?? left },
-    { id: right, name: keyNames.get(right) ?? right },
-  );
-};
-
 type AccumulatedRow = Counters & {
   bucket: string;
   ttft: Map<number, HistogramBucket>;
@@ -196,7 +179,7 @@ const sumDecodedRows = (
       tpotUsP99: percentileFromBuckets(tpotBuckets, 0.99),
     };
   }).sort((a, b) => a.bucket.localeCompare(b.bucket) || (
-    keyNames !== undefined ? compareKeyGroup(a.group, b.group, keyNames) : a.group.localeCompare(b.group)
+    keyNames !== undefined ? comparePerformanceKeyGroup(a.group, b.group, keyNames) : a.group.localeCompare(b.group)
   ));
 };
 
@@ -272,83 +255,6 @@ export interface PerformanceChartData {
   seriesByGroup: Map<string, SeriesLegendEntry>;
   other: ChartSectionOther | undefined;
 }
-
-export interface PerformanceChartPointDetails {
-  outputSpeed: number | null;
-  ttft: number | null;
-}
-
-export interface PerformancePlot {
-  data: ChartProps;
-  details: Map<number, Map<string, PerformanceChartPointDetails>>;
-  entries: ChartSeries[];
-  weights: Map<string, number>;
-  buckets: ChartBucket[];
-  range: PerformanceRange;
-  metric: PerformanceMetric;
-}
-
-export const buildPerformanceChart = (
-  records: PerformanceDisplayRecord[],
-  metric: PerformanceMetric,
-  percentile: PerformancePercentile,
-  groupBy: PerformanceGroupBy,
-  labels: PerformanceLabels,
-  buckets: ChartBucket[],
-  range: PerformanceRange,
-  prebuiltEntries?: ChartSeries[],
-  prebuiltWeights?: Map<string, number>,
-): PerformancePlot => {
-  const entries = prebuiltEntries ?? (() => {
-    const uniqueGroups = [...new Set(records.map(record => record.group))];
-    const groups = groupBy === 'keyId'
-      ? uniqueGroups.toSorted((left, right) => compareKeyGroup(left, right, labels.keys))
-      : uniqueGroups.sort();
-    return withUniqueSeriesLegends(groups.map((group, slot) => ({
-      id: group,
-      label: resolvePerformanceGroup(group, groupBy, labels),
-      hue: groupBy === 'upstream'
-        ? labels.upstreamHues.get(group) ?? hueForSeriesSlot(slot)
-        : hueForSeriesSlot(slot),
-    })));
-  })();
-  const values = new Map(records.map(record => [`${record.bucket}\0${record.group}`, record]));
-  const weights = prebuiltWeights ?? new Map(entries.map(entry => [
-    entry.id,
-    buckets.reduce((sum, bucket) => {
-      const record = values.get(`${bucket.key}\0${entry.id}`);
-      return record === undefined ? sum : sum + (metric === 'ttft' ? record.ttftSamples : record.tpotSamples);
-    }, 0),
-  ]));
-  return {
-    entries,
-    weights,
-    buckets,
-    details: new Map(buckets.map(bucket => [
-      bucket.date.getTime(),
-      new Map(entries.flatMap(entry => {
-        const record = values.get(`${bucket.key}\0${entry.id}`);
-        return record ? [[entry.id, {
-          outputSpeed: performanceValue(record, 'tokPerSec', percentile),
-          ttft: performanceValue(record, 'ttft', percentile),
-        }] as const] : [];
-      })),
-    ])),
-    range,
-    metric,
-    data: {
-      chartTitle: '',
-      lineChartData: entries.flatMap(entry => {
-        const data = buckets.flatMap(bucket => {
-          const record = values.get(`${bucket.key}\0${entry.id}`);
-          const y = record ? performanceValue(record, metric, percentile) : null;
-          return y === null || y <= 0 ? [] : [{ x: bucket.date, y, markerSize: 3 }];
-        });
-        return data.length ? [lineSeries(entry, data)] : [];
-      }),
-    },
-  };
-};
 
 export const buildPerformanceChartData = ({
   dataset,

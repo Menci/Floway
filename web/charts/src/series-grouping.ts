@@ -96,7 +96,11 @@ export const foldChartSeries = <T extends { id: string; label: string; members?:
   const hasVisibleOther = otherItems.some(item => !hidden.has(item.id));
   const preservedTop: SeriesLegendEntry[] = items
     .filter(item => topIds.has(item.id))
-    .map(item => ({ id: item.id, label: item.label, hue: hues.get(item.id)!, members: item.members }));
+    .map(item => {
+      const hue = hues.get(item.id);
+      if (hue === undefined) throw new RangeError(`Series hue is missing for ${item.id}`);
+      return { id: item.id, label: item.label, hue, members: item.members };
+    });
   const entries = withUniqueSeriesLegends(
     otherItems.length > 0 && (hasVisibleOther || includeEmptyOther)
       ? [...preservedTop, { id: OTHER_SERIES_ID, label: otherLabel, hue: 0, color: OTHER_SERIES_COLOR }]

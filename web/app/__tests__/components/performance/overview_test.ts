@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildPerformanceChart, buildPerformanceQuery } from '../../../src/components/performance/data';
+import { buildPerformanceQuery } from '../../../src/components/performance/data';
 import { normalizePerformanceBreakdownForRuntime, normalizePerformanceDimensionsForRuntime, parsePerformanceUrlState, performanceLabels, serializePerformanceUrlState, type PerformanceDisplayRecord, type PerformanceOverviewView } from '../../../src/components/performance/overview';
+import { buildPerformanceChart } from '../../../src/components/performance/plot';
 
 const emptyOverview = (): PerformanceOverviewView => ({
   summary: null,
