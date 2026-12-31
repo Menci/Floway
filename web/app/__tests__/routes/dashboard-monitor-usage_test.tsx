@@ -40,13 +40,7 @@ const loaderData = {
   upstreams: [{ id: 'up-1', name: 'Copilot seat', hue: 210 }],
   usage: {
     series: [usageRecord],
-    axes: {
-      none: [{ ...usageRecord, group: 'all' }],
-      model: [{ ...usageRecord, bucket: 'all' }],
-      upstream: [{ ...usageRecord, bucket: 'all', group: 'upstream:up-1' }],
-      userId: [{ ...usageRecord, bucket: 'all', group: '2' }],
-      keyId: [{ ...usageRecord, bucket: 'all', group: 'key-2' }],
-    },
+    total: [{ ...usageRecord, group: 'all' }],
     dimensionValues: { models: ['gpt-5'], upstreams: ['upstream:up-1'], userIds: [2], keyIds: ['key-2'] },
     users: [{ id: 1, username: 'admin' }, { id: 2, username: 'Alice' }],
     visibleUserIds: [1, 2],
@@ -77,7 +71,6 @@ describe('usage dimension controls', () => {
       usage: {
         ...loaderData.usage,
         series: [{ ...usageRecord, group: '0' }],
-        axes: { ...loaderData.usage.axes, userId: [{ ...usageRecord, bucket: 'all', group: '0' }] },
         dimensionValues: { ...loaderData.usage.dimensionValues, userIds: [0] },
         users: [],
       },

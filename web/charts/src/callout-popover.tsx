@@ -1,9 +1,29 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 
 import { chartCalloutSurfaceStyle } from './frame-styles';
-import type { ChartHoverPointerStore } from './linked-hover';
+import { chartPointerOffset, type ChartHoverPointerStore } from './linked-hover';
 
 export interface ChartCalloutTarget { getBoundingClientRect: () => DOMRect }
+
+export const chartPlotCalloutTarget = (
+  element: HTMLElement,
+  pointerStore: ChartHoverPointerStore,
+  fallbackX: number,
+  top: number,
+  bottom: number,
+): ChartCalloutTarget => ({
+  getBoundingClientRect: () => {
+    const rect = element.getBoundingClientRect();
+    const pointer = pointerStore.getSnapshot();
+    const offset = pointer === null ? null : chartPointerOffset(pointer, rect);
+    return new DOMRect(
+      rect.left + (offset?.x ?? fallbackX),
+      rect.top + (offset?.y ?? top + (rect.height - top - bottom) / 2),
+      0,
+      0,
+    );
+  },
+});
 
 export function ChartCalloutPopover({ children, pointerStore, target }: { children: ReactNode; pointerStore: ChartHoverPointerStore; target: ChartCalloutTarget }) {
   const surfaceRef = useRef<HTMLDivElement | null>(null);

@@ -4,48 +4,45 @@ import type { ChartBucket } from '../monitoring/dashboard-time';
 import { metricConfig, summaryFieldForMetric } from './metrics';
 import type { DisplayUsageRecord, SearchChartModel, SearchUsageResponse, TokenChartModel, TokenCounters, TokenSummary, UsageMetric, UsageRange } from './types';
 import { compareApiKeysByName, parseMetricsHour } from '@floway-dev/gateway-contracts';
-import type { BillingMetric, DecimalString } from '@floway-dev/pricing';
-import { areaSeries, hueForSeriesSlot, lineSeries, OTHER_SERIES_COLOR, OTHER_SERIES_ID, otherSeriesGroup, partitionSeriesForOther, stableSeriesHues, withUniqueSeriesLegends, type ChartSeries } from '@floway-dev/web-charts';
+import type { DecimalString } from '@floway-dev/pricing';
+import { areaSeries, foldChartSeries, hueForSeriesSlot, lineSeries, OTHER_SERIES_ID, withUniqueSeriesLegends, type ChartSeries } from '@floway-dev/web-charts';
 import { decimalStringToPlottableNumber, sumDecimalStrings } from '@floway-dev/web-lib';
 import type { MultiselectOption } from '@floway-dev/web-ui';
 
 export const buildTokenChart = ({
   records,
+  entries: prebuiltEntries,
   dimensionOptions,
   metric,
   range,
   buckets,
-  seriesHues,
-  seriesColors,
-  seriesMembers,
   seriesWeights,
 }: {
   records: DisplayUsageRecord[];
-  dimensionOptions: readonly MultiselectOption[];
+  entries?: ChartSeries[] | undefined;
+  dimensionOptions?: readonly MultiselectOption[] | undefined;
   metric: UsageMetric;
   range: UsageRange;
   buckets: ChartBucket[];
-  seriesHues?: ReadonlyMap<string, number> | undefined;
-  seriesColors?: ReadonlyMap<string, string> | undefined;
-  seriesMembers?: ReadonlyMap<string, readonly string[]> | undefined;
   seriesWeights?: ReadonlyMap<string, number> | undefined;
 }): TokenChartModel => {
-  const { values, details } = aggregateTokenRecords(records, metric, range, buckets);
-  const presentGroups = new Set(records.map(record => record.group));
-  const knownGroups = new Set(dimensionOptions.map(option => option.value));
-  const missingGroup = [...presentGroups].find(group => !knownGroups.has(group));
-  if (missingGroup !== undefined) {
-    throw new TypeError(`Usage overview series group is missing from dimension values: ${missingGroup}`);
-  }
-  const entries = withUniqueSeriesLegends(dimensionOptions
-    .filter(option => presentGroups.has(option.value))
-    .map((option, slot) => ({
-      id: option.value,
-      label: option.label,
-      hue: seriesHues?.get(option.value) ?? hueForSeriesSlot(slot),
-      color: seriesColors?.get(option.value),
-      members: seriesMembers?.get(option.value),
-    })));
+  const { values, details } = aggregateTokenRecords(records, metric, buckets);
+  const entries = prebuiltEntries ?? (() => {
+    const options = dimensionOptions ?? [];
+    const presentGroups = new Set(records.map(record => record.group));
+    const knownGroups = new Set(options.map(option => option.value));
+    const missingGroup = [...presentGroups].find(group => !knownGroups.has(group));
+    if (missingGroup !== undefined) {
+      throw new TypeError(`Usage overview series group is missing from dimension values: ${missingGroup}`);
+    }
+    return withUniqueSeriesLegends(options
+      .filter(option => presentGroups.has(option.value))
+      .map((option, slot) => ({
+        id: option.value,
+        label: option.label,
+        hue: hueForSeriesSlot(slot),
+      })));
+  })();
 
   const isPercent = metricConfig[metric].kind === 'percent';
   const series = entries
@@ -166,51 +163,55 @@ export const buildSearchChart = ({
     id,
     [...bucketValues.values()].reduce((sum, value) => sum + value, 0),
   ]));
-  const baseEntries = keyChartEntries(
-    [...presentGroups],
-    search.keys,
-    search.records,
-    stableSeriesHues([...presentGroups], allWeights),
-  );
+  const orderedKnownIds = search.keys.filter(key => presentGroups.has(key.id)).map(key => key.id);
+  const knownSet = new Set(orderedKnownIds);
+  const extraIds = [...presentGroups]
+    .filter(id => !knownSet.has(id))
+    .sort((left, right) => compareApiKeysByName(
+      { id: left, name: meta.get(left)?.name ?? left.slice(0, 8) },
+      { id: right, name: meta.get(right)?.name ?? right.slice(0, 8) },
+    ));
+  const items = [...orderedKnownIds, ...extraIds].map(id => ({
+    id,
+    label: meta.get(id)?.name ?? id.slice(0, 8),
+  }));
 
-  const { top, other: otherItems } = partitionSeriesForOther(baseEntries, allWeights, foldSmallSeries);
-  let entries = baseEntries;
-  let weights = allWeights;
-
-  if (otherItems.length > 0) {
+  const folded = foldChartSeries({
+    items,
+    baselineWeights: allWeights,
+    foldSmallSeries,
+    hidden,
+    otherLabel,
+  });
+  const weights = new Map<string, number>();
+  for (const entry of folded.entries) {
+    if (entry.id !== OTHER_SERIES_ID) weights.set(entry.id, allWeights.get(entry.id) ?? 0);
+  }
+  if (folded.hasVisibleOther) {
     const otherBuckets = new Map<string, number>();
-    for (const entry of otherItems) {
-      if (hidden.has(entry.id)) continue;
-      for (const [bucket, count] of groups.get(entry.id)!) {
+    let otherWeight = 0;
+    for (const id of folded.otherIds) {
+      if (hidden.has(id)) continue;
+      for (const [bucket, count] of groups.get(id)!) {
         otherBuckets.set(bucket, (otherBuckets.get(bucket) ?? 0) + count);
+        otherWeight += count;
       }
     }
-    const topSet = new Set(top.map(entry => entry.id));
-    const preservedTop = baseEntries.filter(entry => topSet.has(entry.id));
-    weights = new Map(preservedTop.map(entry => [entry.id, allWeights.get(entry.id)!]));
-    if (otherBuckets.size > 0) {
-      groups.set(OTHER_SERIES_ID, otherBuckets);
-      entries = withUniqueSeriesLegends([
-        ...preservedTop,
-        { id: OTHER_SERIES_ID, label: otherLabel, hue: 0, color: OTHER_SERIES_COLOR },
-      ]);
-      weights.set(OTHER_SERIES_ID, [...otherBuckets.values()].reduce((sum, value) => sum + value, 0));
-    } else {
-      entries = preservedTop;
-    }
+    groups.set(OTHER_SERIES_ID, otherBuckets);
+    weights.set(OTHER_SERIES_ID, otherWeight);
   }
 
   return {
-    entries,
+    entries: folded.entries,
     weights,
     buckets,
     kind: 'search',
     backends: [...backends].sort(),
     range,
-    other: otherSeriesGroup(otherItems),
+    other: folded.other,
     plot: {
       form: 'area',
-      data: areaChartData(buckets, entries.map(entry => ({
+      data: areaChartData(buckets, folded.entries.map(entry => ({
         entry,
         data: buckets.map(bucket => groups.get(entry.id)!.get(bucket.key) ?? 0),
       }))),
@@ -221,7 +222,6 @@ export const buildSearchChart = ({
 const aggregateTokenRecords = (
   records: DisplayUsageRecord[],
   metric: UsageMetric,
-  range: UsageRange,
   buckets: ChartBucket[],
 ) => {
   const values = new Map<string, Map<string, number | null>>();
@@ -242,8 +242,7 @@ const aggregateTokenRecords = (
     bucketDetails.set(group, detail);
 
     if (metricConfig[metric].kind !== 'percent') {
-      const bucketValues = values.get(bucket);
-      if (bucketValues === undefined) throw new RangeError(`Bucket is missing from the chart series: ${bucket}`);
+      const bucketValues = values.get(bucket)!;
       const value = plottableMetricValue(countersForRecord(record), metric);
       if (value !== null) {
         bucketValues.set(group, (bucketValues.get(group) ?? 0) + value);
@@ -263,46 +262,6 @@ const aggregateTokenRecords = (
   }
 
   return { values, details };
-};
-
-const keyChartEntries = (
-  presentKeyIds: string[],
-  metadata: SearchUsageResponse['keys'],
-  records: SearchUsageResponse['records'],
-  seriesHues?: ReadonlyMap<string, number>,
-): ChartSeries[] => {
-  const meta = new Map<string, { name: string | undefined; createdAt: string | undefined }>();
-  for (const key of metadata) meta.set(key.id, { name: key.name, createdAt: key.createdAt });
-  for (const record of records) {
-    const prev = meta.get(record.keyId);
-    meta.set(record.keyId, {
-      name: record.keyName ?? prev?.name,
-      createdAt: record.keyCreatedAt ?? prev?.createdAt,
-    });
-  }
-
-  const orderedIds = metadata.map(key => key.id);
-  const slotById = new Map<string, number>(orderedIds.map((id, index) => [id, index]));
-  [...new Set(presentKeyIds)]
-    .filter(id => !slotById.has(id))
-    .sort((left, right) => compareApiKeysByName(
-      { id: left, name: meta.get(left)?.name ?? left.slice(0, 8) },
-      { id: right, name: meta.get(right)?.name ?? right.slice(0, 8) },
-    ))
-    .forEach((id, index) => slotById.set(id, orderedIds.length + index));
-
-  return withUniqueSeriesLegends([...new Set(presentKeyIds)]
-    .map(id => {
-      const slot = slotById.get(id)!;
-      return {
-        id,
-        label: meta.get(id)?.name ?? id.slice(0, 8),
-        hue: seriesHues?.get(id) ?? hueForSeriesSlot(slot),
-        slot,
-      };
-    })
-    .sort((a, b) => a.slot - b.slot)
-    .map(({ slot: _, ...entry }) => entry));
 };
 
 export const summarizeUsage = (records: DisplayUsageRecord[]): TokenSummary => {
@@ -336,35 +295,29 @@ const percentOf = (numerator: DecimalString, denominator: DecimalString): number
 const addRecordToCounters = (counters: TokenCounters, record: DisplayUsageRecord) => {
   counters.requests += record.requests;
   if (record.cost !== null) counters.cost = sumDecimalStrings(counters.cost ?? '0', record.cost);
-  counters.input = sumDecimalStrings(counters.input, dim(record, 'input_tokens'));
-  counters.output = sumDecimalStrings(counters.output, dim(record, 'output_tokens'));
-  counters.cacheRead = sumDecimalStrings(counters.cacheRead, dim(record, 'input_cache_read_tokens'));
-  counters.cacheCreation = sumDecimalStrings(counters.cacheCreation, dim(record, 'input_cache_write_tokens'), dim(record, 'input_cache_write_1h_tokens'));
-  counters.inputImage = sumDecimalStrings(counters.inputImage, dim(record, 'input_image_tokens'));
-  counters.outputImage = sumDecimalStrings(counters.outputImage, dim(record, 'output_image_tokens'));
+  counters.input = sumDecimalStrings(counters.input, record.metrics.input_tokens ?? '0');
+  counters.output = sumDecimalStrings(counters.output, record.metrics.output_tokens ?? '0');
+  counters.cacheRead = sumDecimalStrings(counters.cacheRead, record.metrics.input_cache_read_tokens ?? '0');
+  counters.cacheCreation = sumDecimalStrings(counters.cacheCreation, record.metrics.input_cache_write_tokens ?? '0', record.metrics.input_cache_write_1h_tokens ?? '0');
+  counters.inputImage = sumDecimalStrings(counters.inputImage, record.metrics.input_image_tokens ?? '0');
+  counters.outputImage = sumDecimalStrings(counters.outputImage, record.metrics.output_image_tokens ?? '0');
 };
 
-const emptyCounters = (): TokenCounters => {
-  return {
-    requests: 0,
-    cost: null,
-    input: '0',
-    output: '0',
-    cacheRead: '0',
-    cacheCreation: '0',
-    inputImage: '0',
-    outputImage: '0',
-  };
-};
+const emptyCounters = (): TokenCounters => ({
+  requests: 0,
+  cost: null,
+  input: '0',
+  output: '0',
+  cacheRead: '0',
+  cacheCreation: '0',
+  inputImage: '0',
+  outputImage: '0',
+});
 
 const countersForRecord = (record: DisplayUsageRecord): TokenCounters => {
   const counters = emptyCounters();
   addRecordToCounters(counters, record);
   return counters;
-};
-
-const dim = (record: DisplayUsageRecord, key: BillingMetric): DecimalString => {
-  return record.metrics[key] ?? '0';
 };
 
 // Plot values cross into floating point exactly here, at the axis boundary.
@@ -379,17 +332,4 @@ const hasRequests = (details: Map<string, Map<string, TokenCounters>>, id: strin
     if ((bucket.get(id)?.requests ?? 0) > 0) return true;
   }
   return false;
-};
-
-export const bucketKeyForCallout = (
-  value: Date | number | string,
-  buckets: ChartBucket[],
-): string | null => {
-  if (value instanceof Date) {
-    return (
-      buckets.find(bucket => bucket.date.getTime() === value.getTime())?.key ??
-      null
-    );
-  }
-  return null;
 };

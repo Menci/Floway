@@ -1,7 +1,7 @@
 import { useMemo, type ReactNode } from 'react';
 
-import { ChartCalloutPopover } from './callout-popover';
-import { chartPointerOffset, type ChartHoverPointerStore } from './linked-hover';
+import { ChartCalloutPopover, chartPlotCalloutTarget } from './callout-popover';
+import type { ChartHoverPointerStore } from './linked-hover';
 
 // The cursor line states where the other chart is hovering, so it stands on its
 // own wherever that position lands in this plot. The popover is the part that
@@ -16,19 +16,10 @@ export function AssumedChartHover({ bottom, children, element, pointerStore, top
   top: number;
   x: number;
 }) {
-  const target = useMemo(() => ({
-    getBoundingClientRect: () => {
-      const rect = element.getBoundingClientRect();
-      const pointer = pointerStore.getSnapshot();
-      const offset = pointer === null ? null : chartPointerOffset(pointer, rect);
-      return new DOMRect(
-        rect.left + (offset?.x ?? x),
-        rect.top + (offset?.y ?? top + (rect.height - top - bottom) / 2),
-        0,
-        0,
-      );
-    },
-  }), [bottom, element, pointerStore, top, x]);
+  const target = useMemo(
+    () => chartPlotCalloutTarget(element, pointerStore, x, top, bottom),
+    [bottom, element, pointerStore, top, x],
+  );
   return <>
     <div
       aria-hidden="true"

@@ -1,7 +1,7 @@
 export { AssumedChartHover } from './assumed-hover';
 export { ChartCalloutPopover } from './callout-popover';
 export { ChartCalloutTable } from './callout-table';
-export { FluentChartPlot } from './fluent-plot';
+export { FluentChartPlot, useFluentSeriesPlot, type FluentChartCalloutRow } from './fluent-plot';
 export { chartTickStyle, useChartFrame } from './frame-styles';
 export { ChartHost } from './host';
 export { chartMargins, chartPlotWidth, chartTickCount } from './layout';
@@ -17,6 +17,7 @@ export {
 export { colorForHue, hueForSeriesSlot, OTHER_SERIES_COLOR } from './palette';
 export { ChartSection, SeriesIncludesText, type ChartSectionOther } from './section';
 export {
+  foldChartSeries,
   OTHER_SERIES_ID,
   otherSeriesGroup,
   partitionSeriesForOther,

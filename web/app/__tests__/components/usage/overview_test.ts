@@ -54,8 +54,7 @@ test('a rolling overview replaces overlapping hours and adds the remaining inter
     ['2026-04-30T00', 'model-a', 1], ['2026-04-30T00', 'model-b', 2],
     ['2026-05-01T00', 'model-a', 1], ['2026-05-02T00', 'model-b', 1],
   ]);
-  expect(usage.axes.none[0]).toMatchObject({ requests: 5, cost: '0.25', metrics: { input_tokens: '36028797018963968.4' } });
-  expect(usage.axes.model.map(({ group, requests }) => [group, requests])).toEqual([['model-a', 2], ['model-b', 3]]);
+  expect(usage.total[0]).toMatchObject({ requests: 5, cost: '0.25', metrics: { input_tokens: '36028797018963968.4' } });
   expect(usage.dimensionValues.models).toEqual(['model-a', 'model-b']);
 });
 
@@ -95,11 +94,11 @@ test('Usage keeps a baseline across metadata and display changes and replaces it
     const load = createUsageOverviewLoader();
     const filters = { model: ['model-a', 'model-b'], userId: [], upstream: [], keyId: [] };
     const signal = new AbortController().signal;
-    expect((await load('30d', 'model', filters, loadedAt, signal)).data?.axes.none[0]?.requests).toBe(4);
+    expect((await load('30d', 'model', filters, loadedAt, signal)).data?.total[0]?.requests).toBe(4);
     const next = await load('30d', 'upstream', { ...filters, model: ['model-b', 'model-a'] }, loadedAt, signal);
-    expect(next.data?.axes.none[0]?.requests).toBe(4);
+    expect(next.data?.total[0]?.requests).toBe(4);
     expect(next.data?.users.at(-1)?.username).toBe('after');
-    expect((await load('30d', 'upstream', filters, loadedAt, signal)).data?.axes.none).toEqual([]);
+    expect((await load('30d', 'upstream', filters, loadedAt, signal)).data?.total).toEqual([]);
     expect(cursors).toEqual([null, cursor, cursor, null]);
   } finally {
     vi.unstubAllGlobals();
@@ -136,7 +135,7 @@ test('Usage overview and dimension options order API keys by name rather than ke
   const display = usageOverviewForDisplay(response, 'keyId');
   expect(display.keys.map(k => k.name)).toEqual(['Key-2', 'key-10', 'Zulu']);
   expect(display.dimensionValues.keyIds).toEqual(['id-z', 'id-b', 'id-a']);
-  expect(display.axes.keyId.map(row => row.group)).toEqual(['id-z', 'id-b', 'id-a']);
+  expect(display.series.map(row => row.group)).toEqual(['id-z', 'id-b', 'id-a']);
 
   const keyDimension = usageDimensions({ usage: display, upstreams: [], currentUserId: '1', t: ((key: Parameters<TFunction>[0]) => i18n.t(key)) as TFunction })
     .find(dimension => dimension.key === 'keyId')!;

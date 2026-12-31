@@ -1,4 +1,14 @@
 import type { TokenSummary, UsageMetric } from './types';
+import type { DecimalString } from '@floway-dev/pricing';
+import {
+  decimalStringToPlottableNumber,
+  formatCompactCount,
+  formatCount,
+  formatDecimalQuantity,
+  formatUsd,
+  NO_READING,
+  usdFractionDigits,
+} from '@floway-dev/web-lib';
 
 export const metricConfig: Record<
   UsageMetric,
@@ -43,3 +53,31 @@ export const summaryMetrics: UsageMetric[][] = [
   ['cached', 'cachedRate'],
   ['cacheCreation'],
 ];
+
+// A compact spelling is three significant figures by construction, so unlike
+// the exact labels it has no precision to keep.
+export const formatCompactDecimalCount = (value: DecimalString, locale: string): string =>
+  formatCompactCount(decimalStringToPlottableNumber(value), locale);
+
+export const formatRatePercent = (rate: number | null): string =>
+  rate === null ? NO_READING : `${rate.toFixed(1)}%`;
+
+export const formatSummaryMetric = (
+  summary: TokenSummary,
+  metric: UsageMetric,
+  locale: string,
+): string => {
+  if (metric === 'requests') return formatCount(summary.requests, locale);
+  if (metric === 'cost') return formatUsd(summary.cost);
+  if (metric === 'cachedRate') return formatRatePercent(summary.cachedRate);
+  return formatDecimalQuantity(summary[summaryFieldForMetric[metric]]);
+};
+
+export const formatMetricValue = (value: number, metric: UsageMetric, locale: string): string => {
+  const { kind } = metricConfig[metric];
+  if (kind === 'percent') return `${value.toFixed(0)}%`;
+  if (kind === 'cost') {
+    return value <= 0 ? '$0' : `$${value.toFixed(usdFractionDigits(boundary => value >= Number(boundary)))}`;
+  }
+  return kind === 'count' ? formatCount(value, locale) : formatCompactCount(value, locale);
+};

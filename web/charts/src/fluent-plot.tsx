@@ -1,12 +1,53 @@
-import type { ChartProps } from '@fluentui/react-charts';
+import type { ChartProps, CustomizedCalloutData } from '@fluentui/react-charts';
 import { useEffect, useMemo, useRef, useState, type FocusEvent, type MouseEvent, type ReactElement, type ReactNode } from 'react';
 
 import { AssumedChartHover } from './assumed-hover';
 import { chartMargins, chartPlotWidth } from './layout';
 import { chartHoverPointer, LinkedChartAssumedHover, nearestChartPoint, useLinkedChartHover, type AssumedChartHover as ChartHover, type ChartHoverPointer } from './linked-hover';
 import { FluentChartPointMarkers } from './point-markers';
+import type { ChartSeries } from './series-legends';
+import { visibleSeriesData } from './series-selection';
 import type { ElementSize } from './use-element-size';
 import { makeStyles } from '@floway-dev/web-winui';
+
+export interface FluentChartCalloutRow {
+  entry: ChartSeries;
+  color: string;
+  value: number;
+}
+
+// A Fluent chart keeps its own focus state across a query switch, so it can ask
+// for a callout carrying legends from the dataset it just replaced. Such a row
+// is dropped rather than substituted so a table describing the data never names
+// a series the data does not have.
+export const useFluentSeriesPlot = (
+  entries: readonly ChartSeries[],
+  data: ChartProps,
+  hidden: ReadonlySet<string>,
+) => {
+  const entryByLegend = useMemo(() => new Map(entries.map(entry => [entry.legend, entry])), [entries]);
+  const visibleData = useMemo(() => visibleSeriesData(entries, data, hidden), [data, entries, hidden]);
+  const resolveCallout = <T extends ReactNode>(render: (time: number, rows: FluentChartCalloutRow[]) => T) => ({
+    focusCallout: (callout?: CustomizedCalloutData) => callout
+      ? render(
+          callout.x instanceof Date ? callout.x.getTime() : Number(callout.x),
+          callout.values.flatMap(value => {
+            const entry = entryByLegend.get(value.legend);
+            return entry ? [{ entry, color: value.color, value: Number(value.y) }] : [];
+          }),
+        )
+      : null,
+    pointerCallout: (time: number) => render(
+      time,
+      visibleData.lineChartData?.flatMap(series => {
+        const entry = entryByLegend.get(series.legend);
+        const point = series.data.find(candidate => candidate.x instanceof Date && candidate.x.getTime() === time);
+        return entry && point ? [{ entry, color: series.color!, value: Number(point.y) }] : [];
+      }) ?? [],
+    ),
+  });
+  return { visibleData, resolveCallout };
+};
 
 const usePlotStyles = makeStyles({
   // The focused point's callout, once the pointer has taken over.

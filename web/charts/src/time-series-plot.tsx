@@ -1,10 +1,10 @@
 import { area, curveMonotoneX, line } from 'd3-shape';
 import { memo, useMemo, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 
-import { ChartCalloutPopover } from './callout-popover';
+import { ChartCalloutPopover, chartPlotCalloutTarget } from './callout-popover';
 import { chartTickStyle } from './frame-styles';
 import { chartMargins, chartPlotWidth, chartTickCount } from './layout';
-import { chartHoverPointer, chartPointerOffset, nearestChartPoint, type ChartHoverPointer, type ChartHoverPointerStore } from './linked-hover';
+import { chartHoverPointer, nearestChartPoint, type ChartHoverPointer, type ChartHoverPointerStore } from './linked-hover';
 import { seriesRunBoundaryPoints } from './point-markers';
 import type { ElementSize } from './use-element-size';
 
@@ -256,19 +256,10 @@ export function TimeSeriesPlot({
   const resolvedActiveIndex = active !== null && active.index < timestamps.length ? active.index : null;
   const activeX = resolvedActiveIndex === null ? 0 : xOf(timestamps[resolvedActiveIndex]!);
 
-  const calloutTarget = useMemo(() => ({
-    getBoundingClientRect: () => {
-      const rect = element.getBoundingClientRect();
-      const pointer = pointerStore.getSnapshot();
-      const offset = pointer === null ? null : chartPointerOffset(pointer, rect);
-      return new DOMRect(
-        rect.left + (offset?.x ?? activeX),
-        rect.top + (offset?.y ?? plotTop + plotHeight / 2),
-        0,
-        0,
-      );
-    },
-  }), [activeX, element, plotHeight, plotTop, pointerStore]);
+  const calloutTarget = useMemo(
+    () => chartPlotCalloutTarget(element, pointerStore, activeX, plotTop, chartMargins.bottom),
+    [activeX, element, plotTop, pointerStore],
+  );
 
   const clearHover = () => {
     setActive(null);

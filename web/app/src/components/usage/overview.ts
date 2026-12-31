@@ -62,13 +62,7 @@ export const usageOverviewForDisplay = (data: TokenUsageOverviewResponse, groupB
   const users = data.users.filter(user => userIds.has(user.id)).sort((left, right) => left.id - right.id);
   return {
     series: sumAxis(buckets, groupBy, true, keyNames),
-    axes: {
-      none: sumAxis(buckets, 'none', false),
-      keyId: sumAxis(buckets, 'keyId', false, keyNames),
-      userId: sumAxis(buckets, 'userId', false),
-      model: sumAxis(buckets, 'model', false),
-      upstream: sumAxis(buckets, 'upstream', false),
-    },
+    total: sumAxis(buckets, 'none', false),
     dimensionValues,
     users,
     visibleUserIds: users.map(user => user.id),

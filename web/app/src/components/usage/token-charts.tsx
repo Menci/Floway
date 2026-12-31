@@ -6,13 +6,13 @@ import { dashboardChartBuckets } from '../monitoring/dashboard-time';
 import type { MonitoringDimension } from '../monitoring/dimension-controls';
 import { MonitoringDisplayOptionsMenu } from '../monitoring/display-options-menu';
 import { groupModelNames } from '../monitoring/model-grouping';
-import { UsageChartSection } from './chart-section';
-import { formatMetricValue } from './format';
+import { UsageChartSection } from './chart';
+import { formatMetricValue } from './metrics';
 import { buildTokenChart, summarizeUsage, usageRecordMetricWeight } from './plot';
 import { SummaryMetrics } from './summary-metrics';
 import type { DisplayUsageRecord, UsageGroupBy, UsageMetric, UsageOverviewResponse, UsageRange, UsageUpstream } from './types';
 import { usageUpstreamDimensionValue } from '@floway-dev/gateway-contracts';
-import { OTHER_SERIES_COLOR, OTHER_SERIES_ID, otherSeriesGroup, partitionSeriesForOther, stableSeriesHues } from '@floway-dev/web-charts';
+import { foldChartSeries, OTHER_SERIES_ID } from '@floway-dev/web-charts';
 import { useLocale } from '@floway-dev/web-i18n';
 import { EmptyStateLine } from '@floway-dev/web-ui';
 
@@ -68,6 +68,11 @@ export function TokenUsageCharts({ usage, dimensions, upstreams, groupBy, range,
         if (!bucketKeys.has(record.bucket)) continue;
         baselineWeights.set(record.group, (baselineWeights.get(record.group) ?? 0) + usageRecordMetricWeight(record, 'total'));
       }
+      const knownGroups = new Set(selected.options.map(option => option.value));
+      const missingGroup = [...presentRawGroups].find(group => !knownGroups.has(group));
+      if (missingGroup !== undefined) {
+        throw new TypeError(`Usage overview series group is missing from dimension values: ${missingGroup}`);
+      }
       groupedItems = selected.options
         .filter(option => presentRawGroups.has(option.value))
         .map(option => ({ id: option.value, label: option.label }));
@@ -81,53 +86,44 @@ export function TokenUsageCharts({ usage, dimensions, upstreams, groupBy, range,
       }
     }
 
-    const explicitHues = groupBy === 'upstream'
-      ? new Map(upstreams.map(upstream => [usageUpstreamDimensionValue(upstream.id), upstream.hue]))
-      : undefined;
-    const seriesHues = stableSeriesHues(groupedItems.map(item => item.id), baselineWeights, explicitHues);
-    const { top, other: otherItems } = partitionSeriesForOther(groupedItems, activeWeights, foldSmallSeries);
-    const otherIdSet = new Set(otherItems.map(item => item.id));
+    const folded = foldChartSeries({
+      items: groupedItems,
+      baselineWeights,
+      activeWeights,
+      explicitHues: groupBy === 'upstream'
+        ? new Map(upstreams.map(upstream => [usageUpstreamDimensionValue(upstream.id), upstream.hue]))
+        : undefined,
+      foldSmallSeries,
+      hidden,
+      otherLabel: t('charts.series.other'),
+    });
 
     const plotRecords: DisplayUsageRecord[] = [];
     for (const record of groupedRecords) {
-      if (otherIdSet.has(record.group)) {
+      if (folded.otherIds.has(record.group)) {
         if (!hidden.has(record.group)) plotRecords.push({ ...record, group: OTHER_SERIES_ID });
       } else {
         plotRecords.push(record);
       }
     }
 
-    const topSet = new Set(top.map(item => item.id));
-    // Preserve the metric-independent dimension order for stacking so switching
-    // metrics reorders the legend without shuffling stacked area bands.
-    const orderedTop = groupedItems.filter(item => topSet.has(item.id));
-    const plotOptions = [
-      ...orderedTop.map(item => ({ value: item.id, label: item.label })),
-      ...(otherItems.length > 0 ? [{ value: OTHER_SERIES_ID, label: t('charts.series.other') }] : []),
-    ];
-    const seriesMembers = new Map(orderedTop.flatMap(item => item.members === undefined ? [] : [[item.id, item.members] as const]));
-    const seriesColors = otherItems.length > 0 ? new Map([[OTHER_SERIES_ID, OTHER_SERIES_COLOR]]) : undefined;
-
     const chart = buildTokenChart({
       records: plotRecords,
-      dimensionOptions: plotOptions,
+      entries: folded.entries,
       metric,
       range,
       buckets,
-      seriesHues,
-      seriesColors,
-      seriesMembers,
       seriesWeights: activeWeights,
     });
 
     const summaryRecords = hidden.size === 0
-      ? usage.axes.none
+      ? usage.total
       : groupedRecords.filter(record => !hidden.has(record.group));
 
     return {
       summary: summarizeUsage(summaryRecords),
       chart,
-      other: otherSeriesGroup(otherItems),
+      other: folded.other,
     };
   }, [foldSmallSeries, groupBy, hidden, loadedAt, mergeModelVariants, metric, range, selected, t, upstreams, usage]);
 

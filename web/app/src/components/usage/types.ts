@@ -22,7 +22,7 @@ export interface DisplayUsageRecord {
 
 export interface UsageOverviewResponse {
   series: DisplayUsageRecord[];
-  axes: Record<UsageGroupBy | 'none', DisplayUsageRecord[]>;
+  total: DisplayUsageRecord[];
   dimensionValues: {
     keyIds: string[];
     userIds: number[];
@@ -97,6 +97,3 @@ export type TokenChartModel = ChartModelBase & { kind: 'token'; details: Map<str
 // Backends present in the window's data, not the current filter selection.
 export type SearchChartModel = ChartModelBase & { kind: 'search'; backends: string[]; other?: ChartSectionOther | undefined };
 export type UsageChartModel = TokenChartModel | SearchChartModel;
-
-export interface CalloutRow { id: string; label: string; color: string; value: number }
-export interface CalloutPoint { x: Date | number | string; rows: CalloutRow[] }

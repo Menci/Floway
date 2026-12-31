@@ -1,6 +1,5 @@
 import { useTranslation } from '../../i18n/translation';
-import { formatSummaryMetric } from './format';
-import { metricConfig, summaryMetrics } from './metrics';
+import { formatSummaryMetric, metricConfig, summaryMetrics } from './metrics';
 import type { TokenSummary, UsageMetric } from './types';
 import { useLocale } from '@floway-dev/web-i18n';
 import { Text, ToggleButton, makeStyles, mergeClasses } from '@floway-dev/web-winui';

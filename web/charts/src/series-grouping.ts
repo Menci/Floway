@@ -1,5 +1,5 @@
 import { hueForSeriesSlot, OTHER_SERIES_COLOR } from './palette';
-import type { SeriesLegendEntry } from './series-legends';
+import { withUniqueSeriesLegends, type ChartSeries, type SeriesLegendEntry } from './series-legends';
 
 // Caps folded charts at 9 individual series plus neutral Other so a folded
 // plot fits within one `SERIES_HUES` pass on the baseline ranking.
@@ -60,4 +60,47 @@ export const partitionSeriesForOther = <T extends { id: string }>(
   // Folding a single minor series into Other would merely rename it.
   if (minor.length < 2) return { top: ranked, other: [] };
   return { top: major, other: minor };
+};
+
+// Preserves the input's metric-independent series order for stacking while
+// computing baseline-stable hues, active-weight Top-9/Other folding, and an
+// optional Other plot entry only when at least one folded member stays visible.
+export const foldChartSeries = <T extends { id: string; label: string; members?: readonly string[] | undefined }>({
+  items,
+  baselineWeights,
+  activeWeights = baselineWeights,
+  explicitHues,
+  foldSmallSeries,
+  hidden,
+  otherLabel,
+  includeEmptyOther = false,
+}: {
+  items: readonly T[];
+  baselineWeights: ReadonlyMap<string, number>;
+  activeWeights?: ReadonlyMap<string, number> | undefined;
+  explicitHues?: ReadonlyMap<string, number> | undefined;
+  foldSmallSeries: boolean;
+  hidden: ReadonlySet<string>;
+  otherLabel: string;
+  includeEmptyOther?: boolean | undefined;
+}): {
+  entries: ChartSeries[];
+  other: ChartSectionOther | undefined;
+  otherIds: Set<string>;
+  hasVisibleOther: boolean;
+} => {
+  const hues = stableSeriesHues(items.map(item => item.id), baselineWeights, explicitHues);
+  const { top, other: otherItems } = partitionSeriesForOther(items, activeWeights, foldSmallSeries);
+  const topIds = new Set(top.map(item => item.id));
+  const otherIds = new Set(otherItems.map(item => item.id));
+  const hasVisibleOther = otherItems.some(item => !hidden.has(item.id));
+  const preservedTop: SeriesLegendEntry[] = items
+    .filter(item => topIds.has(item.id))
+    .map(item => ({ id: item.id, label: item.label, hue: hues.get(item.id)!, members: item.members }));
+  const entries = withUniqueSeriesLegends(
+    otherItems.length > 0 && (hasVisibleOther || includeEmptyOther)
+      ? [...preservedTop, { id: OTHER_SERIES_ID, label: otherLabel, hue: 0, color: OTHER_SERIES_COLOR }]
+      : preservedTop,
+  );
+  return { entries, other: otherSeriesGroup(otherItems), otherIds, hasVisibleOther };
 };

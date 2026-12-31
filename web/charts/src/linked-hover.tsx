@@ -19,7 +19,6 @@ interface LinkedHoverState {
 interface LinkedChartHoverStore extends ChartHoverPointerStore {
   getHover: () => LinkedHoverState | null;
   report: (sourceId: string, pointer: ChartHoverPointer | null) => void;
-  subscribeHover: (listener: () => void) => () => void;
 }
 
 export interface AssumedChartHover {
@@ -51,10 +50,6 @@ const createLinkedHoverStore = (): LinkedChartHoverStore => {
       publish({ sourceId, pointer });
     },
     subscribe: listener => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    subscribeHover: listener => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
@@ -110,7 +105,7 @@ export const useLinkedChartHover = () => {
       const hover = store.getHover();
       return hover === null || hover.sourceId === id ? null : hover.pointer;
     },
-    subscribe: store.subscribeHover,
+    subscribe: store.subscribe,
   }), [id, store]);
   return { assumedHover, pointerStore: store, report };
 };

@@ -1,9 +1,23 @@
-import { LineChart, type CustomizedCalloutData } from '@fluentui/react-charts';
+import { LineChart } from '@fluentui/react-charts';
 import { useMemo, type ReactNode } from 'react';
 
 import { useTranslation } from '../../i18n/translation';
 import type { PerformancePlot, PerformanceChartPointDetails } from './plot';
-import { ChartSection, type ChartSectionOther, type ChartSeries, ChartCalloutTable, chartTickCount, chartTickValues, formatAxisDate, formatCalloutTitle, useChartFrame, ChartHost, FluentChartPlot, visibleSeriesData } from '@floway-dev/web-charts';
+import {
+  ChartCalloutTable,
+  ChartHost,
+  ChartSection,
+  chartTickCount,
+  chartTickValues,
+  FluentChartPlot,
+  formatAxisDate,
+  formatCalloutTitle,
+  useChartFrame,
+  useFluentSeriesPlot,
+  type ChartSectionOther,
+  type ChartSeries,
+  type FluentChartCalloutRow,
+} from '@floway-dev/web-charts';
 import { useLocale } from '@floway-dev/web-i18n';
 import { formatDuration, formatTokenRate } from '@floway-dev/web-lib';
 import { makeStyles } from '@floway-dev/web-winui';
@@ -64,31 +78,18 @@ function PerformanceChart({ chart, hidden }: { chart: PerformancePlot; hidden: S
   const formatter = chart.metric === 'ttft'
     ? (value: number) => formatDuration(value, locale)
     : formatTokenRate;
-  const entryByLegend = useMemo(() => new Map(chart.entries.map(entry => [entry.legend, entry])), [chart.entries]);
-  const visibleData = useMemo(() => visibleSeriesData(chart.entries, chart.data, hidden), [chart.data, chart.entries, hidden]);
+  const { visibleData, resolveCallout } = useFluentSeriesPlot(chart.entries, chart.data, hidden);
   const values = visibleData.lineChartData?.flatMap(series => series.data.map(point => point.y).filter((value): value is number => typeof value === 'number' && value > 0)) ?? [];
   const yRange = values.length ? { yMaxValue: Math.max(...values), yMinValue: Math.min(...values) } : {};
   const labelByTime = useMemo(() => new Map(chart.buckets.map(bucket => [bucket.date.getTime(), bucket.label])), [chart.buckets]);
-  // The chart keeps its focus state across a range or metric switch and can ask
-  // for a callout carrying legends from the replaced dataset; such a row is
-  // dropped rather than substituted.
-  const callout = (time: number, values: ReadonlyArray<{ legend: string; y: number; color: string }>) => {
-    const rows = values
-      .filter(item => item.y > 0)
-      .toSorted((left, right) => right.y - left.y)
-      .flatMap(item => {
-        const entry = entryByLegend.get(item.legend);
-        return entry ? [{ color: item.color, entry }] : [];
-      });
-    return rows.length === 0 ? null : <PerformanceChartCallout details={chart.details.get(time)} rows={rows} title={formatCalloutTitle(new Date(time), labelByTime, locale)} />;
-  };
-  const focusCallout = (data?: CustomizedCalloutData) => data
-    ? callout(data.x instanceof Date ? data.x.getTime() : Number(data.x), data.values)
-    : null;
-  const pointerCallout = (time: number) => callout(time, visibleData.lineChartData?.flatMap(series => {
-    const point = series.data.find(candidate => candidate.x instanceof Date && candidate.x.getTime() === time);
-    return point ? [{ legend: series.legend, y: Number(point.y), color: series.color! }] : [];
-  }) ?? []);
+  const { focusCallout, pointerCallout } = resolveCallout((time: number, rawRows: FluentChartCalloutRow[]) => {
+    const rows = rawRows
+      .filter(item => item.value > 0)
+      .toSorted((left, right) => right.value - left.value);
+    return rows.length === 0
+      ? null
+      : <PerformanceChartCallout details={chart.details.get(time)} rows={rows} title={formatCalloutTitle(new Date(time), labelByTime, locale)} />;
+  });
 
   return <ChartHost className={chartStyles.root} emptyText={t('monitoring.performance.empty')} hasData={Boolean(visibleData.lineChartData?.length)}>
     {({ element, size }) => <FluentChartPlot data={visibleData} element={element} end={chart.buckets.at(-1)!.date.getTime()} form="line" margins={chartMargins} renderCallout={pointerCallout} size={size} start={chart.buckets[0]!.date.getTime()}>

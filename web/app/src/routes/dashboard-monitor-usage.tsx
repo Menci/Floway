@@ -8,7 +8,7 @@ import { scopeMonitoringIdentity } from '../components/monitoring/filter-state';
 import { MonitoringTimeRange } from '../components/monitoring/time-range';
 import { useMonitoringQuery } from '../components/monitoring/use-poll';
 import { SEARCH_BACKEND_LABEL_KEYS } from '../components/search/backend';
-import { UsageChartSection } from '../components/usage/chart-section';
+import { UsageChartSection } from '../components/usage/chart';
 import { createUsageOverviewLoader, loadUsagePageData, type UsageOverviewLoader } from '../components/usage/data';
 import { usageDimensions } from '../components/usage/dimensions';
 import { UsageGrouping } from '../components/usage/grouping';

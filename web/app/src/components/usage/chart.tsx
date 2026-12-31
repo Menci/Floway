@@ -1,10 +1,28 @@
-import { AreaChart, LineChart, type CustomizedCalloutData } from '@fluentui/react-charts';
-import { useLayoutEffect, useMemo, useRef, type ComponentProps } from 'react';
+import { AreaChart, LineChart } from '@fluentui/react-charts';
+import { useLayoutEffect, useMemo, useRef, type ComponentProps, type ReactNode } from 'react';
 
 import { useTranslation } from '../../i18n/translation';
-import { hasUsageCallout, UsageChartCallout } from './callout';
-import type { CalloutPoint, UsageChartModel } from './types';
-import { ChartHost, chartMargins, chartPlotWidth, chartTickCount, chartTickValues, FluentChartPlot, formatAxisDate, useChartFrame, visibleSeriesData } from '@floway-dev/web-charts';
+import { formatCompactDecimalCount, formatRatePercent } from './metrics';
+import { summarizeCounters } from './plot';
+import type { UsageChartModel } from './types';
+import {
+  ChartCalloutTable,
+  ChartHost,
+  ChartSection,
+  chartMargins,
+  chartPlotWidth,
+  chartTickCount,
+  chartTickValues,
+  FluentChartPlot,
+  formatAxisDate,
+  formatCalloutTitle,
+  useChartFrame,
+  useFluentSeriesPlot,
+  type ChartSectionOther,
+  type FluentChartCalloutRow,
+} from '@floway-dev/web-charts';
+import { useLocale } from '@floway-dev/web-i18n';
+import { formatCount, formatUsd } from '@floway-dev/web-lib';
 import { makeStyles } from '@floway-dev/web-winui';
 
 // Distinct hues are how a multi-series plot is read, so the series paint is
@@ -25,35 +43,101 @@ const useAreaBoundaryStyles = makeStyles({
   },
 });
 
+const TOKEN_CALLOUT_COLUMNS = ['requests', 'cost', 'total', 'cached', 'cachedRate', 'prefill', 'output'] as const;
+
+export function UsageChartSection({
+  actions,
+  chart,
+  detailsLabel,
+  hidden,
+  onHiddenChange,
+  other,
+  title,
+  valueFormatter,
+}: {
+  actions?: ReactNode;
+  chart: UsageChartModel;
+  detailsLabel: string;
+  hidden: Set<string>;
+  onHiddenChange: (next: Set<string>) => void;
+  other?: ChartSectionOther | undefined;
+  title: string;
+  valueFormatter: (value: number) => string;
+}) {
+  return (
+    <ChartSection
+      actions={actions}
+      controlsLabel={detailsLabel}
+      entries={chart.entries}
+      hidden={hidden}
+      onHiddenChange={onHiddenChange}
+      other={other}
+      title={title}
+      weights={chart.weights}
+    >
+      <UsageChart chart={chart} hidden={hidden} valueFormatter={valueFormatter} />
+    </ChartSection>
+  );
+}
+
 export function UsageChart({ chart, hidden, valueFormatter }: { chart: UsageChartModel; hidden: Set<string>; valueFormatter: (value: number) => string }) {
   const { t } = useTranslation();
+  const locale = useLocale();
   const areaBoundaryStyles = useAreaBoundaryStyles();
   const chartRootStyles = useChartFrame();
-  const entryByLegend = useMemo(() => new Map(chart.entries.map(entry => [entry.legend, entry])), [chart.entries]);
-  const visibleData = useMemo(() => visibleSeriesData(chart.entries, chart.plot.data, hidden), [chart.entries, chart.plot.data, hidden]);
-  const labelByTime = useMemo(() => new Map(chart.buckets.map(bucket => [bucket.date.getTime(), bucket.label])), [chart.buckets]);
+  const { visibleData, resolveCallout } = useFluentSeriesPlot(chart.entries, chart.plot.data, hidden);
+  const bucketByTime = useMemo(
+    () => new Map(chart.buckets.map(bucket => [bucket.date.getTime(), bucket])),
+    [chart.buckets],
+  );
+  const labelByTime = useMemo(
+    () => new Map(chart.buckets.map(bucket => [bucket.date.getTime(), bucket.label])),
+    [chart.buckets],
+  );
 
-  const renderCallout = (point: CalloutPoint) => hasUsageCallout(chart, point)
-    ? <UsageChartCallout chart={chart} labelByTime={labelByTime} point={point} valueFormatter={valueFormatter} />
-    : null;
-  // The chart keeps its own focus state across a query switch, so it
-  // can ask for a callout carrying legends from the dataset it just replaced.
-  // Such a row is dropped rather than substituted -- a table describing the
-  // data must not name a series the data does not have.
-  const focusCallout = (data?: CustomizedCalloutData) => data ? renderCallout({
-    x: data.x,
-    rows: data.values.flatMap(value => {
-      const entry = entryByLegend.get(value.legend);
-      return entry ? [{ id: entry.id, label: entry.label, color: value.color, value: Number(value.y) }] : [];
-    }),
-  }) : null;
-  const pointerCallout = (time: number) => renderCallout({
-    x: new Date(time),
-    rows: visibleData.lineChartData?.flatMap(series => {
-      const entry = entryByLegend.get(series.legend);
-      const value = series.data.find(candidate => candidate.x instanceof Date && candidate.x.getTime() === time);
-      return entry && value ? [{ id: entry.id, label: entry.label, color: series.color!, value: Number(value.y) }] : [];
-    }) ?? [],
+  // Zero-height area segments only preserve stack position. A line point at 0%
+  // is a measured value and remains visible in its callout.
+  const { focusCallout, pointerCallout } = resolveCallout((time: number, rawRows: FluentChartCalloutRow[]) => {
+    const rows = (chart.plot.form === 'area' ? rawRows.filter(row => row.value > 0) : rawRows)
+      .toSorted((left, right) => right.value - left.value);
+    if (rows.length === 0) return null;
+    const bucketDetails = chart.kind === 'token' ? chart.details.get(bucketByTime.get(time)?.key ?? '') : undefined;
+    const title = formatCalloutTitle(new Date(time), labelByTime, locale);
+    return (
+      <div className="grid max-w-[min(650px,calc(100vw-48px))] min-w-[220px] gap-1 overflow-hidden">
+        {bucketDetails ? (
+          <ChartCalloutTable
+            columns={TOKEN_CALLOUT_COLUMNS.map(key => ({ key, label: t(`monitoring.usage.callout.${key}`) }))}
+            rows={rows.flatMap(({ color, entry }) => {
+              const counters = bucketDetails.get(entry.id);
+              if (!counters) return [];
+              const summary = summarizeCounters(counters);
+              return [{
+                color,
+                key: entry.id,
+                label: entry.label,
+                values: [
+                  formatCount(summary.requests, locale),
+                  formatUsd(summary.cost),
+                  formatCompactDecimalCount(summary.total, locale),
+                  formatCompactDecimalCount(summary.cacheRead, locale),
+                  formatRatePercent(summary.cachedRate),
+                  formatCompactDecimalCount(summary.prefill, locale),
+                  formatCompactDecimalCount(summary.output, locale),
+                ],
+              }];
+            })}
+            title={title}
+          />
+        ) : (
+          <ChartCalloutTable
+            columns={[{ key: 'requests', label: t('monitoring.usage.callout.requests') }]}
+            rows={rows.map(({ color, entry, value }) => ({ color, key: entry.id, label: entry.label, values: [valueFormatter(value)] }))}
+            title={title}
+          />
+        )}
+      </div>
+    );
   });
 
   const hasData = visibleData.lineChartData?.some(series => series.data.length > 0) ?? false;
