@@ -18,21 +18,14 @@
 import type { AuthenticationResponseJSON } from '@simplewebauthn/server';
 import { z } from 'zod';
 
-import { isRecord } from './shared/field-validators.ts';
 import { accessPrincipalSchema, accessRecordInputSchema, accessTargetScopeSchema } from '@floway-dev/gateway-access-control';
 import {
-  ANTHROPIC_MESSAGES_CACHE_TTL_VALUES,
+  type ClientSettingsOverrides,
   CUSTOM_API_KEY_MAX_LENGTH,
   hasOpenIdScope,
   isMetricsBucketGranularity,
-  isValidModelPattern,
   KEY_SOURCES,
-  normalizeClientSettingsOverrides,
-  OPENAI_CHAT_COMPLETIONS_REASONING_TEXT_FIELD_VALUES,
-  OPENAI_CHAT_COMPLETIONS_ROUND_TRIP_SIDECAR_VALUES,
-  OPENAI_RESPONSES_RETENTION_MAX_SECONDS,
-  OPENAI_RESPONSES_RETENTION_MIN_SECONDS,
-  OPENAI_RESPONSES_RETENTION_STEP_SECONDS,
+  parseClientSettingsOverrides,
   parsePublicOrigin,
   parseSignInUrl,
   PASSKEY_NAME_MAX_LENGTH,
@@ -40,12 +33,14 @@ import {
   SINGLE_SIGN_ON_PROVIDER_NAME_MAX_LENGTH,
   SINGLE_SIGN_ON_SESSION_MAX_HOURS,
   RETENTION_MAX_SECONDS,
-  STREAM_ITEM_SERIALIZATION_VALUES,
   SUPPORTED_LANGUAGES,
   type MetricsBucketGranularity,
   tokenUsageUnattributedUserId,
 } from '@floway-dev/gateway-contracts';
 import type { SingleSignOnSettings } from '@floway-dev/gateway-repo';
+import type { WebSearchConfig } from '@floway-dev/gateway-web-search';
+import { parseWebSearchConfigStrict } from '@floway-dev/gateway-web-search';
+import { isJsonObject } from '@floway-dev/json-shared';
 import {
   disabledPublicModelIdsSchema,
   generationSchema,
@@ -105,9 +100,19 @@ export const passkeyNameSchema = z.string()
 const authenticatorAttachmentSchema = z.enum(['platform', 'cross-platform']);
 
 const clientExtensionResultsSchema = z.custom<AuthenticationResponseJSON['clientExtensionResults']>(
-  isRecord,
+  isJsonObject,
   { error: 'clientExtensionResults must be an object' },
 );
+
+const parsedBy = <T>(parser: (value: unknown) => T): z.ZodType<T, T> =>
+  z.unknown().refine(value => value !== undefined).transform((value, ctx): T => {
+    try {
+      return parser(value);
+    } catch (cause) {
+      ctx.addIssue({ code: 'custom', message: cause instanceof Error ? cause.message : String(cause) });
+      return z.NEVER;
+    }
+  }) as unknown as z.ZodType<T, T>;
 
 const authenticationResponseSchema = z.object({
   id: z.string().min(1),
@@ -231,16 +236,6 @@ export const updateOwnPreferencesBody = z.object({
 // The 10-year upper bound rejects absurd inputs as a clean validation error
 // rather than letting them through as de-facto "never expire".
 const dumpRetentionSecondsSchema = z.number().int().positive().max(RETENTION_MAX_SECONDS).nullable();
-// Keep the wire/storage unit aligned with dump retention while requiring the
-// dashboard's whole-day OpenAI Responses contract at every control-plane boundary.
-const openaiResponsesRetentionSecondsSchema = z.union([
-  z.literal(0),
-  z.number()
-    .int()
-    .min(OPENAI_RESPONSES_RETENTION_MIN_SECONDS)
-    .max(OPENAI_RESPONSES_RETENTION_MAX_SECONDS)
-    .multipleOf(OPENAI_RESPONSES_RETENTION_STEP_SECONDS),
-]);
 
 // `key_source` picks how the raw key on this create/rotate request is
 // produced: 'generate' means the gateway mints an sk-...T3BlbkFJ... token
@@ -255,44 +250,7 @@ const keySourceShape = {
 const apiKeyUpstreamIdsSchema = z.array(z.string().min(1))
   .refine(ids => new Set(ids).size === ids.length, { message: 'upstream_ids contains duplicates' }).nullable().exactOptional();
 
-const streamingHttpProtocolBooleansSchema = z.object({
-  openaiResponses: z.boolean().exactOptional(),
-  openaiChatCompletions: z.boolean().exactOptional(),
-  anthropicMessages: z.boolean().exactOptional(),
-  geminiGenerateContent: z.boolean().exactOptional(),
-  openaiCompletions: z.boolean().exactOptional(),
-  openaiAudioSpeech: z.boolean().exactOptional(),
-  openaiAudioTranscriptions: z.boolean().exactOptional(),
-}).strict();
-
-const earlyStreamResponseOverrideSchema = z.discriminatedUnion('mode', [
-  z.object({
-    mode: z.literal('all'),
-    value: z.boolean(),
-  }).strict(),
-  z.object({
-    mode: z.literal('per-protocol'),
-    protocols: streamingHttpProtocolBooleansSchema,
-  }).strict(),
-]);
-
-const modelPatternListSchema = z.array(
-  z.string().refine(isValidModelPattern, 'Enter a non-empty regular expression.'),
-);
-
-export const clientSettingsOverridesBody = z.object({
-  randomizeUpstreams: z.boolean().exactOptional(),
-  openaiResponsesRetentionSeconds: openaiResponsesRetentionSecondsSchema.exactOptional(),
-  earlyStreamResponse: earlyStreamResponseOverrideSchema.exactOptional(),
-  streamItemSerialization: z.enum(STREAM_ITEM_SERIALIZATION_VALUES).exactOptional(),
-  openaiResponsesPingKeepAlive: z.boolean().exactOptional(),
-  anthropicMessagesCacheTtl: z.enum(ANTHROPIC_MESSAGES_CACHE_TTL_VALUES).exactOptional(),
-  anthropicMessagesSafeguardsModels: modelPatternListSchema.exactOptional(),
-  codexAutoApprovalModels: modelPatternListSchema.exactOptional(),
-  openaiChatCompletionsReasoningTextField: z.enum(OPENAI_CHAT_COMPLETIONS_REASONING_TEXT_FIELD_VALUES).exactOptional(),
-  openaiChatCompletionsRoundTripSidecar: z.enum(OPENAI_CHAT_COMPLETIONS_ROUND_TRIP_SIDECAR_VALUES).exactOptional(),
-  openaiChatCompletionsNormalizeSameProtocolReasoning: z.boolean().exactOptional(),
-}).strict().transform(normalizeClientSettingsOverrides);
+export const clientSettingsOverridesBody = parsedBy<ClientSettingsOverrides>(parseClientSettingsOverrides);
 
 export const createKeyBody = z.object({
   name: z.string().min(1),
@@ -414,25 +372,7 @@ export const upstreamOptionsQuery = z.object({ view: z.enum(['key', 'view', 'all
 
 // --- search config ---
 
-export const webSearchConfigSchema = z.object({
-  backend: z.enum(['disabled', 'tavily', 'microsoft-web-iq', 'jina']),
-  tavily: z.object({ apiKey: z.string() }),
-  microsoftWebIq: z.object({ apiKey: z.string() }),
-  jina: z.object({ apiKey: z.string() }),
-  passthroughOpenAiSearch: z.object({
-    enabled: z.boolean(),
-    upstreamId: z.string(),
-    model: z.string(),
-  }),
-}).superRefine((config, ctx) => {
-  if (!config.passthroughOpenAiSearch.enabled) return;
-  if (config.passthroughOpenAiSearch.upstreamId.trim() === '') {
-    ctx.addIssue({ code: 'custom', path: ['passthroughOpenAiSearch', 'upstreamId'], message: 'Select an upstream' });
-  }
-  if (config.passthroughOpenAiSearch.model.trim() === '') {
-    ctx.addIssue({ code: 'custom', path: ['passthroughOpenAiSearch', 'model'], message: 'Select a model' });
-  }
-});
+export const webSearchConfigSchema = parsedBy<WebSearchConfig>(parseWebSearchConfigStrict);
 
 // --- model aliases ---
 

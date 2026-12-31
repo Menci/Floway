@@ -7,7 +7,6 @@ import {
   type UpstreamAccess,
 } from '../access-control/upstream-edit.ts';
 import type { reorderUpstreamsBody, updateUpstreamBody, upstreamOptionsQuery } from '../schemas.ts';
-import { isRecord } from '../shared/field-validators.ts';
 import { createContextPluginLease, withContextKindLease } from '../shared/plugin-lease.ts';
 import { appendUpstream, saveUpstream } from '../shared/save-upstreams.ts';
 import { loadCachedModelsForDashboard, modelsCacheStatus } from './models-cache-projection.ts';
@@ -29,6 +28,7 @@ import {
   shortId,
   userFromContext,
 } from '@floway-dev/gateway-runtime';
+import { isJsonObject } from '@floway-dev/json-shared';
 import {
   isDirectFallbackId,
   normalizeProxyFallbackList,
@@ -174,7 +174,7 @@ const mergeConfigPatch = (
   existing: UpstreamRecord,
   patch: unknown,
 ): ValidationResult<unknown> => {
-  if (!isRecord(patch)) return { ok: false, error: 'config must be an object' };
+  if (!isJsonObject(patch)) return { ok: false, error: 'config must be an object' };
   if (registration.mergeConfigPatch !== undefined) {
     try {
       return { ok: true, value: registration.mergeConfigPatch(existing, patch) };
@@ -185,7 +185,7 @@ const mergeConfigPatch = (
   return {
     ok: true,
     value: {
-      ...(isRecord(existing.config) ? structuredClone(existing.config) : {}),
+      ...(isJsonObject(existing.config) ? structuredClone(existing.config) : {}),
       ...structuredClone(patch),
     },
   };
