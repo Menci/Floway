@@ -1,14 +1,16 @@
-import { useCallback, useState } from 'react';
+import { useState } from 'react';
 
-import { api, callApi, callApiNoContent } from '../api/client';
+import { abortOptions, api, callApi, callApiNoContent } from '../api/client';
+import { mergeResults } from '../api/partial-results';
 import type { ProxyRecord, BackoffRow } from '../api/types';
+import { useConfirmedAction } from '../components/confirmed-action';
 import { ProxyDialog } from '../components/proxy/dialog';
 import { ProxyList } from '../components/proxy/list';
 import { useTranslation } from '../i18n/translation';
 import { ensureUpstreamKindsResolved } from '../upstreams';
 import type { Route } from './+types/dashboard-providers-proxy';
 import { requireDashboardAdmin } from './guards';
-import { ConfirmDialog, PageHeader, EmptyStateLine, OutcomeMessageBar, useOutcomeToasts, Panel, ResourceListActions, ResourceListPanel, useDialogInvocation, useRefresh } from '@floway-dev/web-ui';
+import { PageHeader, EmptyStateLine, OutcomeMessageBar, Panel, ResourceListActions, ResourceListPanel, useDialogInvocation, useRefresh } from '@floway-dev/web-ui';
 
 // `null` is a fetch that failed, distinct from a deployment that genuinely has
 // no proxy: an empty list invites a second copy of a proxy that already exists.
@@ -18,92 +20,55 @@ interface LoaderData {
   error: string | null;
 }
 
-const loadPageData = async (): Promise<LoaderData> => {
-  const [proxiesRes, backoffsRes] = await Promise.all([
-    callApi(() => api.api.proxies.$get()),
-    callApi(() => api.api.proxies.backoffs.$get()),
+const loadPageData = async (
+  current: Pick<LoaderData, 'proxies' | 'backoffs'>,
+  signal?: AbortSignal,
+): Promise<LoaderData> => {
+  const [proxies, backoffs] = await Promise.all([
+    callApi(() => api.api.proxies.$get(undefined, abortOptions(signal))),
+    callApi(() => api.api.proxies.backoffs.$get(undefined, abortOptions(signal))),
   ]);
-  if (backoffsRes.data) {
-    await ensureUpstreamKindsResolved(backoffsRes.data.map(row => row.upstream.kind));
+  if (backoffs.data && !signal?.aborted) {
+    await ensureUpstreamKindsResolved(backoffs.data.map(row => row.upstream.kind));
   }
-  return {
-    proxies: proxiesRes.data ?? null,
-    backoffs: backoffsRes.data ?? null,
-    error: proxiesRes.error?.message ?? backoffsRes.error?.message ?? null,
-  };
+  const { values, error } = mergeResults(current, { proxies, backoffs });
+  return { ...values, error };
 };
 
 export async function clientLoader({ request }: Route.ClientLoaderArgs): Promise<LoaderData> {
   await requireDashboardAdmin(request);
-  return await loadPageData();
+  return await loadPageData({ proxies: null, backoffs: null }, request.signal);
 }
 
 export default function DashboardProvidersProxy({ loaderData }: Route.ComponentProps) {
   const { t } = useTranslation();
-  const toasts = useOutcomeToasts();
-
-  const [proxies, setProxies] = useState(loaderData.proxies);
-  const [loadError, setLoadError] = useState(loaderData.error);
-
-  const [backoffs, setBackoffs] = useState(loaderData.backoffs);
-  const editorDialog = useDialogInvocation<ProxyRecord | null>();
-  const deleteDialog = useDialogInvocation<ProxyRecord>();
-  const [mutating, setMutating] = useState(false);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
-
-  const openDeleteDialog = (target: ProxyRecord) => {
-    setDeleteError(null);
-    deleteDialog.open(target);
-  };
-
-  const refreshProxies = useCallback(async (signal: AbortSignal) => {
-    setLoadError(null);
-    const [proxiesRes, backoffsRes] = await Promise.all([
-      callApi(() => api.api.proxies.$get(undefined, { init: { signal } })),
-      callApi(() => api.api.proxies.backoffs.$get(undefined, { init: { signal } })),
-    ]);
-    // Set together or not at all: a torn pair shows proxies from one round trip
-    // beside backoffs from another.
-    if (signal.aborted) return;
-    if (backoffsRes.data) {
-      await ensureUpstreamKindsResolved(backoffsRes.data.map(row => row.upstream.kind));
-      if (signal.aborted) return;
-    }
-    if (proxiesRes.data) setProxies(proxiesRes.data);
-    if (backoffsRes.data) setBackoffs(backoffsRes.data);
-    setLoadError(proxiesRes.error?.message ?? backoffsRes.error?.message ?? null);
-  }, []);
-
-  const { refresh, refreshing } = useRefresh(refreshProxies);
-
+  const [data, setData] = useState(loaderData);
+  const { proxies, backoffs, error } = data;
   const loaded = proxies !== null && backoffs !== null;
-
-  const handleDeleteConfirm = useCallback(async (target: ProxyRecord) => {
-    setMutating(true);
-    setDeleteError(null);
-
-    const handle = toasts.start(t('proxies.toast.delete.pending', { name: target.name }));
-    const result = await callApiNoContent(() => api.api.proxies[':id'].$delete({ param: { id: target.id } }));
-
-    setMutating(false);
-    if (result.error) {
-      handle.settle();
-      const raw = result.error.raw;
-      // Only the 409 member of the delete route's failure union names the
-      // upstreams still pointing at this proxy.
-      const referencing = raw && 'referencing_upstream_ids' in raw ? raw.referencing_upstream_ids : [];
-      if (referencing.length > 0) {
-        setDeleteError(t('proxies.delete.conflictWithIds', { ids: referencing.join(', ') }));
-      } else {
-        setDeleteError(result.error.message);
+  const editorDialog = useDialogInvocation<ProxyRecord | null>();
+  const clearError = () => setData(current => ({ ...current, error: null }));
+  const { refresh, refreshing } = useRefresh(async signal => {
+    clearError();
+    const next = await loadPageData(data, signal);
+    if (!signal.aborted) setData(next);
+  });
+  const { busy: mutating, confirm, dialog } = useConfirmedAction(refresh);
+  const openDeleteDialog = ({ id, name }: ProxyRecord) => confirm({
+    actionLabel: t('proxies.actions.delete'),
+    message: t('proxies.delete.message', { name }),
+    title: t('proxies.delete.title'),
+    pendingToast: t('proxies.toast.delete.pending', { name }),
+    successToast: t('proxies.toast.delete.success', { name }),
+    execute: async () => {
+      const result = await callApiNoContent(() => api.api.proxies[':id'].$delete({ param: { id } }));
+      const raw = result.error?.raw;
+      if (result.error && raw && 'referencing_upstream_ids' in raw && raw.referencing_upstream_ids.length) {
+        const message = t('proxies.delete.conflictWithIds', { ids: raw.referencing_upstream_ids.join(', ') });
+        return { error: { ...result.error, message } };
       }
-      return;
-    }
-
-    deleteDialog.close();
-    handle.succeed(t('proxies.toast.delete.success', { name: target.name }));
-    await refresh();
-  }, [deleteDialog, refresh, t, toasts]);
+      return result;
+    },
+  });
 
   return (
     <section className="dashboard-page">
@@ -120,8 +85,8 @@ export default function DashboardProvidersProxy({ loaderData }: Route.ComponentP
         title={t('proxies.title')}
       />
 
-      {loadError && (
-        <OutcomeMessageBar onDismiss={() => setLoadError(null)}>{loadError}</OutcomeMessageBar>
+      {error && (
+        <OutcomeMessageBar onDismiss={clearError}>{error}</OutcomeMessageBar>
       )}
 
       {!loaded ? <Panel><EmptyStateLine>{t('common.errors.viewUnavailable')}</EmptyStateLine></Panel> : <>
@@ -138,18 +103,7 @@ export default function DashboardProvidersProxy({ loaderData }: Route.ComponentP
           record={editorDialog.invocation.value}
         />}
 
-        {deleteDialog.invocation && <ConfirmDialog
-          open={deleteDialog.isOpen}
-          actionLabel={t('proxies.actions.delete')}
-          busy={mutating}
-          error={deleteError}
-          key={deleteDialog.invocation.key}
-          message={t('proxies.delete.message', { name: deleteDialog.invocation.value.name })}
-          onConfirm={() => void handleDeleteConfirm(deleteDialog.invocation!.value)}
-          onDismissError={() => setDeleteError(null)}
-          onOpenChange={open => { if (!open) deleteDialog.close(); }}
-          title={t('proxies.delete.title')}
-        />}
+        {dialog}
       </>}
     </section>
   );

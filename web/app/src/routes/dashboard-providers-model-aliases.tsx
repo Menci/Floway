@@ -1,9 +1,10 @@
 import { CopyRegular, DeleteRegular, EditRegular, WarningRegular } from '@fluentui/react-icons';
-import { useCallback, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 
 import { abortOptions, api, callApi, callApiNoContent } from '../api/client';
 import { mapResult, mergeResults } from '../api/partial-results';
 import type { ControlPlaneModel } from '../api/types';
+import { useConfirmedAction } from '../components/confirmed-action';
 import { AliasDialog } from '../components/model-alias/dialog';
 import { computeAliasWarnings, modelAliasWarningText } from '../components/model-alias/warnings';
 import { indexCatalog } from '../components/models/catalog-index';
@@ -12,11 +13,9 @@ import type { Route } from './+types/dashboard-providers-model-aliases';
 import { requireDashboardAdmin } from './guards';
 import type { ModelAlias } from '@floway-dev/gateway-contracts';
 import {
-  ConfirmDialog,
   PageHeader,
   EmptyStateLine,
   OutcomeMessageBar,
-  useOutcomeToasts,
   Panel,
   ResourceListActions,
   ResourceListEmptyState,
@@ -78,48 +77,24 @@ export async function clientLoader({ request }: Route.ClientLoaderArgs): Promise
 
 export default function DashboardProvidersModelAliases({ loaderData }: Route.ComponentProps) {
   const { t } = useTranslation();
-  const toasts = useOutcomeToasts();
-  const [catalog, setCatalog] = useState(loaderData.catalog);
+  const [data, setData] = useState(loaderData);
+  const { catalog, error, modelsError } = data;
   const { aliases, models } = catalog;
   const modelIndex = useMemo(() => models === null ? null : indexCatalog(models), [models]);
-  const [error, setError] = useState(loaderData.error);
-  const [modelsError, setModelsError] = useState(loaderData.modelsError);
   const editorDialog = useDialogInvocation<AliasEditorInvocation>();
-  const deleteDialog = useDialogInvocation<ModelAlias>();
-  const [mutating, setMutating] = useState(false);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
-
-  // The error belongs to the attempt that produced it, not to the dialog.
-  const openDeleteDialog = (target: ModelAlias) => {
-    setDeleteError(null);
-    deleteDialog.open(target);
-  };
-
-  const load = useCallback(async (signal: AbortSignal) => {
+  const { refresh, refreshing } = useRefresh(async signal => {
     const next = await loadPageData(catalog, signal);
-    if (signal.aborted) return;
-    setCatalog(next.catalog);
-    setError(next.error);
-    setModelsError(next.modelsError);
-  }, [catalog]);
-
-  const { refresh, refreshing } = useRefresh(load);
-
-  const deleteAlias = async (target: ModelAlias) => {
-    setMutating(true);
-    setDeleteError(null);
-    const handle = toasts.start(t('models.aliases.toast.delete.pending', { name: target.name }));
-    const result = await callApiNoContent(() => api.api.aliases[':id'].$delete({ param: { id: target.id } }));
-    setMutating(false);
-    if (result.error) {
-      handle.settle();
-      setDeleteError(result.error.message);
-      return;
-    }
-    deleteDialog.close();
-    handle.succeed(t('models.aliases.toast.delete.success', { name: target.name }));
-    await refresh();
-  };
+    if (!signal.aborted) setData(next);
+  });
+  const { busy: mutating, confirm, dialog } = useConfirmedAction(refresh);
+  const openDeleteDialog = ({ id, name }: ModelAlias) => confirm({
+    actionLabel: t('models.aliases.actions.delete'),
+    message: t('models.aliases.delete.message', { name }),
+    title: t('models.aliases.delete.title'),
+    pendingToast: t('models.aliases.toast.delete.pending', { name }),
+    successToast: t('models.aliases.toast.delete.success', { name }),
+    execute: () => callApiNoContent(() => api.api.aliases[':id'].$delete({ param: { id } })),
+  });
 
   return <section className="dashboard-page">
     <PageHeader
@@ -134,8 +109,8 @@ export default function DashboardProvidersModelAliases({ loaderData }: Route.Com
       />}
       title={t('models.aliases.title')}
     />
-    {error && <OutcomeMessageBar onDismiss={() => setError(null)}>{t('models.aliases.errors.message', { message: error })}</OutcomeMessageBar>}
-    {modelsError && <OutcomeMessageBar intent="warning" onDismiss={() => setModelsError(null)}>{t('models.aliases.errors.models', { message: modelsError })}</OutcomeMessageBar>}
+    {error && <OutcomeMessageBar onDismiss={() => setData(current => ({ ...current, error: null }))}>{t('models.aliases.errors.message', { message: error })}</OutcomeMessageBar>}
+    {modelsError && <OutcomeMessageBar intent="warning" onDismiss={() => setData(current => ({ ...current, modelsError: null }))}>{t('models.aliases.errors.models', { message: modelsError })}</OutcomeMessageBar>}
     {aliases === null ? <Panel><EmptyStateLine>{t('common.errors.viewUnavailable')}</EmptyStateLine></Panel> : <>
       <ResourceListPanel rowHeight="56px">
         {aliases.length === 0 ? <ResourceListEmptyState>{t('models.aliases.empty')}</ResourceListEmptyState> : <ScrollArea axes="horizontal" className="min-w-0"><Table aria-label={t('models.aliases.listTitle')} className="min-w-[780px]"><TableColumns widths={[null, '88px', '88px', '120px', '96px', TABLE_ACTIONS_WIDTH]} /><TableHeader><TableRow><TableHeaderCell>{t('models.aliases.columns.alias')}</TableHeaderCell><TableCentredHeader>{t('models.aliases.columns.kind')}</TableCentredHeader><TableCentredHeader>{t('models.aliases.columns.targets')}</TableCentredHeader><TableCentredHeader>{t('models.aliases.columns.selection')}</TableCentredHeader><TableCentredHeader>{t('models.aliases.columns.visibility')}</TableCentredHeader><TableActionsHeader /></TableRow></TableHeader><TableBody>{aliases.map(alias => {
@@ -146,7 +121,7 @@ export default function DashboardProvidersModelAliases({ loaderData }: Route.Com
         })}</TableBody></Table></ScrollArea>}
       </ResourceListPanel>
       {editorDialog.invocation && <AliasDialog open={editorDialog.isOpen} aliases={aliases} key={editorDialog.invocation.key} mode={editorDialog.invocation.value.mode} models={models} onOpenChange={open => { if (!open) editorDialog.close(); }} onSaved={refresh} record={editorDialog.invocation.value.record} />}
-      {deleteDialog.invocation && <ConfirmDialog open={deleteDialog.isOpen} busy={mutating} error={deleteError} key={deleteDialog.invocation.key} onDismissError={() => setDeleteError(null)} onOpenChange={open => { if (!open) deleteDialog.close(); }} title={t('models.aliases.delete.title')} message={t('models.aliases.delete.message', { name: deleteDialog.invocation.value.name })} actionLabel={t('models.aliases.actions.delete')} onConfirm={() => void deleteAlias(deleteDialog.invocation!.value)} />}
+      {dialog}
     </>}
   </section>;
 }

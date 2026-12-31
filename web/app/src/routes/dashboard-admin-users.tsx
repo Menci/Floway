@@ -3,9 +3,10 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import type { ShouldRevalidateFunctionArgs } from 'react-router';
 
-import { abortOptions, api, callApi, type ApiResult } from '../api/client';
+import { abortOptions, api, callApi } from '../api/client';
 import { mergeResults } from '../api/partial-results';
 import type { ControlPlaneGroup, ControlPlaneUser, ControlPlaneUserDirectory, RemovedExternalUser } from '../api/types';
+import { useConfirmedAction } from '../components/confirmed-action';
 import { GroupDialog } from '../components/groups/dialog';
 import type { GroupOption } from '../components/groups/field';
 import { GroupsMasterDetail } from '../components/groups/master-detail';
@@ -19,18 +20,8 @@ import { useAuthStore } from '../stores/auth-store';
 import type { Route } from './+types/dashboard-admin-users';
 import { useDashboardOutletContext } from './dashboard-context';
 import { requireDashboardAdmin } from './guards';
-import { ConfirmDialog, PageHeader, EmptyStateLine, InfoTooltipButton, Input, OutcomeMessageBar, useOutcomeToasts, Panel, ResourceListActions, ResourceListPanel, SECTION_STACK_CLASS, SectionHeader, useDialogInvocation, useRefresh } from '@floway-dev/web-ui';
+import { PageHeader, EmptyStateLine, InfoTooltipButton, Input, OutcomeMessageBar, Panel, ResourceListActions, ResourceListPanel, SECTION_STACK_CLASS, SectionHeader, useDialogInvocation, useRefresh } from '@floway-dev/web-ui';
 import { Button, Tab, TabList, Text } from '@floway-dev/web-winui';
-
-interface ConfirmedAction {
-  actionIntent?: 'danger' | 'primary';
-  actionLabel: string;
-  execute: () => Promise<ApiResult<unknown>>;
-  message: string;
-  pendingToast: string;
-  successToast: string;
-  title: string;
-}
 
 // `null` is a failed fetch, not an empty deployment: a gateway always has a user.
 interface LoaderData {
@@ -65,7 +56,6 @@ export default function DashboardAdminUsers({ loaderData }: Route.ComponentProps
   const { t } = useTranslation();
   const { user: actor } = useDashboardOutletContext();
   const refreshAuth = useAuthStore(state => state.refresh);
-  const toasts = useOutcomeToasts();
   const [data, setData] = useState<LoaderData>(loaderData);
   const [pageError, setPageError] = useState<string | null>(loaderData.error);
   const [searchParams, setSearchParams] = useSearchParams();
@@ -88,16 +78,7 @@ export default function DashboardAdminUsers({ loaderData }: Route.ComponentProps
   });
   const editorDialog = useDialogInvocation<({ kind: 'create' } | { kind: 'edit'; user: ControlPlaneUser; groupIds: readonly number[] }) & { groups: readonly GroupOption[] }>();
   const credentialsDialog = useDialogInvocation<ControlPlaneUser>();
-  const confirmDialog = useDialogInvocation<ConfirmedAction>();
   const groupDialog = useDialogInvocation<{ group?: ControlPlaneGroup }>();
-
-  // The error belongs to its attempt, so opening another confirmation clears it.
-  const openConfirm = (action: ConfirmedAction) => {
-    setConfirmError(null);
-    confirmDialog.open(action);
-  };
-  const [confirming, setConfirming] = useState(false);
-  const [confirmError, setConfirmError] = useState<string | null>(null);
 
   const reload = useCallback(async (signal: AbortSignal) => {
     const next = await loadPageData(data, signal);
@@ -106,6 +87,7 @@ export default function DashboardAdminUsers({ loaderData }: Route.ComponentProps
     setPageError(next.error);
   }, [data]);
   const { refresh, refreshing } = useRefresh(reload);
+  const { busy: confirming, confirm: openConfirm, dialog } = useConfirmedAction(refresh);
   const busy = refreshing || confirming || changingMember;
 
   const afterSaved = async (savedId?: number) => {
@@ -117,22 +99,6 @@ export default function DashboardAdminUsers({ loaderData }: Route.ComponentProps
       const error = useAuthStore.getState().error;
       if (error) setPageError(error.message);
     }
-  };
-
-  const runConfirm = async (action: ConfirmedAction) => {
-    setConfirming(true);
-    setConfirmError(null);
-    const handle = toasts.start(action.pendingToast);
-    const result = await action.execute();
-    setConfirming(false);
-    if (result.error) {
-      handle.settle();
-      setConfirmError(result.error.message);
-      return;
-    }
-    confirmDialog.close();
-    handle.succeed(action.successToast);
-    await refresh();
   };
 
   const openDeleteUser = (target: ControlPlaneUser) => openConfirm({
@@ -316,19 +282,7 @@ export default function DashboardAdminUsers({ loaderData }: Route.ComponentProps
           onSaved={refresh}
           user={credentialsDialog.invocation.value}
         />}
-        {confirmDialog.invocation && <ConfirmDialog
-          actionIntent={confirmDialog.invocation.value.actionIntent}
-          actionLabel={confirmDialog.invocation.value.actionLabel}
-          busy={confirming}
-          error={confirmError}
-          key={confirmDialog.invocation.key}
-          message={confirmDialog.invocation.value.message}
-          onConfirm={() => void runConfirm(confirmDialog.invocation!.value)}
-          onDismissError={() => setConfirmError(null)}
-          onOpenChange={open => { if (!open) confirmDialog.close(); }}
-          open={confirmDialog.isOpen}
-          title={confirmDialog.invocation.value.title}
-        />}
+        {dialog}
       </>}
     </section>
   );
