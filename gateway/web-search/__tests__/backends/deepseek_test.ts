@@ -46,9 +46,51 @@ test('DeepSeek sends text operators and maps summaries, dates and image sources'
   expect(calls[0].url).toBe('https://api.deepseek.com/v1/tools/search');
   expect(calls[0].headers.get('authorization')).toBe('Bearer test');
   expect(await calls[0].json()).toEqual({
-    type: 'text', query: 'guide site:example.com OR site:example.org -site:news.example.org lang:zh after:2026-03-31 before:2026-04-02', count: 50,
+    type: 'text', query: 'guide site:example.com OR site:example.org -site:news.example.org lang:zh after:2026-04-01 before:2026-04-01', count: 50,
   });
   expect(await calls[1].json()).toEqual({ type: 'text_to_image', query: 'guide', count: 50 });
+});
+
+test('DeepSeek uses inclusive publication days across midnight and omits unrepresentable date hints', async () => {
+  const queries: string[] = [];
+  const backend = createDeepSeekWebSearchBackend('test', {
+    fetch: async (_, init) => {
+      const { type, query } = JSON.parse(String(init?.body));
+      queries.push(query);
+      const results = ['2026-04-01', '2026-04-02'].map(day => ({
+        title: day, url: `https://example.com/${day}`, date: `${day}T00:00:00+08:00`,
+        image: { originurl: `https://example.com/${day}.jpg` },
+      }));
+      return jsonResponse({ type, results });
+    },
+  });
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-04-01T16:01:00Z'));
+  try {
+    expect(await backend.search({ query: 'today', recencyDays: 0 })).toMatchObject({
+      results: [{ title: '2026-04-02' }],
+    });
+    expect(await backend.search({ query: 'recent', recencyDays: 1 })).toMatchObject({
+      results: [{ title: '2026-04-01' }, { title: '2026-04-02' }],
+    });
+    expect(await backend.searchImages({ query: 'photo', recencyDays: 0 })).toMatchObject({
+      images: [{ title: '2026-04-02' }],
+    });
+    await backend.search({ query: 'wide', publishedAfter: '0000-01-01T00:00:00Z', publishedBefore: '9999-12-31T23:59:59Z' });
+    expect(queries).toEqual(['today after:2026-04-02', 'recent after:2026-04-01', 'photo', 'wide']);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+test('DeepSeek rejects invalid result counts before sending a request', async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>();
+  const backend = createDeepSeekWebSearchBackend('test', { fetch });
+  for (const maxResults of [0, -1, 1.5, NaN, Infinity]) {
+    expect(await backend.search({ query: 'guide', maxResults })).toMatchObject({
+      type: 'error', error: { code: 'invalid_tool_input' },
+    });
+  }
+  expect(fetch).not.toHaveBeenCalled();
 });
 
 test('DeepSeek Fetch keeps per-URL errors and truncates Markdown on UTF-8 boundaries', async () => {

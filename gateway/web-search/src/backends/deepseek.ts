@@ -26,9 +26,23 @@ const MAX_QUERY_LENGTH = 10_000;
 const FETCH_URL = 'https://api.deepseek.com/v1/tools/fetch';
 const DAY_MS = 86_400_000;
 
+// DeepSeek reports publication dates in UTC+08:00. A query with the same
+// after: and before: date returns results published on that day.
+// https://api-docs.deepseek.com/zh-cn/guides/search/
+const DATE_OFFSET_MS = 8 * 60 * 60 * 1000;
+type DateRange = Extract<ResolvedWebSearchDateFilter, { kind: 'range' }>;
+
+const searchDates = (request: WebSearchBackendRequest): DateRange | undefined => {
+  const dates = resolveWebSearchDateFilter(request);
+  if (dates?.kind === 'range') return dates;
+  if (request.recencyDays === undefined) return undefined;
+  const today = Math.floor((Date.now() + DATE_OFFSET_MS) / DAY_MS);
+  return { kind: 'range', afterMs: (today - request.recencyDays) * DAY_MS - DATE_OFFSET_MS };
+};
+
 // Only text searches support query operators. The session also checks the returned URLs.
 // https://api-docs.deepseek.com/zh-cn/guides/search/
-const textQuery = (query: string, request: WebSearchBackendRequest, dates: ResolvedWebSearchDateFilter | undefined): string => {
+const textQuery = (query: string, request: WebSearchBackendRequest, dates: DateRange | undefined): string => {
   const domains: string[] = [];
   const sites = normalizeDomainList(request.allowedDomains).map(domain => `site:${domain}`);
   if (sites.length > 0) domains.push(sites.join(' OR '));
@@ -36,13 +50,11 @@ const textQuery = (query: string, request: WebSearchBackendRequest, dates: Resol
   const parts: string[] = [];
   const language = request.language?.trim().split(/[-_]/)[0].toLowerCase();
   if (language && /^[a-z]{2}$/.test(language)) parts.push(`lang:${language}`);
-  if (dates?.kind === 'range') {
-    // The IR includes both endpoints. Keep both boundary days in these date-only hints.
-    if (dates.afterMs !== undefined) parts.push(`after:${new Date(dates.afterMs - DAY_MS).toISOString().slice(0, 10)}`);
-    if (dates.beforeMs !== undefined) parts.push(`before:${new Date(dates.beforeMs + DAY_MS).toISOString().slice(0, 10)}`);
-  } else if (request.recencyDays !== undefined) {
-    const since = new Date(Date.now() - request.recencyDays * DAY_MS);
-    if (since.getUTCFullYear() > 0) parts.push(`after:${since.toISOString().slice(0, 10)}`);
+  for (const [operator, ms] of [['after', dates?.afterMs], ['before', dates?.beforeMs]] as const) {
+    if (ms === undefined) continue;
+    const day = new Date(ms + DATE_OFFSET_MS);
+    const year = day.getUTCFullYear();
+    if (year >= 1 && year <= 9999) parts.push(`${operator}:${day.toISOString().slice(0, 10)}`);
   }
   const full = [query, ...domains, ...parts].join(' ');
   return full.length <= MAX_QUERY_LENGTH ? full : [query, ...parts].join(' ');
@@ -92,9 +104,13 @@ export const createDeepSeekWebSearchBackend = (apiKey: string, deps?: { fetch?: 
   const runSearch = async (request: WebSearchBackendRequest, type: 'text' | 'text_to_image') => {
     const validated = validateWebSearchQuery(request.query);
     if (validated.type === 'error') return validated.result;
-    const dates = resolveWebSearchDateFilter(request);
+    const limit = request.maxResults ?? DEFAULT_WEB_SEARCH_RESULT_COUNT;
+    if (!Number.isSafeInteger(limit) || limit < 1) {
+      return { type: 'error', error: { code: 'invalid_tool_input', message: 'maxResults must be a positive integer.' } } as const;
+    }
+    const dates = searchDates(request);
     const query = type === 'text' ? textQuery(validated.query, request, dates) : validated.query;
-    const count = Math.min(request.maxResults ?? DEFAULT_WEB_SEARCH_RESULT_COUNT, MAX_COUNT);
+    const count = Math.min(limit, MAX_COUNT);
     const response = await post(SEARCH_URL, { type, query, count }, request.signal);
     if (response.type === 'error') return { type: 'error', error: response.error } as const;
     const { results } = response.payload;
@@ -103,7 +119,7 @@ export const createDeepSeekWebSearchBackend = (apiKey: string, deps?: { fetch?: 
     }
     const valid = results.filter(isSearchResult);
     if (results.length && !valid.length) return failure('DeepSeek returned no usable search results.');
-    const matching = dates?.kind !== 'range' ? valid : valid.filter(item => {
+    const matching = dates === undefined ? valid : valid.filter(item => {
       const published = typeof item.date === 'string' ? Date.parse(item.date) : NaN;
       return !Number.isFinite(published) || ((dates.afterMs === undefined || published >= dates.afterMs)
         && (dates.beforeMs === undefined || published <= dates.beforeMs));

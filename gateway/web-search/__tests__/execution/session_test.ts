@@ -208,18 +208,25 @@ test('Web IQ filters redirected hits by destination without treating a click pat
 test.each([
   { name: 'tavily', factory: createTavilyWebSearchBackend, field: 'max_results', cap: 20 },
   { name: 'microsoft-web-iq', factory: createMicrosoftWebIqWebSearchBackend, field: 'maxResults', cap: 30 },
+  { name: 'deepseek', factory: createDeepSeekWebSearchBackend, field: 'count', cap: 50 },
 ] as const)('$name caps both the image request and an oversized response', async ({ name, factory, field, cap }) => {
   const requests: unknown[] = [];
-  const images = Array.from({ length: 40 }, (_, i) => ({ url: `https://example.com/${i}.jpg` }));
+  const images = Array.from({ length: cap + 1 }, (_, i) => ({ url: `https://example.com/${i}.jpg` }));
   const { session } = sessionFor(factory('test', {
     fetch: async (_input, init) => {
       requests.push(JSON.parse(String(init?.body)));
+      if (name === 'deepseek') {
+        return Response.json({
+          type: 'text_to_image',
+          results: images.map(({ url }) => ({ url: 'https://example.com/', title: 'Gallery', image: { originurl: url } })),
+        });
+      }
       return Response.json({ results: [], images, imageResults: images });
     },
   }), name);
   const { outcomes } = await session.execute({
     operations: [{ kind: 'image-search', id: 0, query: 'photo' }],
-    limits: { maxResults: 40 },
+    limits: { maxResults: images.length },
   }, new AbortController().signal);
   expect(requests).toMatchObject([{ [field]: cap }]);
   expect(outcomes).toMatchObject([{ status: 'ok', value: { kind: 'image-search', images: expect.any(Array) } }]);
@@ -338,6 +345,7 @@ test('distinguishes a failed fetch batch from web and image failures', async () 
 });
 
 const providers = [
+  { name: 'deepseek', factory: createDeepSeekWebSearchBackend },
   { name: 'jina', factory: createJinaWebSearchBackend },
   { name: 'microsoft-web-iq', factory: createMicrosoftWebIqWebSearchBackend },
   { name: 'tavily', factory: createTavilyWebSearchBackend },
