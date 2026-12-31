@@ -146,6 +146,10 @@ const selectRows = <Row, Item>(select: string, decode: (row: Row) => Item) => {
   };
 };
 
+// node:sqlite returns null-prototype records. Keep the repository's object
+// shape identical across SELECT, RETURNING, and decoded JSON snapshots.
+const plainRow = <T extends object>(row: T): T => ({ ...row });
+
 interface ApiKeyRow {
   id: string;
   user_id: number;
@@ -406,22 +410,8 @@ class SqlUsersRepo implements UsersRepo {
   }
 }
 
-interface GroupRow {
-  id: number;
-  name: string;
-  hue: number;
-  created_at: string;
-  deleted_at: string | null;
-}
-
 const GROUP_COLUMNS = 'id, name, hue, created_at, deleted_at';
-const toGroup = (row: GroupRow): Group => ({
-  id: row.id,
-  name: row.name,
-  hue: row.hue,
-  createdAt: row.created_at,
-  deletedAt: row.deleted_at,
-});
+const GROUP_FIELDS = 'id, name, hue, created_at AS createdAt, deleted_at AS deletedAt';
 
 const membershipStatements = (
   db: SqlDatabase,
@@ -445,7 +435,7 @@ const saveGroupStatement = (db: SqlDatabase, group: Group) => db.prepare(
    ON CONFLICT (id) DO UPDATE SET name = excluded.name, hue = excluded.hue, deleted_at = excluded.deleted_at`,
 ).bind(group.id, group.name, group.hue, group.createdAt, group.deletedAt);
 
-const groups = selectRows(`SELECT ${GROUP_COLUMNS} FROM groups`, toGroup);
+const groups = selectRows(`SELECT ${GROUP_FIELDS} FROM groups`, plainRow<Group>);
 
 class SqlGroupsRepo implements GroupsRepo {
   constructor(private db: SqlDatabase) {}
@@ -471,10 +461,10 @@ class SqlGroupsRepo implements GroupsRepo {
     const row = await this.db.prepare(
       `INSERT INTO groups (id, name, hue, created_at, deleted_at)
        SELECT COALESCE(MAX(id), 0) + 1, ?, ?, ?, NULL FROM groups
-       RETURNING ${GROUP_COLUMNS}`,
-    ).bind(name, hue, now).first<GroupRow>();
+       RETURNING ${GROUP_FIELDS}`,
+    ).bind(name, hue, now).first<Group>();
     if (!row) throw new Error('groups.create: insert returned no rows');
-    return toGroup(row);
+    return plainRow(row);
   }
 
   async save(group: Group): Promise<void> {
@@ -1563,25 +1553,18 @@ class SqlProxyRepo implements ProxyRepo {
   }
 }
 
-interface ProxyRow {
-  id: string;
-  name: string;
-  url: string;
-  created_at: string;
-  updated_at: string;
-  dial_timeout_seconds: number | null;
-}
+const proxies = selectRows(
+  `SELECT id, name, url, created_at AS createdAt, updated_at AS updatedAt,
+          dial_timeout_seconds AS dialTimeoutSeconds FROM proxies`,
+  plainRow<ProxyRecord>,
+);
 
-const toProxyRecord = (row: ProxyRow): ProxyRecord => ({
-  id: row.id,
-  name: row.name,
-  url: row.url,
-  createdAt: row.created_at,
-  updatedAt: row.updated_at,
-  dialTimeoutSeconds: row.dial_timeout_seconds,
-});
-
-const proxies = selectRows('SELECT id, name, url, created_at, updated_at, dial_timeout_seconds FROM proxies', toProxyRecord);
+const backoffs = selectRows(
+  `SELECT proxy_id AS proxyId, upstream_id AS upstreamId, fail_count AS failCount,
+          expires_at AS expiresAt, last_error AS lastError, last_error_at AS lastErrorAt
+   FROM proxy_upstream_backoffs`,
+  plainRow<BackoffRow>,
+);
 
 export const proxyDialBackoffMaxShift = (policy: ProxyDialBackoffPolicy): number =>
   Math.ceil(Math.log2(policy.maxDelaySeconds / policy.initialDelaySeconds));
@@ -1637,27 +1620,16 @@ class SqlProxyBackoffRepo implements ProxyBackoffRepo {
       .run();
   }
 
-  async listForUpstream(upstreamId: string): Promise<BackoffRow[]> {
-    const { results } = await this.db
-      .prepare('SELECT proxy_id, upstream_id, fail_count, expires_at, last_error, last_error_at FROM proxy_upstream_backoffs WHERE upstream_id = ?')
-      .bind(upstreamId)
-      .all<BackoffRowDb>();
-    return results.map(toBackoffRow);
+  listForUpstream(upstreamId: string) {
+    return backoffs.all(this.db, 'WHERE upstream_id = ?', upstreamId);
   }
 
-  async listForProxy(proxyId: string): Promise<BackoffRow[]> {
-    const { results } = await this.db
-      .prepare('SELECT proxy_id, upstream_id, fail_count, expires_at, last_error, last_error_at FROM proxy_upstream_backoffs WHERE proxy_id = ?')
-      .bind(proxyId)
-      .all<BackoffRowDb>();
-    return results.map(toBackoffRow);
+  listForProxy(proxyId: string) {
+    return backoffs.all(this.db, 'WHERE proxy_id = ?', proxyId);
   }
 
-  async listAll(): Promise<BackoffRow[]> {
-    const { results } = await this.db
-      .prepare('SELECT proxy_id, upstream_id, fail_count, expires_at, last_error, last_error_at FROM proxy_upstream_backoffs')
-      .all<BackoffRowDb>();
-    return results.map(toBackoffRow);
+  listAll() {
+    return backoffs.all(this.db, '');
   }
 
   async resetForProxy(proxyId: string): Promise<void> {
@@ -1674,24 +1646,6 @@ class SqlProxyBackoffRepo implements ProxyBackoffRepo {
       .run();
   }
 }
-
-interface BackoffRowDb {
-  proxy_id: string;
-  upstream_id: string;
-  fail_count: number;
-  expires_at: number;
-  last_error: string | null;
-  last_error_at: number | null;
-}
-
-const toBackoffRow = (row: BackoffRowDb): BackoffRow => ({
-  proxyId: row.proxy_id,
-  upstreamId: row.upstream_id,
-  failCount: row.fail_count,
-  expiresAt: row.expires_at,
-  lastError: row.last_error,
-  lastErrorAt: row.last_error_at,
-});
 
 interface ModelAliasRow {
   id: string;
@@ -1785,28 +1739,11 @@ class SqlModelAliasesRepo implements ModelAliasesRepo {
   }
 }
 
-interface AgentSetupRow {
-  token: string;
-  user_id: number;
-  configuration_json: string;
-  configuration_revision: number;
-  expires_at: number;
-  created_at: number;
-  updated_at: number;
-}
-
 const AGENT_SETUP_COLUMNS = 'token, user_id, configuration_json, configuration_revision, expires_at, created_at, updated_at';
-const AGENT_SETUP_LATEST_ORDER = 'updated_at DESC, created_at DESC, token DESC';
-
-const toAgentSetupRecord = (row: AgentSetupRow): AgentSetupRecord => ({
-  token: row.token,
-  userId: row.user_id,
-  configurationJson: row.configuration_json,
-  configurationRevision: row.configuration_revision,
-  expiresAt: row.expires_at,
-  createdAt: row.created_at,
-  updatedAt: row.updated_at,
-});
+const AGENT_SETUP_FIELDS = `token, user_id AS userId, configuration_json AS configurationJson,
+  configuration_revision AS configurationRevision, expires_at AS expiresAt,
+  created_at AS createdAt, updated_at AS updatedAt`;
+const agentSetup = selectRows(`SELECT ${AGENT_SETUP_FIELDS} FROM agent_setup`, plainRow<AgentSetupRecord>);
 
 // The token PK's SQLite/D1 uniqueness message. Matching it lets the route retry
 // with a fresh token; any unrelated failure propagates untouched.
@@ -1815,20 +1752,12 @@ const TOKEN_COLLISION_MESSAGE = /UNIQUE constraint failed: agent_setup\.token/i;
 class SqlAgentSetupRepo implements AgentSetupRepository {
   constructor(private db: SqlDatabase) {}
 
-  async findByToken(token: string): Promise<AgentSetupRecord | null> {
-    const row = await this.db
-      .prepare(`SELECT ${AGENT_SETUP_COLUMNS} FROM agent_setup WHERE token = ?`)
-      .bind(token)
-      .first<AgentSetupRow>();
-    return row ? toAgentSetupRecord(row) : null;
+  findByToken(token: string) {
+    return agentSetup.first(this.db, 'token = ?', token);
   }
 
-  async latestByUserId(userId: number): Promise<AgentSetupRecord | null> {
-    const row = await this.db
-      .prepare(`SELECT ${AGENT_SETUP_COLUMNS} FROM agent_setup WHERE user_id = ? ORDER BY ${AGENT_SETUP_LATEST_ORDER} LIMIT 1`)
-      .bind(userId)
-      .first<AgentSetupRow>();
-    return row ? toAgentSetupRecord(row) : null;
+  latestByUserId(userId: number) {
+    return agentSetup.first(this.db, 'user_id = ? ORDER BY updated_at DESC, created_at DESC, token DESC LIMIT 1', userId);
   }
 
   async insertForUser(input: {
@@ -1844,12 +1773,12 @@ class SqlAgentSetupRepo implements AgentSetupRepository {
         .prepare(
           `INSERT INTO agent_setup (${AGENT_SETUP_COLUMNS})
            VALUES (?, ?, ?, 1, ?, ?, ?)
-           RETURNING ${AGENT_SETUP_COLUMNS}`,
+           RETURNING ${AGENT_SETUP_FIELDS}`,
         )
         .bind(input.token, input.userId, input.configurationJson, input.expiresAt, input.now, input.now)
-        .first<AgentSetupRow>();
+        .first<AgentSetupRecord>();
       if (!row) throw new Error('insertForUser: insert returned no rows');
-      return toAgentSetupRecord(row);
+      return plainRow(row);
     } catch (error) {
       if (error instanceof Error && TOKEN_COLLISION_MESSAGE.test(error.message)) throw new AgentSetupTokenCollisionError();
       throw error;
@@ -1874,11 +1803,11 @@ class SqlAgentSetupRepo implements AgentSetupRepository {
            expires_at = ?,
            updated_at = ?
          WHERE user_id = ? AND token = ? AND configuration_revision = ?
-         RETURNING ${AGENT_SETUP_COLUMNS}`,
+         RETURNING ${AGENT_SETUP_FIELDS}`,
       )
       .bind(input.configurationJson, input.expiresAt, input.now, input.userId, input.token, input.expectedRevision)
-      .first<AgentSetupRow>();
-    if (row) return { status: 'ok', record: toAgentSetupRecord(row) };
+      .first<AgentSetupRecord>();
+    if (row) return { status: 'ok', record: plainRow(row) };
     // The CAS matched nothing; read the live row to classify the rejection: a
     // missing (or foreign) token is terminal, otherwise the revision was stale.
     const current = await this.findByToken(input.token);
@@ -1897,11 +1826,11 @@ class SqlAgentSetupRepo implements AgentSetupRepository {
       .prepare(
         `UPDATE agent_setup SET expires_at = ?
          WHERE user_id = ? AND token = ?
-         RETURNING ${AGENT_SETUP_COLUMNS}`,
+         RETURNING ${AGENT_SETUP_FIELDS}`,
       )
       .bind(input.expiresAt, input.userId, input.token)
-      .first<AgentSetupRow>();
-    return row ? { status: 'ok', record: toAgentSetupRecord(row) } : { status: 'missing' };
+      .first<AgentSetupRecord>();
+    return row ? { status: 'ok', record: plainRow(row) } : { status: 'missing' };
   }
 }
 
@@ -1950,7 +1879,7 @@ export class SqlRepo implements Repo {
       ) AS record FROM users WHERE deleted_at IS NULL
       UNION ALL
       SELECT 'group' AS kind, id, json_object(
-        'id', id, 'name', name, 'hue', hue, 'created_at', created_at, 'deleted_at', deleted_at
+        'id', id, 'name', name, 'hue', hue, 'createdAt', created_at, 'deletedAt', deleted_at
       ) AS record FROM groups WHERE deleted_at IS NULL
       UNION ALL
       SELECT 'memberships' AS kind, 0 AS id, json_group_array(json_object(
@@ -1971,7 +1900,7 @@ export class SqlRepo implements Repo {
     for (const row of results) {
       if (row.kind === 'user') users.push(toUser(JSON.parse(row.record) as UserRow));
       else if (row.kind === 'group') {
-        groups.push(toGroup(JSON.parse(row.record) as GroupRow));
+        groups.push(JSON.parse(row.record) as Group);
       } else memberships.push(...JSON.parse(row.record) as GroupMembership[]);
     }
     return { users, groups, memberships };
