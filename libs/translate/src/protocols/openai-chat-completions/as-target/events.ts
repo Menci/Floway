@@ -1,4 +1,9 @@
-import type { ToolNameContext } from '../../../composition/request/tool-names.ts';
+import {
+  classifyFlatToolCall,
+  openFlatToolCallSeed,
+  type FlatToolKind,
+  type ToolNameContext,
+} from '../../../composition/request/tool-names.ts';
 import { IRAbsent } from '../../../ir/output/absent.ts';
 import { createIRBuilder, type IRItemHandle, type IRPartHandle, type IRWriteHandle, type IRRelativePath } from '../../../ir/output/builder.ts';
 import type { IRRecord } from '../../../ir/output/records.ts';
@@ -38,7 +43,7 @@ interface ChatToolState {
   pendingInput: string;
   pendingTextFragmentIds: TextFragmentId[];
   fieldState?: ChatToolFieldState;
-  kind: 'custom' | 'enveloped' | 'function';
+  kind: FlatToolKind;
   callIdAssigned: boolean;
   emittedName?: string;
 }
@@ -134,10 +139,6 @@ export const readOpenAIChatCompletionsEvents = async function* (
   const ir = createIRBuilder();
   const choices = new Map<number, ChatChoiceState>();
   const nativeAccumulators = new Map<number, ReturnType<typeof createOpenAIChatCompletionsEventAccumulator>>();
-  const namingOf = (flatName: string): { readonly name: string; readonly namespace?: string } => {
-    const identity = options.originalToolNames?.get(flatName);
-    return identity ?? { name: flatName };
-  };
   const nativeAccumulator = (choice: number): ReturnType<typeof createOpenAIChatCompletionsEventAccumulator> => {
     let accumulator = nativeAccumulators.get(choice);
     if (accumulator === undefined) {
@@ -427,7 +428,7 @@ export const readOpenAIChatCompletionsEvents = async function* (
       if (call.type === 'custom' || call.custom !== undefined) {
         tool.kind = 'custom';
       } else if (tool.kind !== 'custom') {
-        tool.kind = options.envelopedFunctionToolNames?.has(tool.name) === true ? 'enveloped' : 'function';
+        tool.kind = classifyFlatToolCall(tool.name, options).kind;
       }
     }
     const buffersInput = tool.kind === 'enveloped';
@@ -443,11 +444,9 @@ export const readOpenAIChatCompletionsEvents = async function* (
       // https://github.com/openai/openai-node/blob/7423ac3e9351c46300cd094479cded5551a72eb4/src/lib/ChatCompletionStream.ts#L2059-L2107
       // Clients such as the Vercel AI SDK reject a first tool delta without one:
       // https://github.com/vercel/ai/blob/ba05943b69ad070558bb5bc912da99ec66d7d263/packages/provider-utils/src/streaming-tool-call-tracker.ts#L356-L395
-      const custom = tool.kind === 'custom';
       const callId = callIndex === -1 ? IRAbsent : tool.id;
-      tool.item = createItem(index, choice, custom
-        ? { type: 'custom_tool_call', ...(callId === undefined ? {} : { call_id: callId }), ...namingOf(tool.name), input: '' }
-        : { type: 'function_call', ...(callId === undefined ? {} : { call_id: callId }), ...namingOf(tool.name), arguments: '' });
+      const { naming } = classifyFlatToolCall(tool.name, options);
+      tool.item = createItem(index, choice, openFlatToolCallSeed(tool.kind, naming, callId));
       tool.callIdAssigned = callId !== undefined;
       tool.emittedName = tool.name;
       if (!buffersInput && tool.pendingInput !== '') {
@@ -459,7 +458,7 @@ export const readOpenAIChatCompletionsEvents = async function* (
     } else if (tool.item !== undefined) {
       if (tool.name !== tool.emittedName) {
         // A rename updates both parts of the identity; null clears an earlier namespace.
-        const naming = namingOf(tool.name);
+        const { naming } = classifyFlatToolCall(tool.name, options);
         tool.item.assign('name', naming.name);
         tool.item.assign('namespace', naming.namespace ?? null);
         tool.emittedName = tool.name;

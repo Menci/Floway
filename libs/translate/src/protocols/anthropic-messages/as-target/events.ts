@@ -1,12 +1,16 @@
-import type { ToolNameContext } from '../../../composition/request/tool-names.ts';
+import {
+  classifyFlatToolCall,
+  completeLoweredFlatToolCall,
+  openFlatToolCallSeed,
+  type FlatToolKind,
+  type ToolNameContext,
+} from '../../../composition/request/tool-names.ts';
 import { createIRBuilder, type IRItemHandle, type IRPartHandle } from '../../../ir/output/builder.ts';
 import type { IRRecord } from '../../../ir/output/records.ts';
 import type { IROutputSourceCitation } from '../../../ir/output/types.ts';
-import { unwrapCustomToolInput } from '../../../lowering/custom-tool.ts';
 import type { RoundTripReader } from '../../../round-trip/reader.ts';
 import { appendReadField, createReadFieldState, type ReadFieldState, type ReadFieldStates } from '../../../round-trip/reference/reference-builder.ts';
 import { requireJSONObject } from '../../../shared/json/object.ts';
-import { unwrapToolArguments } from '../../../shared/tool-schema-envelope.ts';
 import type { AnthropicMessagesInputAssistantTurnState } from './assistant-turn.ts';
 import { anthropicMessagesErrorFromEvent } from './error.ts';
 import { type AnthropicMessagesInputCounts, usageToIR } from './usage.ts';
@@ -85,7 +89,7 @@ type MessagesBlockFieldState = NonNullable<NonNullable<AnthropicMessagesInputAss
 interface MessagesBlockState {
   readonly item: IRItemHandle | undefined;
   readonly part: IRPartHandle | undefined;
-  readonly tool: 'function' | 'enveloped' | 'custom' | undefined;
+  readonly tool: FlatToolKind | undefined;
   annotationCount: number | undefined;
   textField: ReadFieldState<'text'> | undefined;
   jsonField?: ReadFieldState<'json'>;
@@ -143,14 +147,9 @@ export const readAnthropicMessagesEvents = async function* (
         item.append(['summary', 0], block.thinking, [appendReadField(options.roundTrip.builder, textField, block.thinking)]);
       }
     } else if (block.type === 'tool_use') {
-      tool = options.customToolNames?.has(block.name) === true ? 'custom'
-        : options.envelopedFunctionToolNames?.has(block.name) === true ? 'enveloped' : 'function';
-      // Restore allocated names, including bare names renamed to avoid collisions.
-      const identity = options.originalToolNames?.get(block.name);
-      const naming = identity ?? { name: block.name };
-      item = ir.item(0, tool === 'custom'
-        ? { type: 'custom_tool_call', call_id: block.id, ...naming, input: '' }
-        : { type: 'function_call', call_id: block.id, ...naming, arguments: '' });
+      const classified = classifyFlatToolCall(block.name, options);
+      tool = classified.kind;
+      item = ir.item(0, openFlatToolCallSeed(tool, classified.naming, block.id));
     } else if (!UNTRANSLATED_BLOCK_TYPES.includes(block.type)) {
       throw new TypeError(`Cannot translate Messages content block ${block.type}`);
     }
@@ -246,44 +245,18 @@ export const readAnthropicMessagesEvents = async function* (
       if (block === undefined) throw new Error('Messages content_block_stop arrived before content_block_start');
       blocks.delete(index);
       if (block.item !== undefined) {
-        if (block.tool === 'custom') {
+        if (block.tool === 'custom' || block.tool === 'enveloped' || (block.tool === 'function' && block.jsonField === undefined)) {
           const nativeBlock = nativeAccumulator.contentBlock(index);
           if (nativeBlock?.type !== 'tool_use') throw new TypeError('Expected a Messages tool_use block');
-          const nativeObject = requireJSONObject(nativeBlock.input);
-          const nativeInput = nativeObject.input;
-          const wrapped = block.wrappedInput === ''
-            ? Object.keys(nativeObject).length === 0 ? '' : JSON.stringify(nativeObject)
-            : block.wrappedInput;
-          const input = unwrapCustomToolInput(wrapped);
-          if (input !== '') {
-            if (input === nativeInput) {
-              const field = createReadFieldState('text');
-              block.fieldState = { input: { input: field } };
-              block.item.append('input', input, [appendReadField(options.roundTrip.builder, field, input)]);
-            } else {
-              block.item.append('input', input);
-            }
-          }
-        } else if (block.tool === 'enveloped' || (block.tool === 'function' && block.jsonField === undefined)) {
-          let input = block.wrappedInput;
-          if (input === '') {
-            const nativeBlock = nativeAccumulator.contentBlock(index);
-            if (nativeBlock?.type !== 'tool_use') throw new TypeError('Expected a Messages tool_use block');
-            input = JSON.stringify(requireJSONObject(nativeBlock.input));
-          }
-          if (block.tool === 'enveloped') {
-            const { json, objectArgument } = unwrapToolArguments(input);
-            if (objectArgument) {
-              // Only the inner object appears in the source turn and can be referenced on replay.
-              const field = createReadFieldState('json');
-              block.fieldState = { input: { arguments: field } };
-              block.item.append('arguments', json, [appendReadField(options.roundTrip.builder, field, json)]);
-            } else {
-              block.item.append('arguments', json);
-            }
-          } else {
-            block.item.append('arguments', input);
-          }
+          const field = completeLoweredFlatToolCall(
+            block.item,
+            block.tool,
+            options.roundTrip.builder,
+            block.wrappedInput,
+            nativeBlock.input,
+            false,
+          );
+          if (field !== undefined) block.fieldState = { input: field };
         }
         block.item.end();
       }

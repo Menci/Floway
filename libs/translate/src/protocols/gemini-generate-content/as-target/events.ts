@@ -1,15 +1,18 @@
-import type { ToolNameContext } from '../../../composition/request/tool-names.ts';
+import {
+  classifyFlatToolCall,
+  completeLoweredFlatToolCall,
+  openFlatToolCallSeed,
+  type ToolNameContext,
+} from '../../../composition/request/tool-names.ts';
 import { IRAbsent } from '../../../ir/output/absent.ts';
 import { createIRBuilder, type IRItemHandle, type IRPartHandle, type IRRelativePath, type IRWriteHandle } from '../../../ir/output/builder.ts';
 import type { IRRecord } from '../../../ir/output/records.ts';
 import type { IROutputSourceCitation } from '../../../ir/output/types.ts';
-import { unwrapCustomToolInput } from '../../../lowering/custom-tool.ts';
 import type { RoundTripReader } from '../../../round-trip/reader.ts';
 import { appendReadField, createReadFieldState, type ReadFieldState, type ReadFieldStates } from '../../../round-trip/reference/reference-builder.ts';
 import { requireJSONObject } from '../../../shared/json/object.ts';
 import { TextCoordinateIndex } from '../../../shared/text-coordinate-index.ts';
 import type { TextRange } from '../../../shared/text-range.ts';
-import { unwrapToolArguments } from '../../../shared/tool-schema-envelope.ts';
 import { generateContentServiceTierToIR } from '../service-tier.ts';
 import type { GeminiGenerateContentInputAssistantTurnState } from './assistant-turn.ts';
 import { geminiGenerateContentErrorFromEvent } from './error.ts';
@@ -417,35 +420,18 @@ export const readGeminiGenerateContentEvents = async function* (
       const callId = typeof call.id === 'string' && call.id !== '' ? call.id : IRAbsent;
       const argsObject = requireJSONObject(call.args ?? {});
       const argsJson = JSON.stringify(argsObject);
-      const naming = options.originalToolNames?.get(call.name) ?? { name: call.name };
-      if (options.customToolNames?.has(call.name) === true) {
-        const item = ir.item(choice.irIndex, { type: 'custom_tool_call', call_id: callId, ...naming, input: '' });
-        const unwrapped = Object.keys(argsObject).length === 0 ? '' : unwrapCustomToolInput(argsJson);
-        if (unwrapped !== '') {
-          if (unwrapped === call.args?.input) {
-            const textField = createReadFieldState('text');
-            choice.partsFieldState[partIndex] = { functionCall: { args: { input: textField } } };
-            appendTrackedField(item, 'input', unwrapped, textField);
-          } else {
-            item.append('input', unwrapped);
-          }
-        }
-        item.end('completed');
-      } else {
-        const item = ir.item(choice.irIndex, { type: 'function_call', call_id: callId, ...naming, arguments: '' });
-        const enveloped = options.envelopedFunctionToolNames?.has(call.name) === true;
-        const unwrapped = enveloped ? unwrapToolArguments(argsJson) : undefined;
-        const wireArguments = unwrapped === undefined ? argsJson : unwrapped.json;
-        if (call.args !== undefined && (unwrapped === undefined || unwrapped.objectArgument)) {
-          // For enveloped schemas, only the inner object appears in the source turn and can be referenced on replay.
-          const jsonField = createReadFieldState('json');
-          choice.partsFieldState[partIndex] = { functionCall: { args: enveloped ? { arguments: jsonField } : jsonField } };
-          appendTrackedField(item, 'arguments', wireArguments, jsonField);
-        } else {
-          item.append('arguments', wireArguments);
-        }
-        item.end('completed');
-      }
+      const { kind, naming } = classifyFlatToolCall(call.name, options);
+      const item = ir.item(choice.irIndex, openFlatToolCallSeed(kind, naming, callId));
+      const field = completeLoweredFlatToolCall(
+        item,
+        kind,
+        options.roundTrip.builder,
+        kind === 'custom' && Object.keys(argsObject).length === 0 ? '' : argsJson,
+        call.args,
+        true,
+      );
+      if (field !== undefined) choice.partsFieldState[partIndex] = { functionCall: { args: field } };
+      item.end('completed');
       return;
     }
 

@@ -1,6 +1,11 @@
 import type { IRInputCustomToolCallItem, IRInputFunctionCallItem, IRInputRequestHeader, IRInputTool, IRInputToolChoice, IRInputToolSelector, IRInputTurn } from '../../ir/input/types.ts';
+import type { IRAbsent } from '../../ir/output/absent.ts';
+import type { IRItemHandle } from '../../ir/output/builder.ts';
+import { unwrapCustomToolInput } from '../../lowering/custom-tool.ts';
+import { appendReadField, createReadFieldState, type ReadFieldState, type ReferenceBuilder } from '../../round-trip/reference/reference-builder.ts';
 import { TranslateInputException } from '../../shared/input-error.ts';
-import { envelopeRootToolSchemas } from '../../shared/tool-schema-envelope.ts';
+import { requireJSONObject } from '../../shared/json/object.ts';
+import { envelopeRootToolSchemas, unwrapToolArguments } from '../../shared/tool-schema-envelope.ts';
 import type { RestoredAssistantTurn } from '../reading.ts';
 import { assignCallIds, type AssignCallIdsOptions, type IRInputTurnWithCallIds, type PendingCall } from './call-ids.ts';
 
@@ -13,6 +18,80 @@ export interface ToolNameContext {
 export interface FlatToolTargetContext extends ToolNameContext {
   readonly envelopedFunctionToolNames: ReadonlySet<string>;
 }
+
+export type FlatToolKind = 'custom' | 'enveloped' | 'function';
+
+export const classifyFlatToolCall = (
+  flatName: string,
+  context: Partial<FlatToolTargetContext>,
+): {
+  readonly kind: FlatToolKind;
+  readonly naming: { readonly name: string; readonly namespace?: string };
+} => ({
+  kind: context.customToolNames?.has(flatName) === true ? 'custom'
+    : context.envelopedFunctionToolNames?.has(flatName) === true ? 'enveloped' : 'function',
+  // Restore allocated names, including bare names renamed to avoid collisions.
+  naming: context.originalToolNames?.get(flatName) ?? { name: flatName },
+});
+
+export const openFlatToolCallSeed = (
+  kind: FlatToolKind,
+  naming: { readonly name: string; readonly namespace?: string },
+  callId?: string | typeof IRAbsent,
+) => kind === 'custom'
+  ? { type: 'custom_tool_call' as const, ...(callId === undefined ? {} : { call_id: callId }), ...naming, input: '' }
+  : { type: 'function_call' as const, ...(callId === undefined ? {} : { call_id: callId }), ...naming, arguments: '' };
+
+/**
+ * Unwraps a completed lowered custom-tool or combinator-enveloped function call
+ * from a flat-tool target, tracking replay provenance when the unwrapped payload
+ * aligns with the target's native object field.
+ */
+export const completeLoweredFlatToolCall = (
+  item: IRItemHandle,
+  kind: FlatToolKind,
+  builder: ReferenceBuilder,
+  rawWrappedJson: string,
+  nativeArgs: unknown,
+  trackWholeFunctionArgs: boolean,
+): { readonly input: ReadFieldState<'text'> } | { readonly arguments: ReadFieldState<'json'> } | ReadFieldState<'json'> | undefined => {
+  const nativeObject = nativeArgs === undefined ? undefined : requireJSONObject(nativeArgs);
+  if (kind === 'custom') {
+    const wrapped = rawWrappedJson !== ''
+      ? rawWrappedJson
+      : nativeObject === undefined || Object.keys(nativeObject).length === 0 ? '' : JSON.stringify(nativeObject);
+    const input = unwrapCustomToolInput(wrapped);
+    if (input === '') return undefined;
+    if (input === nativeObject?.input) {
+      const field = createReadFieldState('text');
+      item.append('input', input, [appendReadField(builder, field, input)]);
+      return { input: field };
+    }
+    item.append('input', input);
+    return undefined;
+  }
+  const wrapped = rawWrappedJson !== ''
+    ? rawWrappedJson
+    : JSON.stringify(nativeObject ?? {});
+  if (kind === 'enveloped') {
+    const { json, objectArgument } = unwrapToolArguments(wrapped);
+    if (objectArgument && nativeArgs !== undefined) {
+      // Only the inner object appears in the source turn and can be referenced on replay.
+      const field = createReadFieldState('json');
+      item.append('arguments', json, [appendReadField(builder, field, json)]);
+      return { arguments: field };
+    }
+    item.append('arguments', json);
+    return undefined;
+  }
+  if (trackWholeFunctionArgs && nativeArgs !== undefined) {
+    const field = createReadFieldState('json');
+    item.append('arguments', wrapped, [appendReadField(builder, field, wrapped)]);
+    return field;
+  }
+  item.append('arguments', wrapped);
+  return undefined;
+};
 
 export const prepareFlatToolTarget = <Restored, Call extends PendingCall = PendingCall>(
   request: IRInputRequestHeader,
