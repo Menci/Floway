@@ -21,6 +21,7 @@ const SEARCH_URL = 'https://api.deepseek.com/v1/tools/search';
 const MAX_COUNT = 50;
 // https://api-docs.deepseek.com/zh-cn/api/fetch/
 const FETCH_URL = 'https://api.deepseek.com/v1/tools/fetch';
+const DAY_MS = 86_400_000;
 
 // Only text searches support query operators. The session also checks the returned URLs.
 // https://api-docs.deepseek.com/zh-cn/guides/search/
@@ -33,18 +34,15 @@ const textQuery = (query: string, request: WebSearchBackendRequest): string => {
   if (language && /^[a-z]{2}$/.test(language)) parts.push(`lang:${language}`);
   const dates = resolveWebSearchDateFilter(request);
   if (dates?.kind === 'range') {
-    if (dates.afterMs !== undefined) parts.push(`after:${new Date(dates.afterMs).toISOString().slice(0, 10)}`);
-    if (dates.beforeMs !== undefined) parts.push(`before:${new Date(dates.beforeMs).toISOString().slice(0, 10)}`);
+    // The IR includes both endpoints. Keep both boundary days in these date-only hints.
+    if (dates.afterMs !== undefined) parts.push(`after:${new Date(dates.afterMs - DAY_MS).toISOString().slice(0, 10)}`);
+    if (dates.beforeMs !== undefined) parts.push(`before:${new Date(dates.beforeMs + DAY_MS).toISOString().slice(0, 10)}`);
   } else if (request.recencyDays !== undefined) {
-    const since = new Date(Date.now() - request.recencyDays * 86_400_000);
+    const since = new Date(Date.now() - request.recencyDays * DAY_MS);
     if (since.getUTCFullYear() > 0) parts.push(`after:${since.toISOString().slice(0, 10)}`);
   }
   return parts.join(' ');
 };
-
-const unavailable = (message: string): WebSearchBackendErrorResult => ({
-  type: 'error', error: { code: 'unavailable', message },
-});
 
 const isSearchResult = (item: unknown): item is JsonObject & { url: string; title: string } =>
   isJsonObject(item) && typeof item.url === 'string' && item.url.trim() !== '' && typeof item.title === 'string';
@@ -53,6 +51,13 @@ const nonEmpty = (value: unknown): string | undefined => typeof value === 'strin
 
 export const createDeepSeekWebSearchBackend = (apiKey: string, deps?: { fetch?: typeof fetch }): WebSearchBackend => {
   const httpFetch = deps?.fetch ?? fetch;
+  const failure = (detail: string, status?: number): WebSearchBackendErrorResult & { status?: number } => {
+    const message = apiKey ? detail.replaceAll(apiKey, '[REDACTED]') : detail;
+    return status === undefined
+      ? { type: 'error', error: { code: 'unavailable', message } }
+      : { type: 'error', error: httpFailure(status, message), status };
+  };
+
   const post = async (endpoint: string, body: JsonObject, signal?: AbortSignal) => {
     try {
       const response = await httpFetch(endpoint, {
@@ -63,14 +68,14 @@ export const createDeepSeekWebSearchBackend = (apiKey: string, deps?: { fetch?: 
       });
       if (!response.ok) {
         const message = await extractWebSearchBackendErrorMessage(response) ?? `DeepSeek returned HTTP ${response.status}.`;
-        return { type: 'error', error: httpFailure(response.status, message), status: response.status } as const;
+        return failure(message, response.status);
       }
       const payload: unknown = await response.json();
-      if (!isJsonObject(payload)) return unavailable('DeepSeek returned an invalid response.');
+      if (!isJsonObject(payload)) return failure('DeepSeek returned an invalid response.');
       return { type: 'ok', payload } as const;
     } catch (error) {
       if (signal?.aborted) throw signal.reason;
-      return unavailable(error instanceof Error ? error.message : String(error));
+      return failure(error instanceof Error ? error.message : String(error));
     }
   };
 
@@ -83,7 +88,7 @@ export const createDeepSeekWebSearchBackend = (apiKey: string, deps?: { fetch?: 
     if (response.type === 'error') return { type: 'error', error: response.error } as const;
     const { results } = response.payload;
     if (response.payload.type !== type || !Array.isArray(results) || !results.every(isSearchResult)) {
-      return unavailable('DeepSeek returned invalid search results.');
+      return failure('DeepSeek returned invalid search results.');
     }
     return { type: 'ok', results: results.slice(0, count) } as const;
   };
@@ -127,22 +132,23 @@ export const createDeepSeekWebSearchBackend = (apiKey: string, deps?: { fetch?: 
       return { type: 'ok', images };
     },
     async fetchPage({ urls, maxBytes, signal }) {
-      const responses = await Promise.all(urls.map(url => post(FETCH_URL, { url }, signal)));
-      const result: Extract<WebSearchFetchPageResult, { type: 'ok' }> = { type: 'ok', pages: [], failures: [] };
-      for (const [index, response] of responses.entries()) {
-        const url = urls[index];
-        if (response.type === 'error') {
-          result.failures.push({ url, error: response.error });
-          continue;
-        }
+      // Truncate each page before waiting for the slowest URL in the batch.
+      const responses = await Promise.all(urls.map(async url => {
+        const response = await post(FETCH_URL, { url }, signal);
+        if (response.type === 'error') return response;
         const { title, content } = response.payload;
         if (typeof title !== 'string' || typeof content !== 'string') {
-          result.failures.push({ url, error: unavailable('DeepSeek returned an invalid page.').error });
-          continue;
+          return failure('DeepSeek returned an invalid page.');
         }
-        result.pages.push({ url, requestedUrl: url, title, ...truncateUtf8(content, maxBytes) });
+        return { type: 'ok', page: { url, requestedUrl: url, title, ...truncateUtf8(content, maxBytes) } } as const;
+      }));
+      const result: Extract<WebSearchFetchPageResult, { type: 'ok' }> = { type: 'ok', pages: [], failures: [] };
+      for (const [index, response] of responses.entries()) {
+        if (response.type === 'ok') result.pages.push(response.page);
+        else result.failures.push({ url: urls[index], error: response.error });
       }
-      if (responses.length > 0 && responses.every(r => r.type === 'error' && (!('status' in r) || r.status >= 500))) {
+      // Keep client errors per URL, matching the other single-page backends.
+      if (responses.length > 0 && responses.every(r => r.type === 'error' && (r.status === undefined || r.status >= 500))) {
         return { type: 'error', error: result.failures[0].error };
       }
       return result;

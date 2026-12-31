@@ -1,7 +1,9 @@
 import { expect, test } from 'vitest';
 
+import { testWebSearchConfigConnection } from '../../src/backend.ts';
 import { createDeepSeekWebSearchBackend } from '../../src/backends/deepseek.ts';
-import { jsonResponse } from '@floway-dev/test-utils';
+import { DEFAULT_WEB_SEARCH_CONFIG } from '../../src/config.ts';
+import { jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
 
 test('DeepSeek sends text operators and maps summaries, dates and image sources', async () => {
   const calls: Request[] = [];
@@ -22,7 +24,7 @@ test('DeepSeek sends text operators and maps summaries, dates and image sources'
   });
   const request = {
     query: ' guide ', allowedDomains: ['example.com', 'example.org'], blockedDomains: ['news.example.org'],
-    language: 'zh-Hans', publishedAfter: '2026-04-01T00:00:00Z', maxResults: 80,
+    language: 'zh-Hans', publishedAfter: '2026-04-01T00:00:00Z', publishedBefore: '2026-04-01T12:00:00Z', maxResults: 80,
   };
   expect(await backend.search(request)).toEqual({
     type: 'ok', results: [{ title: page.title, url: page.url, content: [{ type: 'text', text: 'Details' }], pageAge: page.date }],
@@ -36,17 +38,21 @@ test('DeepSeek sends text operators and maps summaries, dates and image sources'
   });
   expect(calls[0].url).toBe('https://api.deepseek.com/v1/tools/search');
   expect(calls[0].headers.get('authorization')).toBe('Bearer test');
-  expect(await calls[0].json()).toEqual({ type: 'text', query: 'guide site:example.com OR site:example.org -site:news.example.org lang:zh after:2026-04-01', count: 50 });
+  expect(await calls[0].json()).toEqual({
+    type: 'text', query: 'guide site:example.com OR site:example.org -site:news.example.org lang:zh after:2026-03-31 before:2026-04-02', count: 50,
+  });
   expect(await calls[1].json()).toEqual({ type: 'text_to_image', query: 'guide', count: 50 });
 });
 
 test('DeepSeek Fetch keeps per-URL errors and truncates Markdown on UTF-8 boundaries', async () => {
   const urls = ['https://example.com/a', 'https://example.com/b'];
-  const backend = createDeepSeekWebSearchBackend('test', {
+  const backend = createDeepSeekWebSearchBackend('test-only-key', {
     fetch: async (input, init) => {
       const request = new Request(input, init);
       expect(request.url).toBe('https://api.deepseek.com/v1/tools/fetch');
-      return (await request.json()).url === urls[0]
+      const { url } = await request.json();
+      if (url === 'https://example.com/offline') throw new Error(`Offline ${request.headers.get('authorization')}`);
+      return url === urls[0]
         ? jsonResponse({ title: 'A', content: '一二' })
         : jsonResponse({ error: { message: 'Missing' } }, 404);
     },
@@ -56,6 +62,17 @@ test('DeepSeek Fetch keeps per-URL errors and truncates Markdown on UTF-8 bounda
     pages: [{ url: urls[0], requestedUrl: urls[0], title: 'A', content: '一', truncated: true, fullContentBytes: 6 }],
     failures: [{ url: urls[1], error: { code: 'unavailable', message: 'Missing' } }],
   });
+  expect(await backend.fetchPage({ urls: ['https://example.com/offline'], maxBytes: 4 })).toEqual({
+    type: 'error', error: { code: 'unavailable', message: 'Offline Bearer [REDACTED]' },
+  });
+});
+
+test('DeepSeek connection errors redact the echoed search credential', async () => {
+  const result = await withMockedFetch(
+    request => jsonResponse({ error: { message: `Invalid ${request.headers.get('authorization')}` } }, 401),
+    () => testWebSearchConfigConnection({ ...DEFAULT_WEB_SEARCH_CONFIG, backend: 'deepseek', deepseek: { apiKey: 'test-only-key' } }),
+  );
+  expect(result).toMatchObject({ ok: false, error: { code: 'unavailable', message: 'Invalid Bearer [REDACTED]' } });
 });
 
 test('DeepSeek distinguishes a malformed search response from cancellation', async () => {
