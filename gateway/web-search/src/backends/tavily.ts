@@ -20,7 +20,9 @@ import {
 import { truncateUtf8 } from './truncate.ts';
 import { isJsonObject } from '@floway-dev/json-shared';
 
+// https://docs.tavily.com/documentation/api-reference/endpoint/search
 const TAVILY_SEARCH_URL = 'https://api.tavily.com/search';
+const TAVILY_MAX_RESULTS = 20;
 // Tavily Extract batches multiple URLs in one POST so the shim's
 // open-page step costs one upstream call per turn.
 //   https://docs.tavily.com/documentation/api-reference/extract
@@ -158,7 +160,8 @@ export const createTavilyWebSearchBackend = (apiKey: string, deps?: { fetch?: ty
       return validatedQuery.result;
     }
 
-    const limit = request.maxResults ?? DEFAULT_WEB_SEARCH_RESULT_COUNT;
+    const requested = request.maxResults ?? DEFAULT_WEB_SEARCH_RESULT_COUNT;
+    const limit = includeImages ? Math.min(requested, TAVILY_MAX_RESULTS) : requested;
     const includeDomains = tavilyDomainList(request.allowedDomains);
     const excludeDomains = tavilyDomainList(request.blockedDomains);
     const language = toTavilyLanguage(request.language);

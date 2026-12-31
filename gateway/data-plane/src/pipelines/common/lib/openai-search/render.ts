@@ -1,6 +1,7 @@
 import { truncatePreservingCodePoints } from '../text.ts';
-import type { OpenAISearchOperation } from './commands.ts';
+import { searchUrlKey, type OpenAISearchOperation } from './commands.ts';
 import type {
+  SearchImage,
   SearchMatch,
   SearchOutcome,
   SearchResultIR,
@@ -66,6 +67,41 @@ const formatMatches = (pattern: string, url: string, matches: readonly SearchMat
 
 const truncateString = (s: string, maxChars: number): string =>
   s.length <= maxChars ? s : `${truncatePreservingCodePoints(s, maxChars)}…`;
+
+// A direct image URL is useful to the model even when the index has no
+// publishing page. Never manufacture that page from the asset or its domain.
+// https://developers.openai.com/api/docs/guides/tools-web-search/#image-search-results
+export const renderImageSearchOutcome = (
+  query: string,
+  outcome: SearchOutcome<OpenAISearchOperation>,
+  caption: boolean,
+): { outputText: string; images: SearchImage[] } => {
+  const header = `Image search results for "${query}":\n\n`;
+  const images: SearchImage[] = [];
+  if (outcome.status === 'failed') {
+    return { outputText: header + searchFailedText(outcome.error.message ?? outcome.error.code), images };
+  }
+  if (outcome.status === 'ok') {
+    if (outcome.value.kind !== 'image-search') throw new Error('Expected an image search outcome');
+    for (const { imageUrl, sourceUrl, description } of outcome.value.images) {
+      const image = searchUrlKey(imageUrl);
+      if (!image) continue;
+      const page = sourceUrl && searchUrlKey(sourceUrl);
+      images.push({
+        imageUrl,
+        ...(page && page !== image ? { sourceUrl } : {}),
+        ...(caption && description ? { description: truncateString(description, MAX_SEARCH_SNIPPET_CHARS) } : {}),
+      });
+    }
+  }
+  const sections = images.map(({ imageUrl, sourceUrl, description }, index) => {
+    const lines = [`[${index + 1}] Image: ${imageUrl}`];
+    if (sourceUrl) lines.push(`Source: ${sourceUrl}`);
+    if (description) lines.push(`Caption: ${description}`);
+    return lines.join('\n');
+  });
+  return { outputText: header + (images.length === 0 ? '(no results)' : sections.join('\n\n')), images };
+};
 
 export const renderSearchOutcomeEntries = (outcome: SearchOutcome<OpenAISearchOperation>): OpenAISearchRenderedEntry[] => {
   if (outcome.status === 'skipped') return [];

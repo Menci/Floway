@@ -191,7 +191,10 @@ test('Web IQ filters redirected hits by destination without treating a click pat
       imageResults: [result, { ...result, hostPageUrl: 'https://outside.test/' }],
     }),
   }), 'microsoft-web-iq');
-  const operations = [{ kind: 'search', id: 1, query: 'docs' }, { kind: 'image-search', id: 2, query: 'docs' }] as const;
+  const operations = [
+    { kind: 'search', id: 1, query: 'docs' },
+    { kind: 'image-search', id: 2, query: 'docs', domains: ['docs.example.com'] },
+  ] as const;
   const signal = new AbortController().signal;
   const allowed = await session.execute({ operations, filters: { allowedDomains: ['example.com/*'] } }, signal);
   expect(allowed.outcomes).toMatchObject([{ value: { hits: [{ url }] } }, { value: { images: [{ imageUrl: url }] } }]);
@@ -199,6 +202,27 @@ test('Web IQ filters redirected hits by destination without treating a click pat
     const blocked = await session.execute({ operations, filters }, signal);
     expect(blocked.outcomes).toMatchObject([{ value: { hits: [] } }, { value: { images: [] } }]);
   }
+});
+
+test.each([
+  { name: 'tavily', factory: createTavilyWebSearchBackend, field: 'max_results', cap: 20 },
+  { name: 'microsoft-web-iq', factory: createMicrosoftWebIqWebSearchBackend, field: 'maxResults', cap: 30 },
+] as const)('$name caps both the image request and an oversized response', async ({ name, factory, field, cap }) => {
+  const requests: unknown[] = [];
+  const images = Array.from({ length: 40 }, (_, i) => ({ url: `https://example.com/${i}.jpg` }));
+  const { session } = sessionFor(factory('test', {
+    fetch: async (_input, init) => {
+      requests.push(JSON.parse(String(init?.body)));
+      return Response.json({ results: [], images, imageResults: images });
+    },
+  }), name);
+  const { outcomes } = await session.execute({
+    operations: [{ kind: 'image-search', id: 0, query: 'photo' }],
+    limits: { maxResults: 40 },
+  }, new AbortController().signal);
+  expect(requests).toMatchObject([{ [field]: cap }]);
+  expect(outcomes).toMatchObject([{ status: 'ok', value: { kind: 'image-search', images: expect.any(Array) } }]);
+  expect(outcomes[0]).toHaveProperty('value.images.length', cap);
 });
 
 test('checks redirect targets on fetch and cache hits for both open and find', async () => {
@@ -260,7 +284,8 @@ test('rejects pre-cancelled work before resolving the backend', async () => {
   const controller = new AbortController();
   const query = { kind: 'search', id: 0, query: 'Floway' } as const;
   controller.abort(new Error('disconnected'));
-  await expect(session.execute({ operations: [query] }, controller.signal)).rejects.toBe(controller.signal.reason);
+  await expect(session.execute({ operations: [query, { ...query, id: 1, kind: 'image-search' }] }, controller.signal))
+    .rejects.toBe(controller.signal.reason);
   expect(getBackend).not.toHaveBeenCalled();
   expect(await repo.webSearchUsage.listAll()).toEqual([]);
 });
@@ -295,11 +320,14 @@ test('distinguishes a failed fetch batch from web and image failures', async () 
   ]));
 });
 
-test.each([
+const providers = [
   { name: 'jina', factory: createJinaWebSearchBackend },
   { name: 'microsoft-web-iq', factory: createMicrosoftWebIqWebSearchBackend },
   { name: 'tavily', factory: createTavilyWebSearchBackend },
-] as const)('$name keeps cancellation distinct from a provider timeout and records attempted calls', async ({ name, factory }) => {
+] as const;
+const cancellations = providers.flatMap(backend => (['search', 'image-search'] as const).map(kind => ({ ...backend, kind })));
+
+test.each(cancellations)('$name distinguishes $kind cancellation from provider timeouts and meters both', async ({ name, factory, kind }) => {
   const controller = new AbortController();
   const reason = new Error('cancelled by caller');
   const timeout = new DOMException('provider timeout', 'AbortError');
@@ -312,7 +340,7 @@ test.each([
       throw reason;
     },
   }), name);
-  const operations = [{ kind: 'search', id: 12, query: 'Floway' }] as const;
+  const operations = [{ kind, id: 12, query: 'Floway' }];
   const failure = await session.execute({ operations }, controller.signal);
   expect(failure.outcomes).toMatchObject([{ status: 'failed', error: { message: 'provider timeout' } }]);
   await expect(session.execute({ operations }, controller.signal)).rejects.toBe(reason);

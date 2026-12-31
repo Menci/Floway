@@ -10,6 +10,7 @@ import {
 } from '../../../../common/lib/openai-search/commands.ts';
 import {
   formatSearchResultsText,
+  renderImageSearchOutcome,
   renderPageOutcomeEntry,
   renderSearchOutcomeEntries,
   requireSearchOutcome,
@@ -34,7 +35,7 @@ import {
   type SearchResultIR,
   type SearchSession,
 } from '@floway-dev/gateway-web-search';
-import { isJsonObject, type TextValue } from '@floway-dev/json-shared';
+import { isJsonObject, readSafeJsonInteger, type TextValue } from '@floway-dev/json-shared';
 import { type OpenAIErrorBodyEx } from '@floway-dev/protocols/common';
 import {
   isOpenAIAlphaSearchContextSize,
@@ -51,6 +52,7 @@ import {
   type OpenAIResponsesOutputWebSearchCall,
   type OpenAIResponsesTool,
   type OpenAIResponsesWebSearchAction,
+  type OpenAIResponsesWebSearchResult,
   type OpenAIResponsesWebSearchTextResult,
   type OpenAIResponsesWebSearchTool,
 } from '@floway-dev/protocols/openai-responses';
@@ -72,14 +74,38 @@ const formatUserLocation = (loc: NonNullable<OpenAIResponsesWebSearchTool['user_
   return joined.length === 0 ? `(timezone: ${loc.timezone})` : `${joined} (timezone: ${loc.timezone})`;
 };
 
+// https://developers.openai.com/api/docs/guides/tools-web-search/#image-search-results
+const searchContentTypes = (tool: Pick<OpenAIResponsesWebSearchTool, 'search_content_types'>) => tool.search_content_types ?? ['text'];
+
+// Codex uses the same query schema for web and image searches.
+// https://github.com/openai/codex/blob/2f19a57704fb7b1db032bc38cf995034254eaebb/codex-rs/codex-api/src/search.rs#L31-L78
+const queryArray = (description: string, queryDescription: string) => ({
+  type: 'array',
+  description,
+  items: {
+    type: 'object',
+    properties: {
+      q: { type: 'string', description: queryDescription },
+      recency: { type: 'integer', minimum: 0, description: 'Limit results to this many recent days.' },
+      domains: { type: 'array', items: { type: 'string' }, description: 'Limit results to these domains.' },
+    },
+    required: ['q'],
+    additionalProperties: false,
+  },
+});
+
 // https://github.com/openai/codex/blob/2f19a57704fb7b1db032bc38cf995034254eaebb/codex-rs/codex-api/src/search.rs#L31-L213
 const buildShimFunctionTool = (
   canonical: OpenAIResponsesWebSearchTool,
   name: string,
 ): OpenAIResponsesFunctionTool => {
   const userLocation = canonical.user_location;
+  const types = searchContentTypes(canonical);
+  const text = types.includes('text');
+  const image = types.includes('image');
+  const modes = text && image ? 'text and image search' : image ? 'image search' : 'text search';
   const baseDescription
-    = 'Accesses OpenAI web search through text and image search, page navigation, screenshots, finance, weather, sports, and time operations. '
+    = `Accesses OpenAI web search through ${modes}, page navigation, screenshots, finance, weather, sports, and time operations. `
     + 'Multiple sub-property arrays may be populated in one call to dispatch several operations in parallel.';
   const hasUserLocation = userLocation != null
     && [userLocation.city, userLocation.region, userLocation.country, userLocation.timezone]
@@ -95,34 +121,8 @@ const buildShimFunctionTool = (
     parameters: {
       type: 'object',
       properties: {
-        search_query: {
-          type: 'array',
-          description: 'Run one or more web searches. Each entry produces an independent search-results list.',
-          items: {
-            type: 'object',
-            properties: {
-              q: { type: 'string', description: 'The search query.' },
-              recency: { type: 'integer', minimum: 0, description: 'Limit results to this many recent days.' },
-              domains: { type: 'array', items: { type: 'string' }, description: 'Limit results to these domains.' },
-            },
-            required: ['q'],
-            additionalProperties: false,
-          },
-        },
-        image_query: {
-          type: 'array',
-          description: 'Run one or more image searches.',
-          items: {
-            type: 'object',
-            properties: {
-              q: { type: 'string', description: 'The image search query.' },
-              recency: { type: 'integer', minimum: 0, description: 'Limit results to this many recent days.' },
-              domains: { type: 'array', items: { type: 'string' }, description: 'Limit results to these domains.' },
-            },
-            required: ['q'],
-            additionalProperties: false,
-          },
-        },
+        ...(text ? { search_query: queryArray('Run one or more web searches. Each entry produces an independent search-results list.', 'The search query.') } : {}),
+        ...(image ? { image_query: queryArray('Run one or more image searches.', 'The image search query.') } : {}),
         open: {
           type: 'array',
           description: 'Fetch the readable text content of fully qualified URLs.',
@@ -257,7 +257,7 @@ const recognizeWebSearchTool = (raw: OpenAIResponsesTool<TextValue>): OpenAIResp
     ...raw,
     type: raw.type,
     search_context_size: raw.search_context_size ?? DEFAULT_SEARCH_CONTEXT_SIZE,
-    search_content_types: raw.search_content_types ?? ['text'],
+    search_content_types: searchContentTypes(raw),
     return_token_budget: raw.return_token_budget ?? 'default',
   };
 };
@@ -312,6 +312,23 @@ const validateHostedEntry = (
       param: 'tools[].search_context_size',
     };
   }
+  // https://developers.openai.com/api/docs/guides/tools-web-search/#image-search-results
+  const types = searchContentTypes(tool);
+  if (!Array.isArray(types) || types.length === 0 || types.some(type => type !== 'text' && type !== 'image')) {
+    return { ok: false, message: 'web_search search_content_types must contain text, image, or both.', param: 'tools[].search_content_types' };
+  }
+  const settings = tool.image_settings;
+  if (settings != null) {
+    if (!isJsonObject(settings)) {
+      return { ok: false, message: 'web_search image_settings must be an object.', param: 'tools[].image_settings' };
+    }
+    if (settings.max_results != null && (readSafeJsonInteger(settings.max_results) ?? 0) <= 0) {
+      return { ok: false, message: 'Image max_results must be a positive safe integer.', param: 'tools[].image_settings.max_results' };
+    }
+    if (settings.caption != null && typeof settings.caption !== 'boolean') {
+      return { ok: false, message: 'Image caption must be a boolean.', param: 'tools[].image_settings.caption' };
+    }
+  }
   const validatedTool: ValidatedWebSearchTool = sizeField === undefined ? rest : { ...rest, search_context_size: sizeField };
   const filtersField: unknown = tool.filters;
   if (filtersField === undefined || filtersField === null) return { ok: true, tool: validatedTool };
@@ -355,6 +372,12 @@ interface WebSearchReplayData {
   readonly action: OpenAIResponsesWebSearchAction;
   readonly results: OpenAIResponsesWebSearchTextResult[];
   readonly outputText?: string;
+}
+
+// Public image results require a source page. The v1 carrier instead keeps
+// the exact model feedback, which can also contain standalone image URLs.
+interface WebSearchProjection extends WebSearchReplayData {
+  readonly publicResults?: OpenAIResponsesWebSearchResult[];
 }
 
 const toWebSearchTextResult = (entry: OpenAISearchRenderedEntry): OpenAIResponsesWebSearchTextResult => ({
@@ -404,7 +427,8 @@ const projectResponsesSearch = (
   commands: readonly OpenAISearchCommand[],
   result: SearchResultIR<OpenAISearchOperation>,
   includeSources: boolean,
-): WebSearchReplayData => {
+  caption = false,
+): WebSearchProjection => {
   const first = commands[0]!;
   switch (first.kind) {
   case 'wrong-type': return schemaDiagnostic(
@@ -418,7 +442,7 @@ const projectResponsesSearch = (
         results: [{ type: 'text_result', url: '', title: first.title, snippet: first.message }],
       };
     }
-    return schemaDiagnostic(op.kind === 'search' ? op.query : op.url, first.title, first.message);
+    return schemaDiagnostic(op.kind === 'open' ? op.url : op.query, first.title, first.message);
   }
   case 'open':
   case 'find':
@@ -428,38 +452,58 @@ const projectResponsesSearch = (
         : { type: 'find_in_page', url: first.url, pattern: first.pattern },
       results: [toWebSearchTextResult(renderPageOutcomeEntry(first, requireSearchOutcome(result, 0, first.id)))],
     };
-  case 'search': {
+  case 'search':
+  case 'image-search': {
     const queries: string[] = [];
     const results: OpenAIResponsesWebSearchTextResult[] = [];
+    const imageResults: OpenAIResponsesWebSearchResult[] = [];
+    const imageOutput: string[] = [];
+    const textQueries: string[] = [];
     const sources: { type: 'url'; url: string }[] = [];
     let hasSourceOutcome = false;
     let reportedConfigurationFailure = false;
     for (const [index, command] of commands.entries()) {
-      if (command.kind !== 'search') throw new Error('Mixed hosted web search call');
+      if (command.kind !== 'search' && command.kind !== 'image-search') throw new Error('Mixed hosted web search call');
       queries.push(command.query);
+      if (command.kind === 'search') textQueries.push(command.query);
       const outcome = requireSearchOutcome(result, index, command.id);
       if (outcome.status === 'failed' && outcome.scope === 'configuration') {
         if (reportedConfigurationFailure) continue;
         reportedConfigurationFailure = true;
       }
-      const entries = renderSearchOutcomeEntries(outcome);
-      results.push(...entries.map(toWebSearchTextResult));
-      if (includeSources && (outcome.status === 'ok' || outcome.status === 'skipped')) {
-        hasSourceOutcome = true;
-        if (outcome.status === 'ok') {
+      if (includeSources && outcome.status !== 'failed') hasSourceOutcome = true;
+      if (command.kind === 'image-search') {
+        const { outputText, images } = renderImageSearchOutcome(command.query, outcome, caption);
+        imageOutput.push(outputText);
+        // Keep diagnostics in the public projection only. The signed output
+        // already contains the image failure in its original query group.
+        if (outcome.status === 'failed') imageResults.push(...renderSearchOutcomeEntries(outcome).map(toWebSearchTextResult));
+        for (const { imageUrl, sourceUrl, description } of images) {
+          if (sourceUrl === undefined) continue;
+          imageResults.push({
+            type: 'image_result', image_url: imageUrl, source_website_url: sourceUrl,
+            ...(description === undefined ? {} : { caption: description }),
+          });
+          if (includeSources) sources.push({ type: 'url', url: sourceUrl });
+        }
+      } else {
+        const entries = renderSearchOutcomeEntries(outcome);
+        results.push(...entries.map(toWebSearchTextResult));
+        if (includeSources && outcome.status === 'ok') {
           for (const entry of entries) sources.push({ type: 'url', url: entry.url });
         }
       }
     }
-    return {
-      action: {
-        type: 'search',
-        query: queries.join(' | '),
-        queries,
-        ...(hasSourceOutcome && !reportedConfigurationFailure ? { sources } : {}),
-      },
-      results,
+    const action: OpenAIResponsesWebSearchAction = {
+      type: 'search',
+      query: queries.join(' | '),
+      queries,
+      ...(hasSourceOutcome && !reportedConfigurationFailure ? { sources } : {}),
     };
+    if (imageOutput.length === 0) return { action, results };
+    // The shared parser emits all text queries before image queries.
+    if (textQueries.length > 0) imageOutput.unshift(formatSearchResultsText(textQueries.join(' | '), results));
+    return { action, results: [], outputText: imageOutput.join('\n\n'), publicResults: [...results, ...imageResults] };
   }
   }
 };
@@ -471,7 +515,7 @@ const responsesSearchRequestOptions = (
   responseLength: unknown,
 ): Required<Pick<SearchRequestIR, 'filters' | 'limits'>> => openAISearchRequestOptions(
   tool.type === 'web_search_preview' || tool.type === 'web_search_preview_2025_03_11'
-    ? { search_context_size: tool.search_context_size, user_location: tool.user_location, filters: tool.filters }
+    ? { ...tool, external_web_access: undefined }
     : tool,
   responseLength,
 );
@@ -490,11 +534,13 @@ const synthesizeWebSearchCallId = (): string => createRandomOpenAIResponsesItemI
 
 const synthesizeReplayCallId = (): string => shortId('cc_replay');
 
-const actionToShimCallArgsJson = (action: OpenAIResponsesWebSearchAction): string => {
+type QueryField = 'search_query' | 'image_query';
+
+const actionToShimCallArgsJson = (action: OpenAIResponsesWebSearchAction, fallback: QueryField): string => {
   switch (action.type) {
   case 'search':
     return JSON.stringify({
-      search_query: actionSearchQueries(action).map(q => ({ q })),
+      [fallback]: actionSearchQueries(action).map(q => ({ q })),
     });
   case 'open_page':
     return JSON.stringify({ open: [{ ref_id: action.url ?? '' }] });
@@ -505,6 +551,7 @@ const actionToShimCallArgsJson = (action: OpenAIResponsesWebSearchAction): strin
 
 const expandWebSearchCall = (
   item: OpenAIResponsesInputWebSearchCall,
+  fallback: QueryField,
   replay?: { readonly data: unknown },
 ): HostedToolHistoryExpansion => {
   if (replay !== undefined) {
@@ -527,14 +574,14 @@ const expandWebSearchCall = (
   const callId = synthesizeReplayCallId();
   return {
     callSource: 'synthesized',
-    synthesizedCall: { callId, arguments: actionToShimCallArgsJson(item.action) },
+    synthesizedCall: { callId, arguments: actionToShimCallArgsJson(item.action, fallback) },
     output: 'Prior search results were not preserved in the conversation history. Call web_search again if you need them.',
   };
 };
 
 type WebSearchSlotResolution =
-  | { readonly kind: 'ok'; readonly data: WebSearchReplayData }
-  | { readonly kind: 'failed'; readonly data: WebSearchReplayData }
+  | { readonly kind: 'ok'; readonly data: WebSearchProjection }
+  | { readonly kind: 'failed'; readonly data: WebSearchProjection }
   | { readonly kind: 'aborted'; readonly reason?: unknown };
 
 const errorMessage = (error: unknown): string =>
@@ -561,8 +608,8 @@ const derivePlannedWebSearchAction = (
   if (parsed.commands.length > 0) {
     const operations = parsed.commands.map(op => op.kind === 'invalid' ? op.attempted : op);
     const first = operations[0]!;
-    if (first.kind === 'search') {
-      const queries = operations.flatMap(op => op.kind === 'search' ? [op.query] : []);
+    if (first.kind === 'search' || first.kind === 'image-search') {
+      const queries = operations.flatMap(op => op.kind === 'search' || op.kind === 'image-search' ? [op.query] : []);
       return { type: 'search', query: queries.join(' | '), queries };
     }
     if (first.kind === 'open') {
@@ -668,6 +715,16 @@ const executeAlphaSearchViaSubRequest = async (args: {
 
 const ITERATION_CAP = 30;
 
+const queryField = (command: OpenAISearchCommand): QueryField | undefined => {
+  if (command.kind === 'wrong-type') {
+    return command.subProperty === 'search_query' || command.subProperty === 'image_query' ? command.subProperty : undefined;
+  }
+  const op = command.kind === 'invalid' ? command.attempted : command;
+  if (op.kind === 'search') return 'search_query';
+  if (op.kind === 'image-search') return 'image_query';
+  return undefined;
+};
+
 // Alpha can execute commands unknown to the local parser. Empty arrays and
 // response_length alone must not send the conversation to the search model.
 // https://github.com/openai/codex/blob/2f19a57704fb7b1db032bc38cf995034254eaebb/codex-rs/codex-api/src/search.rs#L31-L213
@@ -684,6 +741,7 @@ const createSearchDispatcher = (
 ): HostedToolDispatcher => {
   let localSession: SearchSession | undefined;
   let alphaSessionId: string | undefined;
+  const types = searchContentTypes(tool);
 
   return ({ intercepted, loopState, currentInput, producerCtx }) => {
     const { signal, services } = producerCtx.producer;
@@ -710,7 +768,9 @@ const createSearchDispatcher = (
           data: schemaDiagnostic(
             'malformed shim call arguments',
             'Malformed arguments',
-            'Error: arguments must be a JSON object with sub-property arrays (search_query[], open[], find[]).',
+            types.includes('image')
+              ? 'Error: arguments must be a JSON object with sub-property arrays (search_query[], image_query[], open[], find[]).'
+              : 'Error: arguments must be a JSON object with sub-property arrays (search_query[], open[], find[]).',
           ),
         };
       }
@@ -735,15 +795,25 @@ const createSearchDispatcher = (
           },
         };
       }
-      if (parsedCommands.length > 1 && !parsedCommands.every(op => op.kind === 'search')) {
+      const fields = parsedCommands.map(queryField);
+      const field = fields.find(key => (key === 'image_query' && !types.includes('image')) || (key === 'search_query' && !types.includes('text')));
+      if (field !== undefined) {
+        return {
+          kind: 'ok',
+          data: schemaDiagnostic(field, 'Disabled search type', `Error: ${field} is not enabled by search_content_types.`),
+        };
+      }
+      if (parsedCommands.length > 1 && !parsedCommands.every(op => op.kind === 'search' || op.kind === 'image-search')) {
+        const guidance = fields.includes('image_query')
+          ? 'Batch search_query and image_query together. Send each open or find entry in a separate call.'
+          : 'Multiple `search_query` entries are fine (they collapse into one search). '
+            + 'For `open`/`find`, or any mix of kinds, split into one call per `open[]` entry, `find[]` entry, or `search_query[]` batch.';
         return {
           kind: 'ok',
           data: schemaDiagnostic(
             'ambiguous shim call',
             'Ambiguous tool call',
-            `Error: ambiguous \`${intercepted.functionCall.name}\` tool call — each function_call maps to one web_search_call. `
-            + 'Multiple `search_query` entries are fine (they collapse into one search). '
-            + 'For `open`/`find`, or any mix of kinds, split into one call per `open[]` entry, `find[]` entry, or `search_query[]` batch.',
+            `Error: ambiguous \`${intercepted.functionCall.name}\` tool call — each function_call maps to one web_search_call. ${guidance}`,
           ),
         };
       }
@@ -753,7 +823,7 @@ const createSearchDispatcher = (
         operations: parsedCommands.filter(isOpenAISearchOperation),
         ...responsesSearchRequestOptions(tool, commands.response_length),
       }, signal);
-      return { kind: 'ok', data: projectResponsesSearch(parsedCommands, result, includeSources) };
+      return { kind: 'ok', data: projectResponsesSearch(parsedCommands, result, includeSources, tool.image_settings?.caption ?? false) };
     };
 
     // Start concurrent calls during dispatch and emit their results in model order.
@@ -772,12 +842,12 @@ const createSearchDispatcher = (
           const reason = resolved.kind === 'aborted' ? resolved.reason : signal.reason;
           return { aborted: true as const, ...(reason === undefined ? {} : { reason }) };
         }
-        const { data } = resolved;
+        const { publicResults, ...data } = resolved.data;
         const item: HostedToolOutputItem & Omit<OpenAIResponsesOutputWebSearchCall, 'id'> = {
           type: 'web_search_call',
           status: resolved.kind === 'failed' ? 'failed' : 'completed',
           action: data.action,
-          ...(includeResults ? { results: data.results } : {}),
+          ...(includeResults ? { results: publicResults ?? data.results } : {}),
         };
         return { item, endEvents: [{ type: 'response.web_search_call.completed' }], replayData: data };
       },
@@ -796,7 +866,7 @@ export const webSearchHostedTool: HostedToolRegistration = ({ payload, model, ta
     const verdict = validateHostedEntry(tool);
     if (!verdict.ok) {
       const param = path.startsWith('input[')
-        ? (verdict.param === 'tools' ? path : `${path}.search_context_size`)
+        ? verdict.param.replace(/^tools(?:\[\])?/, path)
         : verdict.param;
       return { type: 'invalid-request', message: verdict.message, param };
     }
@@ -805,11 +875,14 @@ export const webSearchHostedTool: HostedToolRegistration = ({ payload, model, ta
   if (hosted === undefined && !payload.input.some(item => item.type === 'web_search_call')) return { type: 'inactive' };
 
   const include = Array.isArray(payload.include) ? payload.include : [];
+  // Unsigned search actions omit the original command kind. Only synthesize
+  // an image query when the current declaration rules out a text query.
+  const fallback = hosted && !searchContentTypes(hosted).includes('text') ? 'image_query' : 'search_query';
   return {
     type: 'active',
     baseToolName: SHIM_TOOL_NAME,
     expandHistoryItem: (item, replayData) =>
-      (item.type === 'web_search_call' ? expandWebSearchCall(item, replayData) : undefined),
+      (item.type === 'web_search_call' ? expandWebSearchCall(item, fallback, replayData) : undefined),
     ...(hosted === undefined ? {} : {
       hosted: {
         hostedTypes: WEB_SEARCH_HOSTED_TYPE_NAMES,

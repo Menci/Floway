@@ -264,12 +264,12 @@ export const createMicrosoftWebIqWebSearchBackend = (apiKey: string, deps?: { fe
       return validatedQuery.result;
     }
 
-    const limit = request.maxResults ?? DEFAULT_WEB_SEARCH_RESULT_COUNT;
+    const limit = Math.min(request.maxResults ?? DEFAULT_WEB_SEARCH_RESULT_COUNT, MICROSOFT_WEB_IQ_IMAGE_MAX_RESULTS);
     const region = toMicrosoftRegion(request.userLocation);
     const language = toMicrosoftLanguage(request.language);
     const body: Record<string, unknown> = {
       query: validatedQuery.query,
-      maxResults: Math.min(limit, MICROSOFT_WEB_IQ_IMAGE_MAX_RESULTS),
+      maxResults: limit,
     };
     if (region) body.region = region;
     if (language) body.language = language;

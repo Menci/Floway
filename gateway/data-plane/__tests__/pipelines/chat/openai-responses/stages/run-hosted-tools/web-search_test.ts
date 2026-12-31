@@ -61,4 +61,8 @@ test('reports empty sources for skipped queries and omits sources on configurati
   expect(projectResponsesSearchForTesting(commands, { outcomes: [skipped[0]!, unavailable[1]!] }, true)).toEqual(data);
   expect(projectResponsesSearchForTesting(commands, { outcomes: [unavailable[0]!, skipped[1]!] }, true)).toEqual(data);
   expect(renderWebSearchCallOutputForTesting(data)).toContain('not configured');
+  const mixed = commandsFor({ search_query: [{ q: 'one' }, { q: 'two' }], image_query: [{ q: 'photo' }] });
+  const failure = projectResponsesSearchForTesting(mixed, { outcomes: [...unavailable, { status: 'skipped', operationId: 2 }] }, true);
+  expect(renderWebSearchCallOutputForTesting(failure)).toMatch(/one \| two.*not configured.*photo/s);
+  expect(failure.action).not.toHaveProperty('sources');
 });

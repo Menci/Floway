@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { affinityCodecFor, sidecarCodecFactoryFor, SidecarDomain } from '../../../../../../src/pipelines/chat/common/index.ts';
 import { getCompiledHttpRoute } from '../../../../../../src/pipelines/compiled.ts';
 import {
   createTestPipelineEnv,
@@ -248,6 +249,329 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     expect(inputs[2]?.input).toContainEqual(expect.objectContaining({ type: 'function_call', call_id: 'call_search', arguments: argumentsJson }));
     expect(inputs[2]?.input).toContainEqual(expect.objectContaining({ type: 'function_call_output', call_id: 'call_search', output: feedback.output }));
     expect(await env.repo.webSearchUsage.listAll()).toMatchObject([{ action: 'search', requests: 2 }]);
+  });
+
+  it.each([
+    { types: undefined, field: 'search_query' },
+    { types: ['image'], field: 'image_query' },
+    { types: ['text', 'image'], field: 'search_query' },
+  ])('declares the requested query types and expands unsigned history without loading settings for $types', async ({ types, field }) => {
+    const { env, model } = await searchEnv();
+    const readConfig = vi.spyOn(env.repo.webSearchConfig, 'get');
+    const calls = vi.fn(() => Response.json({ results: [] }));
+    const sent: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
+    const { response, bodyText } = await withStubResponses({
+      onGenerate: async ({ payload }) => {
+        sent.push(payload);
+        return { response: { kind: 'events', events: makeSimpleResponseEvents({ model }).map(event => ok(event)) } };
+      },
+    }, async () => await withMockedFetch(calls, async () =>
+      await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
+        body: {
+          model, tools: [{ type: 'web_search', search_content_types: types }],
+          input: [{ type: 'web_search_call', action: { type: 'search', query: 'photo' } }, { role: 'user', content: 'Continue' }],
+        },
+      })));
+    expect(response.status, bodyText).toBe(200);
+    expect(sent).toHaveLength(1);
+    const { input, tools } = sent[0]!;
+    expect(input).toContainEqual(expect.objectContaining({
+      type: 'function_call', arguments: JSON.stringify({ [field]: [{ q: 'photo' }] }),
+    }));
+    expect(input).toContainEqual(expect.objectContaining({ type: 'function_call_output', output: expect.stringContaining('not preserved') }));
+    if (types?.includes('image')) expect(tools?.[0]).toHaveProperty('parameters.properties.image_query');
+    else expect(tools?.[0]).not.toHaveProperty('parameters.properties.image_query');
+    if (types && !types.includes('text')) expect(tools?.[0]).not.toHaveProperty('parameters.properties.search_query');
+    else expect(tools?.[0]).toHaveProperty('parameters.properties.search_query');
+    expect(readConfig).not.toHaveBeenCalled();
+    expect(calls).not.toHaveBeenCalled();
+    expect(await env.repo.webSearchUsage.listAll()).toEqual([]);
+  });
+
+  it.each([
+    { tools: undefined },
+    { tools: [{ type: 'web_search', search_content_types: ['image'] }] },
+  ])('replays the original signed v1 text search without outputText with tools=$tools', async ({ tools }) => {
+    const { env, model } = await searchEnv();
+    const action = { type: 'search', query: 'old' };
+    const codec = sidecarCodecFactoryFor(env.services.auth).codecFor(SidecarDomain.OpenAIResponsesHostedToolCall);
+    const encrypted = await codec.encode({
+      v: 1, type: 'web_search_call',
+      functionCall: { type: 'function_call', name: 'web_search', call_id: 'saved', arguments: '{"search_query":[{"q":"old"}]}', status: 'completed' },
+      data: { action, results: [{ type: 'text_result', title: 'Saved', url: 'https://example.test/', snippet: 'Previous result' }] },
+    });
+    const input = [
+      { type: 'reasoning', summary: [], encrypted_content: encrypted },
+      { type: 'web_search_call', action }, { role: 'user', content: 'Continue' },
+    ];
+    const readConfig = vi.spyOn(env.repo.webSearchConfig, 'get');
+    const fetch = vi.fn(() => Response.json({ results: [] }));
+    const sent: unknown[] = [];
+    const { response, bodyText } = await withStubResponses({
+      onGenerate: async ({ payload }) => {
+        sent.push(...payload.input);
+        return { response: { kind: 'events', events: makeSimpleResponseEvents({ model }).map(event => ok(event)) } };
+      },
+    }, async () => await withMockedFetch(fetch, async () =>
+      await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, { body: { model, input, tools } })));
+    expect(response.status, bodyText).toBe(200);
+    expect(sent).toContainEqual(expect.objectContaining({ type: 'function_call', call_id: 'saved', arguments: '{"search_query":[{"q":"old"}]}' }));
+    expect(sent).toContainEqual(expect.objectContaining({ type: 'function_call_output', call_id: 'saved', output: expect.stringContaining('Previous result') }));
+    expect(readConfig).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(await env.repo.webSearchUsage.listAll()).toEqual([]);
+  });
+
+  it('passes native image settings and unknown fields through without selecting a local backend', async () => {
+    const env = createTestPipelineEnv();
+    const { model } = await seedUpstreamModel(env.repo, { model: { options: stubUpstreamOptions({ openaiResponsesWebSearch: 'native' }) } });
+    const tools = [{ type: 'web_search', search_content_types: ['image', 'future'], image_settings: { max_results: 3, future: true } }];
+    const readConfig = vi.spyOn(env.repo.webSearchConfig, 'get');
+    const sent: unknown[] = [];
+    const { response, bodyText } = await withStubResponses({
+      onGenerate: async ({ payload }) => {
+        sent.push(payload.tools);
+        return { response: { kind: 'events', events: makeSimpleResponseEvents({ model: model.id }).map(event => ok(event)) } };
+      },
+    }, async () => await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
+      body: { model: model.id, input: 'Search', tools },
+    }));
+    expect(response.status, bodyText).toBe(200);
+    expect(sent).toEqual([tools]);
+    expect(readConfig).not.toHaveBeenCalled();
+    expect(await env.repo.webSearchUsage.listAll()).toEqual([]);
+  });
+
+  it('streams one mixed call, keeps standalone images in model feedback and replays the exact output without searching', async () => {
+    const { env, model } = await searchEnv();
+    const argumentsJson = '{"image_query":[{"q":"sunset","domains":["bay.example.com","other.test"],"recency":7.0}],"search_query":[{"q":"guide"}]}';
+    const { inputs, onGenerate } = searchTurns(argumentsJson);
+    const requests: Request[] = [];
+    const page = 'https://bay.example.com/article';
+    const image = 'https://bay.example.com/bridge.jpg';
+    const standalone = 'https://bay.example.com/standalone.jpg';
+    const route = getCompiledHttpRoute('openaiResponses');
+    await withStubResponses({ onGenerate }, async () => await withMockedFetch(request => {
+      requests.push(request);
+      return Response.json({
+        results: [{ title: 'Bay Guide', url: page, content: 'Travel tips', images: [{ url: image, description: 'Bridge at dusk' }] }],
+        images: [standalone, 'https://bay.example.com/overflow.jpg'],
+      });
+    }, async () => {
+      const { response, bodyText } = await invokeHttpEntry(route, env, {
+        body: {
+          model, input: 'Search', stream: true, max_tool_calls: 1,
+          tools: [{
+            type: 'web_search', search_content_types: ['text', 'image'], image_settings: { max_results: 2, caption: true },
+            filters: { allowed_domains: ['example.com'] }, external_web_access: false, search_context_size: 'low',
+          }],
+          include: ['web_search_call.results', 'web_search_call.action.sources'],
+        },
+      });
+      expect(response.status, bodyText).toBe(200);
+      expect(inputs[0]?.tools).toMatchObject([{
+        type: 'function', name: 'web_search',
+        parameters: {
+          properties: {
+            search_query: { type: 'array' },
+            image_query: {
+              type: 'array',
+              items: {
+                required: ['q'], additionalProperties: false,
+                properties: {
+                  q: { type: 'string' }, domains: { type: 'array', items: { type: 'string' } }, recency: { type: 'integer', minimum: 0 },
+                },
+              },
+            },
+          },
+        },
+      }]);
+      const frames = parseSseEvents(bodyText);
+      expect(frames.filter(f => f.event?.startsWith('response.web_search_call.')).map(f => f.event)).toEqual([
+        'response.web_search_call.in_progress', 'response.web_search_call.searching', 'response.web_search_call.completed',
+      ]);
+      const terminal = frames.find(f => f.event === 'response.completed')!;
+      const { response: result } = JSON.parse(terminal.data) as { response: OpenAIResponsesResultEx };
+      const calls = result.output.filter(item => item.type === 'web_search_call');
+      expect(calls).toHaveLength(1);
+      const call = calls[0]!;
+      const source = { type: 'url', url: page };
+      expect(call.action).toEqual({ type: 'search', query: 'guide | sunset', queries: ['guide', 'sunset'], sources: [source, source] });
+      expect(call.results).toEqual([
+        { type: 'text_result', title: 'Bay Guide', url: page, snippet: 'Travel tips' },
+        { type: 'image_result', image_url: image, source_website_url: page, caption: 'Bridge at dusk' },
+      ]);
+      expect(frames.filter(f => f.event === 'response.output_item.done').map(f => JSON.parse(f.data).item)).toContainEqual(call);
+      const feedback = inputs[1]!.input.find(item => item.type === 'function_call_output')!;
+      expect(feedback.output).toMatch(/guide.*Travel tips.*sunset.*bridge\.jpg.*article.*Bridge at dusk.*standalone\.jpg/s);
+      expect(feedback.output).not.toContain('overflow.jpg');
+      const carrier = result.output[result.output.indexOf(call) - 1]!;
+      if (carrier.type !== 'reasoning' || !carrier.encrypted_content) throw new Error('Missing signed search replay');
+      const codec = sidecarCodecFactoryFor(env.services.auth).codecFor(SidecarDomain.OpenAIResponsesHostedToolCall);
+      const inner = await affinityCodecFor(env.services.auth).unwrap(carrier.encrypted_content, 'openai-responses.reasoning.encrypted_content');
+      const signed = await codec.decode(inner.value!);
+      expect(signed).toHaveProperty('v', 1);
+      expect(signed).toHaveProperty('data', { action: call.action, results: [], outputText: feedback.output });
+      vi.spyOn(env.repo.webSearchConfig, 'get').mockRejectedValue(new Error('Must not resolve a backend on replay'));
+      const { results: _, ...inputCall } = call;
+      const replay = await invokeHttpEntry(route, env, { body: { model, input: [carrier, inputCall, { role: 'user', content: 'Continue' }] } });
+      expect(replay.response.status, replay.bodyText).toBe(200);
+      expect(inputs[2]?.input).toContainEqual(expect.objectContaining({ type: 'function_call', arguments: argumentsJson, call_id: 'call_search' }));
+      expect(inputs[2]?.input).toContainEqual(feedback);
+    }));
+    expect(inputs).toHaveLength(3);
+    expect(requests).toHaveLength(2);
+    for (const request of requests) {
+      expect(request.url).toBe('https://api.tavily.com/search');
+      expect(request.method).toBe('POST');
+      expect(request.headers.get('authorization')).toBe('Bearer tvly-test');
+      expect(request.headers.get('content-type')).toBe('application/json');
+    }
+    expect(await Promise.all(requests.map(request => request.json()))).toEqual(expect.arrayContaining([
+      { query: 'guide', include_domains: ['example.com'], max_results: 10, max_age_hours: -1 },
+      {
+        query: 'sunset', include_domains: ['bay.example.com'], max_results: 2, max_age_hours: -1,
+        time_range: 'week', include_images: true, include_image_descriptions: true,
+      },
+    ]));
+    expect(await env.repo.webSearchUsage.listAll()).toMatchObject([{ backend: 'tavily', action: 'search', requests: 2 }]);
+  });
+
+  it('limits each image query independently and keeps both results in a single Responses call', async () => {
+    const { env, model } = await searchEnv();
+    const { inputs, onGenerate } = searchTurns('{"image_query":[{"q":"one"},{"q":"two"}]}');
+    const requests: unknown[] = [];
+    const { response, bodyText } = await withStubResponses({ onGenerate }, async () => await withMockedFetch(async request => {
+      const body = await request.json() as { query: string };
+      requests.push(body);
+      const url = `https://example.test/${body.query}`;
+      return Response.json({ results: [{ url, images: [`${url}.jpg`, `${url}-extra.jpg`] }] });
+    }, async () => await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
+      body: {
+        model, input: 'Search', max_tool_calls: 1, include: ['web_search_call.results'],
+        tools: [{ type: 'web_search', search_content_types: ['image'], image_settings: { max_results: 1 } }],
+      },
+    })));
+    expect(response.status, bodyText).toBe(200);
+    expect(requests).toMatchObject(['one', 'two'].map(query => ({ query, max_results: 1, include_images: true })));
+    const { output } = JSON.parse(bodyText) as OpenAIResponsesResultEx;
+    expect(output.filter(item => item.type === 'web_search_call')).toMatchObject([{
+      action: { queries: ['one', 'two'] },
+      results: ['one', 'two'].map(q => ({ type: 'image_result', image_url: `https://example.test/${q}.jpg` })),
+    }]);
+    const feedback = inputs[1]!.input.find(item => item.type === 'function_call_output')!;
+    expect(feedback.output).toMatch(/one\.jpg.*two\.jpg/s);
+    expect(feedback.output).not.toContain('extra.jpg');
+    expect(await env.repo.webSearchUsage.listAll()).toMatchObject([{ requests: 2 }]);
+  });
+
+  it.each([
+    { include: [], failed: false },
+    { include: ['web_search_call.action.sources'], failed: false },
+    { include: ['web_search_call.results'], failed: false },
+    { include: ['web_search_call.action.sources'], failed: true },
+    { include: ['web_search_call.results', 'web_search_call.action.sources'], failed: true },
+  ])('exposes only requested image fields for $include on provider failure=$failed', async ({ include, failed }) => {
+    const { env, model } = await searchEnv();
+    const { inputs, onGenerate } = searchTurns(JSON.stringify({ image_query: [{ q: 'photo' }] }));
+    const requests: Request[] = [];
+    const image = 'https://cdn.test/view?id=1&raw=1';
+    const page = 'https://cdn.test/view?id=1#gallery';
+    const { response, bodyText } = await withStubResponses({ onGenerate }, async () => await withMockedFetch(request => {
+      requests.push(request);
+      if (failed) return Response.json({ message: 'Image search denied' }, { status: 403 });
+      return Response.json({
+        results: [
+          { url: page, images: [{ url: image, description: 'No caption requested' }, 'data:,invalid'] },
+          { url: 'not a page', images: ['https://cdn.test/three.jpg'] },
+          { url: 'https://CDN.test:443/four.jpg#preview', images: ['https://cdn.test/four.jpg'] },
+        ],
+        images: ['https://cdn.test/two.jpg'],
+      });
+    }, async () => await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
+      body: { model, input: 'Search', tools: [{ type: 'web_search', search_content_types: ['image'] }], include },
+    })));
+    expect(response.status, bodyText).toBe(200);
+    expect(inputs[0]?.tools?.[0]).toHaveProperty('parameters.properties.image_query');
+    expect(inputs[0]?.tools?.[0]).not.toHaveProperty('parameters.properties.search_query');
+    expect(requests).toHaveLength(1);
+    expect(await requests[0]!.json()).toMatchObject({ query: 'photo', include_images: true });
+    const { output } = JSON.parse(bodyText) as OpenAIResponsesResultEx;
+    const call = output.find(item => item.type === 'web_search_call')!;
+    expect(call.action).toMatchObject({ type: 'search', queries: ['photo'] });
+    if (include.includes('web_search_call.results')) {
+      expect(call.results).toEqual(failed
+        ? [{ type: 'text_result', url: '', title: 'Search error', snippet: expect.stringContaining('Image search denied') }]
+        : [{ type: 'image_result', image_url: image, source_website_url: page }]);
+    } else expect(call).not.toHaveProperty('results');
+    if (include.includes('web_search_call.action.sources') && !failed) {
+      expect(call.action).toHaveProperty('sources', [{ type: 'url', url: page }]);
+    } else expect(call.action).not.toHaveProperty('sources');
+    const feedback = inputs[1]!.input.find(item => item.type === 'function_call_output')!;
+    expect(feedback.output).toContain(failed ? 'Image search denied' : 'https://cdn.test/two.jpg');
+    expect(feedback.output).not.toContain('No caption requested');
+    if (!failed) expect(feedback.output).toContain('Image: https://cdn.test/four.jpg');
+    expect(feedback.output).not.toMatch(/not a page|data:,invalid|#preview/);
+    expect(await env.repo.webSearchUsage.listAll()).toMatchObject([{ action: 'search', requests: 1 }]);
+  });
+
+  it.each(['search_query', 'image_query'])('validates whitespace per query and bills only the valid sibling for %s', async field => {
+    const { env, model } = await searchEnv();
+    const { inputs, onGenerate } = searchTurns(JSON.stringify({ [field]: [{ q: 'ok' }, { q: '  ' }] }));
+    const queries: string[] = [];
+    const { response, bodyText } = await withStubResponses({ onGenerate }, async () =>
+      await withMockedTavily(q => queries.push(q), async () => await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
+        body: { model, input: 'Search', tools: [{ type: 'web_search', search_content_types: ['text', 'image'] }] },
+      })));
+    expect(response.status, bodyText).toBe(200);
+    expect(queries).toEqual(['ok']);
+    expect(inputs[1]?.input).toContainEqual(expect.objectContaining({ type: 'function_call_output', output: expect.stringContaining('Search query must not be empty') }));
+    expect(await env.repo.webSearchUsage.listAll()).toMatchObject([{ action: 'search', requests: 1 }]);
+  });
+
+  it.each([
+    { types: undefined, commands: { image_query: [{ q: 'photo' }] }, message: 'search_content_types' },
+    { types: ['text'], commands: { image_query: [{}] }, message: 'search_content_types' },
+    { types: ['text'], commands: { image_query: false }, message: 'search_content_types' },
+    { types: ['image'], commands: { image_query: false }, message: 'array of objects' },
+    { types: ['image'], commands: { image_query: [{ q: 'ok' }, {}] }, message: 'ambiguous' },
+    { types: ['text', 'image'], commands: { search_query: [{ q: 'ok' }], image_query: false }, message: 'ambiguous' },
+    { types: ['text', 'image'], commands: { search_query: [{ q: 'ok' }, {}], image_query: null }, message: 'ambiguous' },
+    { types: ['image'], commands: { search_query: [{ q: 'text' }] }, message: 'search_content_types' },
+    { types: ['image'], commands: { image_query: [] }, message: 'Malformed arguments' },
+    { types: ['image'], commands: { image_query: [{ q: '' }] }, message: 'missing required argument' },
+    { types: ['image'], commands: { image_query: [{ q: 'x'.repeat(1001) }] }, message: 'at most 1000' },
+    { types: ['text', 'image'], commands: { image_query: [{ q: 'photo' }], open: [{ ref_id: 'https://site.test' }] }, message: 'ambiguous' },
+  ])('does not dispatch or bill $commands with content types $types', async ({ types, commands, message }) => {
+    const { env, model } = await searchEnv();
+    const { inputs, onGenerate } = searchTurns(JSON.stringify(commands));
+    const fetch = vi.fn(() => Response.json({ results: [] }));
+    const { response, bodyText } = await withStubResponses({ onGenerate }, async () =>
+      await withMockedFetch(fetch, async () => await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
+        body: { model, input: 'Search', tools: [{ type: 'web_search', search_content_types: types }] },
+      })));
+    expect(response.status, bodyText).toBe(200);
+    if (types === undefined) expect(inputs[0]?.tools?.[0]).not.toHaveProperty('parameters.properties.image_query');
+    expect(inputs[1]?.input).toContainEqual(expect.objectContaining({ type: 'function_call_output', output: expect.stringContaining(message) }));
+    expect(fetch).not.toHaveBeenCalled();
+    expect(await env.repo.webSearchUsage.listAll()).toEqual([]);
+  });
+
+  it.each([
+    { search_content_types: [] }, { search_content_types: 'image' },
+    { image_settings: { max_results: 0 } }, { image_settings: { max_results: 1.5 } }, { image_settings: { caption: 'yes' } },
+  ])('rejects invalid search settings %j before model dispatch', async settings => {
+    const { env, model } = await searchEnv();
+    const { inputs, onGenerate } = searchTurns('{}');
+    const fetch = vi.fn(() => Response.json({ results: [] }));
+    const { response, bodyText } = await withStubResponses({ onGenerate }, async () =>
+      await withMockedFetch(fetch, async () => await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
+        body: { model, input: 'Search', tools: [{ type: 'web_search', search_content_types: ['image'], ...settings }] },
+      })));
+    expect(response.status, bodyText).toBe(400);
+    expect(inputs).toHaveLength(0);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(await env.repo.webSearchUsage.listAll()).toEqual([]);
   });
 
   it.each([
