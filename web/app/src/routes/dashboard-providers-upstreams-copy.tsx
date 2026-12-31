@@ -3,11 +3,10 @@ import { redirect } from 'react-router';
 import { api, callApi } from '../api/client';
 import type { UpstreamRecord } from '../api/types';
 import { loadEditorAux } from '../components/upstream-editor/data';
-import { UpstreamEditorPage } from '../components/upstream-editor/page';
+import { preloadUpstreamEditor, UpstreamEditorPage } from '../components/upstream-editor/page';
 import { i18n } from '../i18n';
 import {
   ensureUpstreamKindCreatable,
-  preloadUpstreamKindEditor,
   upstreamWebRegistry,
 } from '../upstreams';
 import type { Route } from './+types/dashboard-providers-upstreams-copy';
@@ -63,7 +62,7 @@ export async function clientLoader({ params, request }: Route.ClientLoaderArgs) 
   if (!creatable) {
     throw redirect('/dashboard/providers/upstreams');
   }
-  await preloadUpstreamKindEditor(source.kind, request.signal);
+  await preloadUpstreamEditor(request, source.kind);
   const record = copyableRecord(
     source,
     withoutUiTextEditorMarkers(() => i18n.t('upstreams.copy.nameSuffix', { name: source.name })),

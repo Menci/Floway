@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { modelValidationIssues } from '../../../src/components/upstream-editor/data';
 import {
   PRICING_FIELDS_BY_KIND,
   pricingEntryDraftsFor,
@@ -110,5 +111,44 @@ describe('pricing editor model', () => {
       'output_tokens',
       'input_image_tokens',
     ]);
+  });
+  it('matches direct modelValidationIssues pricing checks against draft-compacted pricingIsValid', () => {
+    const cases: Array<{ label: string; pricing: ModelPricing | undefined; valid: boolean }> = [
+      { label: 'undefined pricing', pricing: undefined, valid: true },
+      { label: 'empty catalog', pricing: { entries: [] }, valid: false },
+      { label: 'empty base rates', pricing: baseOnly({}), valid: false },
+      { label: 'valid base rates', pricing: baseOnly({ input_tokens: '0.000001', output_tokens: '0.000002' }), valid: true },
+      {
+        label: 'mismatched override metrics',
+        pricing: {
+          entries: [
+            { rates: { input_tokens: '0.000001', output_tokens: '0.000002' } },
+            { selector: { serviceTier: 'priority' }, rates: { input_tokens: '0.000003' } },
+          ],
+        },
+        valid: false,
+      },
+      {
+        label: 'base serviceTier in selector',
+        pricing: {
+          entries: [
+            { rates: { input_tokens: '0.000001' } },
+            { selector: { serviceTier: 'default' }, rates: { input_tokens: '0.000002' } },
+          ],
+        },
+        valid: false,
+      },
+    ];
+    for (const { label, pricing, valid } of cases) {
+      const drafts = pricingEntryDraftsFor(pricing);
+      expect(pricingIsValid(drafts, pricing), label).toBe(valid);
+      const issues = modelValidationIssues({
+        upstreamModelId: 'model-1',
+        kind: 'generation',
+        endpoints: { openaiChatCompletions: {} },
+        ...(pricing !== undefined ? { pricing } : {}),
+      }, 'custom');
+      expect(!issues.some(issue => issue.field === 'pricing'), label).toBe(valid);
+    }
   });
 });

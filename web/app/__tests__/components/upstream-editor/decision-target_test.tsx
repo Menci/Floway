@@ -12,7 +12,7 @@ import { ModelDetail } from '../../../src/components/upstream-editor/model-detai
 import { UpstreamWorkspace, type ModelsYamlDraft } from '../../../src/components/upstream-editor/workspace';
 import { i18n } from '../../../src/i18n';
 import { upstreamRecord } from '../../api/upstream-fixture';
-import type { UpstreamModelConfig } from '@floway-dev/upstream-shared';
+import type { DecisionTarget, UpstreamModelConfig } from '@floway-dev/upstream-shared';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
 vi.mock('../../../src/components/upstream-editor/models-yaml-editor', () => ({
@@ -29,12 +29,14 @@ vi.mock('@floway-dev/web-ui', async importOriginal => ({
 const models = (key: string) => i18n.t(`models.editor.${key}`);
 
 const renderDetail = ({
+  onChange = vi.fn(),
   readOnly = false,
   record,
   source,
   config,
   hasAuto = source === 'auto',
 }: {
+  onChange?: (value: UpstreamModelConfig) => void;
   readOnly?: boolean;
   record: UpstreamRecord;
   source: 'auto' | 'manual';
@@ -42,7 +44,7 @@ const renderDetail = ({
   hasAuto?: boolean;
 }) => renderInApp(
   <ModelDetail
-    onChange={vi.fn()}
+    onChange={onChange}
     onDelete={vi.fn()}
     onSourceChange={vi.fn()}
     onUpstreamModelIdCommit={vi.fn()}
@@ -232,14 +234,16 @@ describe('decision target display in model editor', () => {
       state: null,
     });
 
+    const onChange = vi.fn();
     const editable = renderDetail({
+      onChange,
       record: custom,
       source: 'manual',
       config: {
         upstreamModelId: 'custom-decision',
         kind: 'decision',
         endpoints: { decision: {} },
-        decisionTarget: { protocol: 'typesafe-systemone' },
+        decisionTarget: { protocol: 'typesafe-systemone', extra: 'kept' } as DecisionTarget,
       },
     });
     const overrideInput = screen.getByRole<HTMLInputElement>('textbox', { name: models('decisionPath') });
@@ -247,7 +251,30 @@ describe('decision target display in model editor', () => {
     expect(overrideInput.value).toBe('');
     expect(overrideInput.placeholder).toBe('/v1/systemone');
     expect(screen.getByText(models('decisionPathHint'))).toBeTruthy();
+    fireEvent.change(overrideInput, { target: { value: ' /custom/decisions ' } });
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({
+      decisionTarget: { protocol: 'typesafe-systemone', path: '/custom/decisions', extra: 'kept' },
+    }));
     editable.unmount();
+
+    const clearChange = vi.fn();
+    const clearable = renderDetail({
+      onChange: clearChange,
+      record: custom,
+      source: 'manual',
+      config: {
+        upstreamModelId: 'custom-decision',
+        kind: 'decision',
+        endpoints: { decision: {} },
+        decisionTarget: { protocol: 'typesafe-systemone', path: '/custom/decisions', extra: 'kept' } as DecisionTarget,
+      },
+    });
+    fireEvent.change(screen.getByRole<HTMLInputElement>('textbox', { name: models('decisionPath') }), { target: { value: '   ' } });
+    expect(clearChange).toHaveBeenLastCalledWith(expect.objectContaining({
+      decisionTarget: { protocol: 'typesafe-systemone', extra: 'kept' },
+    }));
+    expect(clearChange.mock.calls.at(-1)?.[0].decisionTarget).not.toHaveProperty('path');
+    clearable.unmount();
 
     renderDetail({
       readOnly: true,

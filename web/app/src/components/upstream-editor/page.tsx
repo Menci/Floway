@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { api, callApi } from '../../api/client';
 import type { UpstreamRecord } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
-import { useRequiredUpstreamWebRegistration } from '../../upstreams';
+import { preloadUpstreamKindEditor, useRequiredUpstreamWebRegistration } from '../../upstreams';
 import { UpstreamConfigSidebar } from './config-sidebar';
 import {
   canFetchModelCatalog,
@@ -28,7 +28,17 @@ import {
   type UpstreamEditorLoaderData,
   type UpstreamEditorValues,
 } from './data';
-import { configSectionSearch, isConfigSectionError, UpstreamWorkspace, type ModelsYamlDraft } from './workspace';
+import { parseModels } from './models-yaml';
+import {
+  configSectionSearch,
+  isConfigSectionError,
+  modelsYamlSectionSearch,
+  preloadModelsYamlEditor,
+  shouldPreloadModelsYaml,
+  UpstreamWorkspace,
+  type ModelsYamlDraft,
+} from './workspace';
+import type { UpstreamKind } from '@floway-dev/upstream-shared';
 import { canonicalJson, useEntryRewrite, useMediaQuery } from '@floway-dev/web-lib';
 import { ConfirmDialog, PANE_GAP_CLASS, PINNED_CARD_FILL_CLASS, OutcomeMessageBar, PageHeader, useOutcomeToasts, Panel, useDialogInvocation, useRefresh } from '@floway-dev/web-ui';
 import { Button, Spinner, Text } from '@floway-dev/web-winui';
@@ -37,6 +47,17 @@ import { Button, Spinner, Text } from '@floway-dev/web-winui';
 // max-[1050px] class below restates: UnoCSS reads class names from the source
 // text, so the number cannot be composed into them.
 const SINGLE_COLUMN_QUERY = '(max-width: 1050px)';
+
+export const preloadUpstreamEditor = async (
+  request: Request,
+  kind: UpstreamKind,
+  allowYaml = true,
+): Promise<void> => {
+  await Promise.all([
+    preloadUpstreamKindEditor(kind, request.signal),
+    shouldPreloadModelsYaml(request, kind, allowYaml) ? preloadModelsYamlEditor() : undefined,
+  ]);
+};
 
 export function UpstreamEditorPage({ data }: { data: UpstreamEditorLoaderData }) {
   const { t } = useTranslation();
@@ -222,14 +243,21 @@ export function UpstreamEditorPage({ data }: { data: UpstreamEditorLoaderData })
     }
     let yamlModelsChanged = false;
     if (modelsYamlDraft !== null) {
-      const { parseModels } = await import('./models-yaml');
-      const parsed = parseModels(modelsYamlDraft.text, record.kind);
-      if (!parsed.ok) {
-        setModelsYamlDraft({ ...modelsYamlDraft, error: parsed.message });
-        return;
+      if (modelsYamlDraft.text !== modelsYamlDraft.baseline) {
+        const parsed = parseModels(modelsYamlDraft.text, record.kind, t);
+        if (!parsed.ok) {
+          setModelsYamlDraft({ ...modelsYamlDraft, error: parsed.message });
+          const currentTab = searchParams.get('tab');
+          if (currentTab !== null && currentTab !== 'models') {
+            setSearchParams(modelsYamlSectionSearch(searchParams, singleColumn), rewrite);
+          }
+          return;
+        }
+        yamlModelsChanged = canonicalJson(parsed.models) !== canonicalJson(getValues('manualModels'));
+        if (yamlModelsChanged) {
+          setValue('manualModels', parsed.models, { shouldDirty: true, shouldTouch: true });
+        }
       }
-      yamlModelsChanged = canonicalJson(parsed.models) !== canonicalJson(getValues('manualModels'));
-      setValue('manualModels', parsed.models, { shouldDirty: true, shouldTouch: true });
       setModelsYamlDraft(null);
     }
     const invalidatesPendingFetch = hasUnsavedDiscoveryInputs(formState.dirtyFields) || manualModelsDirty || yamlModelsChanged;

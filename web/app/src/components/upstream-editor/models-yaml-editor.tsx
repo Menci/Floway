@@ -1,6 +1,6 @@
 import 'monaco-editor/languages/definitions/yaml/register';
 import { configureMonacoYaml } from 'monaco-yaml';
-import { useEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 
 import YamlWorker from './models-yaml.worker.ts?worker';
 import { DARK_SCHEME_QUERY, useMediaQuery } from '@floway-dev/web-lib';
@@ -32,14 +32,15 @@ export default function ModelsYamlEditor({ onChange, value }: { onChange: (value
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const initialValueRef = useRef(value);
   const onChangeRef = useRef(onChange);
+  const applyingValueRef = useRef(false);
   const dark = useMediaQuery(DARK_SCHEME_QUERY);
   const initialDarkRef = useRef(dark);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     onChangeRef.current = onChange;
   }, [onChange]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const container = containerRef.current;
     if (!container) return;
     const model = monaco.editor.createModel(
@@ -60,7 +61,10 @@ export default function ModelsYamlEditor({ onChange, value }: { onChange: (value
       theme: monacoTheme(initialDarkRef.current),
     });
     editorRef.current = editor;
-    const subscription = model.onDidChangeContent(() => onChangeRef.current(model.getValue()));
+    editor.render(true);
+    const subscription = model.onDidChangeContent(() => {
+      if (!applyingValueRef.current) onChangeRef.current(model.getValue());
+    });
     return () => {
       subscription.dispose();
       editor.dispose();
@@ -69,13 +73,21 @@ export default function ModelsYamlEditor({ onChange, value }: { onChange: (value
     };
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     editorRef.current?.updateOptions({ theme: monacoTheme(dark) });
   }, [dark]);
 
-  useEffect(() => {
-    const model = editorRef.current?.getModel();
-    if (model && model.getValue() !== value) model.setValue(value);
+  useLayoutEffect(() => {
+    const editor = editorRef.current;
+    const model = editor?.getModel();
+    if (!editor || !model || model.getValue() === value) return;
+    applyingValueRef.current = true;
+    try {
+      model.setValue(value);
+    } finally {
+      applyingValueRef.current = false;
+    }
+    editor.render(true);
   }, [value]);
 
   return <div className="h-full min-h-0 min-w-0 w-full" ref={containerRef} />;

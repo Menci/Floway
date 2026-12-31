@@ -74,7 +74,12 @@ const RERANK_PROTOCOLS: readonly RerankProtocol[] = [
   'dashscope-native',
 ];
 
-function ProtocolTargetEditor<P extends string, T extends { readonly protocol: P; readonly path?: string }>({
+interface ProtocolTarget<P extends string> {
+  protocol: P;
+  path?: string;
+}
+
+function ProtocolTargetEditor<P extends string>({
   defaultPaths,
   onChange,
   pathHint,
@@ -87,7 +92,7 @@ function ProtocolTargetEditor<P extends string, T extends { readonly protocol: P
   value,
 }: {
   defaultPaths: Readonly<Record<P, string>>;
-  onChange: (target: T) => void;
+  onChange: (target: ProtocolTarget<P>) => void;
   pathHint: string;
   pathLabel: string;
   protocolLabel: string;
@@ -95,7 +100,7 @@ function ProtocolTargetEditor<P extends string, T extends { readonly protocol: P
   protocols: readonly P[];
   readOnly: boolean;
   showPath?: boolean | undefined;
-  value: T;
+  value: Readonly<ProtocolTarget<P>>;
 }) {
   const effectivePath = value.path ?? defaultPaths[value.protocol];
   return (
@@ -103,7 +108,8 @@ function ProtocolTargetEditor<P extends string, T extends { readonly protocol: P
       <Field className="min-w-0" label={protocolLabel}>
         <Dropdown
           onOptionSelect={(_, data) => {
-            if (data.optionValue !== undefined) onChange({ ...value, protocol: data.optionValue as P });
+            const protocol = protocols.find(candidate => candidate === data.optionValue);
+            if (protocol !== undefined) onChange({ ...value, protocol });
           }}
           readOnly={readOnly}
           selectedOptions={[value.protocol]}
@@ -127,7 +133,7 @@ function ProtocolTargetEditor<P extends string, T extends { readonly protocol: P
               if (readOnly) return;
               const path = data.value.trim();
               const { path: _path, ...rest } = value;
-              onChange(path === '' ? (rest as unknown as T) : ({ ...value, path } as T));
+              onChange(path === '' ? rest : { ...rest, path });
             }}
             placeholder={readOnly ? undefined : defaultPaths[value.protocol]}
             readOnly={readOnly}

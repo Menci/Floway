@@ -7,14 +7,14 @@ import {
   EditRegular,
   SearchRegular,
 } from '@fluentui/react-icons';
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Controller, useFieldArray, useFormContext, useWatch } from 'react-hook-form';
 import { useSearchParams } from 'react-router';
 
 import type { UpstreamRecord } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
-import { useRequiredUpstreamWebRegistration } from '../../upstreams';
+import { upstreamWebRegistry, useRequiredUpstreamWebRegistration } from '../../upstreams';
 import { MODEL_ERROR_EDITOR_LENGTH, modelErrorExcerpt } from '../upstreams/model-error';
 import type { ModelListingFailure, ModelRow, UpstreamEditLevel, UpstreamEditorValues } from './data';
 import {
@@ -29,19 +29,20 @@ import {
   shapeForKind,
 } from './data';
 import { ModelDetail } from './model-detail';
+import { parseModels, serializeModels } from './models-yaml';
 import { UpstreamOptionsEditor } from './options';
 import type { ModelOptionProfile } from './options-visibility';
 import {
   kindForEndpoints,
+  type UpstreamKind,
   type UpstreamModelConfig,
 } from '@floway-dev/upstream-shared';
 import { useLocale } from '@floway-dev/web-i18n';
-import { dateTime, useEntryRewrite, useMediaQuery } from '@floway-dev/web-lib';
+import { canonicalJson, dateTime, useEntryRewrite, useMediaQuery } from '@floway-dev/web-lib';
 import {
   AdaptiveTime,
   BackNavigationButton,
   ConfirmDialog,
-  ContentLoadingScreen,
   CONTROL_ROW_CLASS,
   copyOutcomeIcon,
   EmptyStateLine,
@@ -125,6 +126,16 @@ export const configSectionSearch = (current: URLSearchParams): URLSearchParams =
   return search;
 };
 
+/** The editor's address with the YAML models section open. */
+export const modelsYamlSectionSearch = (current: URLSearchParams, sectioned: boolean): URLSearchParams => {
+  const search = new URLSearchParams(current);
+  if (sectioned) search.set(TAB_PARAM, 'models'); else search.delete(TAB_PARAM);
+  search.delete(MODEL_PARAM);
+  search.delete(SECTION_PARAM);
+  search.set(VIEW_PARAM, 'yaml');
+  return search;
+};
+
 // A sectioned workspace opens on the configuration, the pane a two-column
 // editor puts first; an address naming a model or the YAML view is still a
 // models address, whichever layout reads it.
@@ -140,23 +151,38 @@ const workspaceTab = (params: URLSearchParams, sectioned: boolean): WorkspaceTab
 // to a list, as the API key table does at the same width.
 const MODEL_LIST_QUERY = '(max-width: 760px)';
 
-const ModelsYamlEditor = lazy(async () => {
-  const [{ default: Editor }, { serializeModels }] = await Promise.all([
-    import('./models-yaml-editor'),
-    import('./models-yaml'),
-  ]);
-  return {
-    default: function ModelsYamlEditorWithBaseline({ manual, onDraftChange, yamlDraft }: {
-      manual: UpstreamModelConfig[];
-      onDraftChange: (draft: ModelsYamlDraft | null) => void;
-      yamlDraft: ModelsYamlDraft | null;
-    }) {
-      const baseline = yamlDraft?.baseline ?? serializeModels(manual);
-      const text = yamlDraft?.text ?? baseline;
-      return <Editor value={text} onChange={value => onDraftChange({ baseline, text: value, error: null })} />;
+export type ModelsYamlEditorComponent = (props: {
+  onChange: (value: string) => void;
+  value: string;
+}) => ReactNode;
+
+let loadedModelsYamlEditor: ModelsYamlEditorComponent | null = null;
+let pendingModelsYamlEditor: Promise<ModelsYamlEditorComponent> | null = null;
+
+export const preloadModelsYamlEditor = (): Promise<ModelsYamlEditorComponent> => {
+  if (loadedModelsYamlEditor !== null) return Promise.resolve(loadedModelsYamlEditor);
+  pendingModelsYamlEditor ??= import('./models-yaml-editor').then(
+    module => {
+      loadedModelsYamlEditor = module.default;
+      return module.default;
     },
-  };
-});
+    (error: unknown) => {
+      pendingModelsYamlEditor = null;
+      throw error;
+    },
+  );
+  return pendingModelsYamlEditor;
+};
+
+export const shouldPreloadModelsYaml = (
+  request: Request,
+  kind: UpstreamKind,
+  allowYaml = true,
+): boolean => {
+  if (!allowYaml || upstreamWebRegistry.find(kind)?.catalogMode === 'remote') return false;
+  const { searchParams } = new URL(request.url);
+  return !searchParams.has(MODEL_PARAM) && searchParams.get(VIEW_PARAM) === 'yaml';
+};
 
 const isAutoFetchEnabled = (
   record: UpstreamRecord,
@@ -220,6 +246,8 @@ export function UpstreamWorkspace({
   // link, a reload or the button to remember to seed.
   const [modelSelection, setModelSelection] = useState<ModelSelection | null>(null);
   const [modelValidationAttempted, setModelValidationAttempted] = useState(false);
+  const [YamlEditor, setYamlEditor] = useState<ModelsYamlEditorComponent | null>(() => loadedModelsYamlEditor);
+  const transitionTokenRef = useRef(0);
   const workspaceScrollRef = useRef<HTMLDivElement>(null);
   const sectionRef = useRef<HTMLElement>(null);
   const sectioned = configPane !== undefined;
@@ -235,22 +263,35 @@ export function UpstreamWorkspace({
   // a view-only editor, which may read the list but not edit it.
   const editableCatalog = manualModelsSupported(record, registration);
   const editableModels = modelsEditable(editLevel);
-  const modelView: ModelView = selectedUpstreamModelId !== null
+  const requestedModelView: ModelView = selectedUpstreamModelId !== null
     ? 'detail'
     : params.get(VIEW_PARAM) === 'yaml' && editableCatalog && editableModels ? 'yaml' : 'list';
+  const resolvedYamlEditor = YamlEditor ?? loadedModelsYamlEditor;
+  const modelView: ModelView = requestedModelView === 'yaml' && resolvedYamlEditor === null ? 'list' : requestedModelView;
   const modelDetailTab: ModelDetailTab = params.get(SECTION_PARAM) === 'options' ? 'options' : 'details';
   const showModelDetail = modelView === 'detail';
+
+  useEffect(() => {
+    if (requestedModelView !== 'yaml' || resolvedYamlEditor !== null) return;
+    let active = true;
+    void preloadModelsYamlEditor().then(Editor => {
+      if (active) setYamlEditor(() => Editor);
+    });
+    return () => {
+      active = false;
+    };
+  }, [requestedModelView, resolvedYamlEditor]);
 
   // The draft lives exactly as long as the view it belongs to, and the view is
   // the URL rather than any mounted component. Leaving drops it, so re-entering
   // projects the models again instead of resurrecting an abandoned edit.
   useEffect(() => {
-    if (modelView !== 'yaml' && modelsYamlDraft !== null) onModelsYamlDraftChange(null);
-  }, [modelView, modelsYamlDraft, onModelsYamlDraftChange]);
+    if (requestedModelView !== 'yaml' && modelsYamlDraft !== null) onModelsYamlDraftChange(null);
+  }, [modelsYamlDraft, onModelsYamlDraftChange, requestedModelView]);
 
   // Replace rather than push: moving around inside one editor is not a place
   // the back button should have to walk out of a step at a time.
-  const navigate = useCallback((next: WorkspaceLocation) => {
+  const commitLocation = useCallback((next: WorkspaceLocation) => {
     setParams(previous => {
       const search = new URLSearchParams(previous);
       for (const [key, value] of Object.entries({
@@ -266,6 +307,22 @@ export function UpstreamWorkspace({
       return search;
     }, rewrite);
   }, [rewrite, sectioned, setParams]);
+
+  const navigate = useCallback((next: WorkspaceLocation) => {
+    const token = ++transitionTokenRef.current;
+    if (next.model === null && next.view === 'yaml' && loadedModelsYamlEditor === null) {
+      void preloadModelsYamlEditor().then(Editor => {
+        if (transitionTokenRef.current !== token) return;
+        setYamlEditor(() => Editor);
+        commitLocation(next);
+      });
+      return;
+    }
+    if (loadedModelsYamlEditor !== null && YamlEditor === null) {
+      setYamlEditor(() => loadedModelsYamlEditor);
+    }
+    commitLocation(next);
+  }, [YamlEditor, commitLocation]);
 
   const changeModelView = (next: ModelView) => navigate({
     tab,
@@ -328,6 +385,7 @@ export function UpstreamWorkspace({
       revealValidation={modelValidationAttempted || submitCount > 0}
       selectedUpstreamModelId={selectedUpstreamModelId}
       view={modelView}
+      YamlEditor={resolvedYamlEditor}
       yamlDraft={modelsYamlDraft}
     />
   );
@@ -339,7 +397,7 @@ export function UpstreamWorkspace({
           <Tab value="details">{t('models.editor.details')}</Tab>
           <Tab value="options">{t('models.editor.options')}</Tab>
         </TabList>
-      </> : <TabList aria-label={t('upstreams.editor.tabs.label')} selectedValue={tab} onTabSelect={(_, data) => navigate({ tab: data.value as WorkspaceTab, model: null, section: 'details', view: modelView === 'yaml' ? 'yaml' : 'list' })}>
+      </> : <TabList aria-label={t('upstreams.editor.tabs.label')} selectedValue={tab} onTabSelect={(_, data) => navigate({ tab: data.value as WorkspaceTab, model: null, section: 'details', view: requestedModelView === 'yaml' ? 'yaml' : 'list' })}>
         {sectioned && <Tab value="config">{t('upstreams.editor.tabs.config')}</Tab>}
         <Tab value="models">{t('upstreams.editor.tabs.models')}</Tab>
         <Tab value="options">{t('upstreams.editor.tabs.options')}</Tab>
@@ -360,7 +418,7 @@ export function UpstreamWorkspace({
   </section>;
 }
 
-function ModelsWorkspace({ autoFetchEnabled, config, detailSection, discovered, editableModels, manual, modelSelection, modelsError, modelsLoading, onModelLocatorCommit, onModelSelectionChange, onOpenModel, onRefreshModels, onViewChange, onYamlDraftChange, optionDefaults, readOnly, record, revealValidation, selectedUpstreamModelId, view, yamlDraft }: {
+function ModelsWorkspace({ autoFetchEnabled, config, detailSection, discovered, editableModels, manual, modelSelection, modelsError, modelsLoading, onModelLocatorCommit, onModelSelectionChange, onOpenModel, onRefreshModels, onViewChange, onYamlDraftChange, optionDefaults, readOnly, record, revealValidation, selectedUpstreamModelId, view, YamlEditor, yamlDraft }: {
   autoFetchEnabled: boolean;
   config: UpstreamEditorValues['config'];
   detailSection: ModelDetailTab;
@@ -389,6 +447,7 @@ function ModelsWorkspace({ autoFetchEnabled, config, detailSection, discovered, 
   revealValidation: boolean;
   selectedUpstreamModelId: string | null;
   view: ModelView;
+  YamlEditor: ModelsYamlEditorComponent | null;
   yamlDraft: ModelsYamlDraft | null;
 }) {
   const { t } = useTranslation();
@@ -509,16 +568,22 @@ function ModelsWorkspace({ autoFetchEnabled, config, detailSection, discovered, 
     title={t('models.editor.deleteTitle')}
   />;
 
-  if (view === 'yaml') {
+  if (view === 'yaml' && YamlEditor !== null) {
+    const baseline = yamlDraft?.baseline ?? serializeModels(manual);
+    const text = yamlDraft?.text ?? baseline;
     // A failed apply keeps the text as the draft, so the message stays attached
     // to the buffer that produced it.
-    const applyAndLeave = async () => {
-      const { parseModels, serializeModels } = await import('./models-yaml');
-      const baseline = yamlDraft?.baseline ?? serializeModels(manual);
-      const text = yamlDraft?.text ?? baseline;
-      const parsed = parseModels(text, record.kind);
-      if (!parsed.ok) { onYamlDraftChange({ baseline, text, error: parsed.message }); return; }
-      replace(parsed.models);
+    const applyAndLeave = () => {
+      if (yamlDraft !== null && yamlDraft.text !== yamlDraft.baseline) {
+        const parsed = parseModels(yamlDraft.text, record.kind, t);
+        if (!parsed.ok) {
+          onYamlDraftChange({ baseline, text: yamlDraft.text, error: parsed.message });
+          return;
+        }
+        if (canonicalJson(parsed.models) !== canonicalJson(manual)) {
+          replace(parsed.models);
+        }
+      }
       onYamlDraftChange(null);
       onViewChange('list');
     };
@@ -527,14 +592,15 @@ function ModelsWorkspace({ autoFetchEnabled, config, detailSection, discovered, 
         description={t('models.editor.yamlHint')}
         level={2}
         title={t('models.editor.yamlTitle')}
-        actions={<Button icon={<CheckmarkCircleRegular />} onClick={() => void applyAndLeave()}>
+        actions={<Button icon={<CheckmarkCircleRegular />} onClick={applyAndLeave}>
           {t('models.editor.editWithUi')}
         </Button>}
       />
       <Panel className="h-full min-h-0 overflow-hidden" padding="flush">
-        <Suspense fallback={<ContentLoadingScreen label={t('common.loading')} />}>
-          <ModelsYamlEditor manual={manual} onDraftChange={onYamlDraftChange} yamlDraft={yamlDraft} />
-        </Suspense>
+        <YamlEditor
+          value={text}
+          onChange={value => onYamlDraftChange(value === baseline ? null : { baseline, text: value, error: null })}
+        />
       </Panel>
       {yamlDraft?.error && <OutcomeMessageBar>{yamlDraft.error}</OutcomeMessageBar>}
     </div>{deleteConfirmation}</>;

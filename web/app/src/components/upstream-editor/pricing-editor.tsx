@@ -130,10 +130,8 @@ const collectDraftIssues = (
   drafts: readonly PricingEntryDraft[],
   pricing: ModelPricing | undefined,
 ): readonly ModelPricingIssue[] => {
-  if (drafts.length > 0) {
-    return collectModelPricingIssues({ entries: drafts.map(draft => ({ selector: compactSelector(draft), rates: draft.rates })) });
-  }
-  return pricing === undefined ? [] : collectModelPricingIssues(pricing);
+  const candidate = pricingFromDrafts(drafts) ?? pricing;
+  return candidate === undefined ? [] : collectModelPricingIssues(candidate);
 };
 
 export const pricingIsValid = (drafts: readonly PricingEntryDraft[], pricing: ModelPricing | undefined): boolean =>

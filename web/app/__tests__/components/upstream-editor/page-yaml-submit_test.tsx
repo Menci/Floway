@@ -73,7 +73,7 @@ const record = upstreamRecord('up_test', {
 
 const replacementYaml = '- upstreamModelId: replacement\n  publicModelId: replacement\n  kind: generation\n  endpoints:\n    openaiResponses: {}\n';
 
-const renderPage = () => {
+const renderPage = (entry = '/editor?view=yaml') => {
   const router = createMemoryRouter([{
     path: '/editor',
     element: <OutcomeToastProvider><UpstreamEditorPage data={{
@@ -84,8 +84,9 @@ const renderPage = () => {
       record,
       runtime: { kind: 'node', runtimeLocation: 'test' },
     }} /></OutcomeToastProvider>,
-  }], { initialEntries: ['/editor?view=yaml'] });
-  return renderInApp(<RouterProvider router={router} />);
+  }], { initialEntries: [entry] });
+  renderInApp(<RouterProvider router={router} />);
+  return router;
 };
 
 describe('upstream editor YAML submission', () => {
@@ -112,5 +113,25 @@ describe('upstream editor YAML submission', () => {
       }),
       param: { id: record.id },
     }));
+  });
+
+  it('preloads YAML on in-page reveal without flashing a spinner and preserves unsaved YAML drafts across tab switches', async () => {
+    const router = renderPage('/editor');
+    expect(screen.queryByRole('progressbar')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('models.editor.editAsYaml') }));
+    expect(screen.queryByRole('progressbar')).toBeNull();
+
+    const yamlEditor = await screen.findByLabelText('YAML models') as HTMLTextAreaElement;
+    expect(router.state.location.search).toBe('?view=yaml');
+    fireEvent.change(yamlEditor, { target: { value: replacementYaml } });
+
+    fireEvent.click(screen.getByRole('tab', { name: i18n.t('upstreams.editor.tabs.options') }));
+    expect(router.state.location.search).toBe('?view=yaml&tab=options');
+    expect((screen.getByRole('button', { name: i18n.t('ui.save') }) as HTMLButtonElement).disabled).toBe(false);
+
+    fireEvent.click(screen.getByRole('tab', { name: i18n.t('upstreams.editor.tabs.models') }));
+    expect(router.state.location.search).toBe('?view=yaml');
+    expect((screen.getByLabelText('YAML models') as HTMLTextAreaElement).value).toBe(replacementYaml);
   });
 });
