@@ -132,19 +132,12 @@ const rawModelSupportsEndpoint = (model: CopilotRawModel, endpoint: ModelEndpoin
 };
 
 const copilotModelEndpoints = (rawModels: readonly CopilotRawModel[]): ModelEndpoints => {
-  if (rawModels.some(model => rawModelSupportsEndpoint(model, 'openaiResponses'))) {
-    return { openaiResponses: {} };
-  }
+  const supports = (endpoint: ModelEndpointKey): boolean =>
+    rawModels.some(model => rawModelSupportsEndpoint(model, endpoint));
 
-  if (rawModels.some(model => rawModelSupportsEndpoint(model, 'anthropicMessages'))) {
-    return { anthropicMessages: {} };
+  for (const exclusive of ['openaiResponses', 'anthropicMessages', 'openaiChatCompletions', 'openaiEmbeddings'] as const) {
+    if (supports(exclusive)) return { [exclusive]: {} };
   }
-
-  if (rawModels.some(model => rawModelSupportsEndpoint(model, 'openaiChatCompletions'))) {
-    return { openaiChatCompletions: {} };
-  }
-
-  if (rawModels.some(model => rawModelSupportsEndpoint(model, 'openaiEmbeddings'))) return { openaiEmbeddings: {} };
   // Image models are their own family too, but unlike the chat collapse above
   // they advertise two independently routable surfaces: the gateway serves
   // `/v1/images/generations` and `/v1/images/edits` as separate inbound routes,
@@ -152,13 +145,13 @@ const copilotModelEndpoints = (rawModels: readonly CopilotRawModel[]): ModelEndp
   // `gpt-image-2.5-flare` entry lists both paths and serves real requests on
   // each, and declaring only one would make the other route reject the model.
   const imageEndpoints: ModelEndpoints = {
-    ...(rawModels.some(model => rawModelSupportsEndpoint(model, 'openaiImagesGenerations')) ? { openaiImagesGenerations: {} } : {}),
-    ...(rawModels.some(model => rawModelSupportsEndpoint(model, 'openaiImagesEdits')) ? { openaiImagesEdits: {} } : {}),
+    ...(supports('openaiImagesGenerations') ? { openaiImagesGenerations: {} } : {}),
+    ...(supports('openaiImagesEdits') ? { openaiImagesEdits: {} } : {}),
   };
   if (Object.keys(imageEndpoints).length > 0) return imageEndpoints;
   // A decision model is a family of one: no other endpoint family shares its
   // row, so this branch never competes with the chat/embeddings collapse above.
-  return rawModels.some(model => rawModelSupportsEndpoint(model, 'decision')) ? { decision: {} } : {};
+  return supports('decision') ? { decision: {} } : {};
 };
 
 export const rawModelsForEndpoint = (

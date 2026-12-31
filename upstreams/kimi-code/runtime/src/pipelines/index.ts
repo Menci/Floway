@@ -67,6 +67,50 @@ const buildKimiCodeHttpRequest = <Op extends ProtocolOp>(
     build: input => build(input, parseKimiCodeConfigFromSnapshot(input.upstream)),
   });
 
+const buildKimiCodeOpenAIHttpRequest = <
+  Op extends 'openaiChatCompletions' | 'openaiResponses',
+>(
+  op: Op,
+  path: string,
+) =>
+  buildKimiCodeHttpRequest(op, ({ model, payload }, config) => {
+    const tier = kimiCodeOpenAIWireServiceTier(model, payload.service_tier);
+    return {
+      url: kimiCodeUrl(config, path),
+      method: 'POST',
+      headers: kimiCodeJsonHeaders(config),
+      body: {
+        kind: 'json',
+        value: {
+          ...(tier === undefined ? payload : { ...payload, service_tier: tier }),
+          model: model.upstreamModelId,
+          stream: true,
+        },
+      },
+    };
+  });
+
+const buildKimiCodeAnthropicHttpRequest = <
+  Op extends 'anthropicMessages' | 'anthropicMessagesCountTokens',
+>(
+  op: Op,
+  path: string,
+  stream: boolean,
+) =>
+  buildKimiCodeHttpRequest(op, ({ model, payload }, config) => ({
+    url: kimiCodeUrl(config, path),
+    method: 'POST',
+    headers: kimiCodeJsonHeaders(config),
+    body: {
+      kind: 'json',
+      value: {
+        ...kimiCodeMessagesWireBody(payload),
+        model: model.upstreamModelId,
+        ...(stream ? { stream: true } : {}),
+      },
+    },
+  }));
+
 // Forward thinking and effort unchanged so request-dependent upstream routing
 // remains transparent to callers.
 // https://www.kimi.com/code/docs/en/kimi-code/models.html
@@ -83,22 +127,7 @@ export const kimiCodePipelines = {
     stages: [
       kimiCodeSelectOpenAIModelStage,
       kimiCodeMapOpenAIChatCompletionsStreamStage,
-      buildKimiCodeHttpRequest('openaiChatCompletions', ({ model, payload }, config) => {
-        const tier = kimiCodeOpenAIWireServiceTier(model, payload.service_tier);
-        return {
-          url: kimiCodeUrl(config, '/chat/completions'),
-          method: 'POST',
-          headers: kimiCodeJsonHeaders(config),
-          body: {
-            kind: 'json',
-            value: {
-              ...(tier === undefined ? payload : { ...payload, service_tier: tier }),
-              model: model.upstreamModelId,
-              stream: true,
-            },
-          },
-        };
-      }),
+      buildKimiCodeOpenAIHttpRequest('openaiChatCompletions', '/chat/completions'),
       kimiCodeArmProbesStage,
       createDecodeProtocolResponseStage('openaiChatCompletions'),
       sendHttpStage,
@@ -114,22 +143,7 @@ export const kimiCodePipelines = {
       kimiCodeRejectOpenAIResponsesCompactStage,
       kimiCodeSelectOpenAIModelStage,
       kimiCodeMapOpenAIResponsesStreamStage,
-      buildKimiCodeHttpRequest('openaiResponses', ({ model, payload }, config) => {
-        const tier = kimiCodeOpenAIWireServiceTier(model, payload.service_tier);
-        return {
-          url: kimiCodeUrl(config, '/responses'),
-          method: 'POST',
-          headers: kimiCodeJsonHeaders(config),
-          body: {
-            kind: 'json',
-            value: {
-              ...(tier === undefined ? payload : { ...payload, service_tier: tier }),
-              model: model.upstreamModelId,
-              stream: true,
-            },
-          },
-        };
-      }),
+      buildKimiCodeOpenAIHttpRequest('openaiResponses', '/responses'),
       kimiCodeArmProbesStage,
       createDecodeOpenAIResponsesStage(),
       sendHttpStage,
@@ -144,19 +158,7 @@ export const kimiCodePipelines = {
     stages: [
       kimiCodeSelectAnthropicModelStage,
       kimiCodeMapAnthropicMessagesStreamStage,
-      buildKimiCodeHttpRequest('anthropicMessages', ({ model, payload }, config) => ({
-        url: kimiCodeUrl(config, '/messages'),
-        method: 'POST',
-        headers: kimiCodeJsonHeaders(config),
-        body: {
-          kind: 'json',
-          value: {
-            ...kimiCodeMessagesWireBody(payload),
-            model: model.upstreamModelId,
-            stream: true,
-          },
-        },
-      })),
+      buildKimiCodeAnthropicHttpRequest('anthropicMessages', '/messages', true),
       attachAnthropicBetaHeaderStage,
       kimiCodeArmProbesStage,
       createDecodeProtocolResponseStage('anthropicMessages'),
@@ -171,18 +173,7 @@ export const kimiCodePipelines = {
     response: OPERATION_RESPONSE,
     stages: [
       kimiCodeSelectAnthropicModelStage,
-      buildKimiCodeHttpRequest('anthropicMessagesCountTokens', ({ model, payload }, config) => ({
-        url: kimiCodeUrl(config, '/messages/count_tokens'),
-        method: 'POST',
-        headers: kimiCodeJsonHeaders(config),
-        body: {
-          kind: 'json',
-          value: {
-            ...kimiCodeMessagesWireBody(payload),
-            model: model.upstreamModelId,
-          },
-        },
-      })),
+      buildKimiCodeAnthropicHttpRequest('anthropicMessagesCountTokens', '/messages/count_tokens', false),
       attachAnthropicBetaHeaderStage,
       createDecodeProtocolResponseStage('anthropicMessagesCountTokens'),
       sendHttpStage,

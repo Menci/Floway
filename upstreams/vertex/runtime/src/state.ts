@@ -21,31 +21,35 @@ const ALLOWED_TOKEN_KEYS: Record<keyof VertexAccessTokenEntry, true> = {
   expiresAt: true,
 };
 
-const readVertexAccessTokenEntry = (value: unknown): VertexAccessTokenEntry => {
-  if (!isRecord(value)) throw new TypeError('VertexUpstreamState.accessToken must be a plain object');
+const assertClosedRecord = (
+  value: unknown,
+  where: string,
+  allowed: Record<string, true>,
+): Record<string, unknown> => {
+  if (!isRecord(value)) throw new TypeError(`${where} must be a plain object`);
   for (const key of Object.keys(value)) {
-    if (!Object.hasOwn(ALLOWED_TOKEN_KEYS, key)) {
-      throw new TypeError(`VertexUpstreamState.accessToken has unexpected key '${key}'`);
+    if (!Object.hasOwn(allowed, key)) {
+      throw new TypeError(`${where} has unexpected key '${key}'`);
     }
   }
-  if (typeof value.token !== 'string' || value.token === '') {
+  return value;
+};
+
+const readVertexAccessTokenEntry = (value: unknown): VertexAccessTokenEntry => {
+  const record = assertClosedRecord(value, 'VertexUpstreamState.accessToken', ALLOWED_TOKEN_KEYS);
+  if (typeof record.token !== 'string' || record.token === '') {
     throw new TypeError('VertexUpstreamState.accessToken.token must be a non-empty string');
   }
-  if (typeof value.expiresAt !== 'number' || !Number.isFinite(value.expiresAt)) {
+  if (typeof record.expiresAt !== 'number' || !Number.isFinite(record.expiresAt)) {
     throw new TypeError('VertexUpstreamState.accessToken.expiresAt must be a finite number');
   }
-  return { token: value.token, expiresAt: value.expiresAt };
+  return { token: record.token, expiresAt: record.expiresAt };
 };
 
 export const readVertexUpstreamState = (raw: unknown): VertexUpstreamState => {
   if (raw === null) return { accessToken: null };
-  if (!isRecord(raw)) throw new TypeError('VertexUpstreamState must be a plain object');
-  for (const key of Object.keys(raw)) {
-    if (!Object.hasOwn(ALLOWED_STATE_KEYS, key)) {
-      throw new TypeError(`VertexUpstreamState has unexpected key '${key}'`);
-    }
-  }
+  const record = assertClosedRecord(raw, 'VertexUpstreamState', ALLOWED_STATE_KEYS);
   return {
-    accessToken: raw.accessToken === null ? null : readVertexAccessTokenEntry(raw.accessToken),
+    accessToken: record.accessToken === null ? null : readVertexAccessTokenEntry(record.accessToken),
   };
 };

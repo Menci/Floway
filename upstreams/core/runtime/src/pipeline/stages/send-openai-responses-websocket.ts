@@ -9,7 +9,6 @@ import {
   UpstreamContractError,
   type HttpCaptureRecorder,
   type HttpResponseHead,
-  type HttpTransportFailure,
 } from '../../http/types.ts';
 import {
   WebSocketMessageTooLargeError,
@@ -197,11 +196,21 @@ const createOpenAIResponsesWebSocketEventStream = (
         void handle.discard(producer.signal.reason);
       };
 
-      if (producer.signal.aborted) {
+      const abortedFrame = (): Result<never, OperationStreamError> => {
         terminateRecorderCancel(producer.signal.reason);
+        return err(abortedHttpTransportFailure(producer.signal));
+      };
+
+      const failTransportFrame = (error: Error): Result<never, OperationStreamError> => {
+        recorderTerminated = true;
+        recorder?.fail(error);
+        return err({ kind: 'transport', error: { kind: 'transport', error } });
+      };
+
+      if (producer.signal.aborted) {
         reader.releaseLock();
         await handle.discard(producer.signal.reason);
-        yield err(abortedHttpTransportFailure(producer.signal));
+        yield abortedFrame();
         return;
       }
 
@@ -227,24 +236,16 @@ const createOpenAIResponsesWebSocketEventStream = (
             step = await reader.read();
           } catch (error) {
             if (producer.signal.aborted) {
-              terminateRecorderCancel(producer.signal.reason);
-              yield err(abortedHttpTransportFailure(producer.signal));
+              yield abortedFrame();
               return;
             }
-            recorderTerminated = true;
-            recorder?.fail(error);
-            const failure: HttpTransportFailure = {
-              kind: 'transport',
-              error: error instanceof Error ? error : new HttpTransportError(error),
-            };
-            yield err({ kind: 'transport', error: failure });
+            yield failTransportFrame(error instanceof Error ? error : new HttpTransportError(error));
             return;
           }
 
           if (step.done) {
             if (producer.signal.aborted) {
-              terminateRecorderCancel(producer.signal.reason);
-              yield err(abortedHttpTransportFailure(producer.signal));
+              yield abortedFrame();
               return;
             }
             const closeInfo = handle.connection.closeInfo;
@@ -255,29 +256,23 @@ const createOpenAIResponsesWebSocketEventStream = (
                   : 'Upstream WebSocket closed before terminal event',
               ),
             );
-            recorderTerminated = true;
-            recorder?.fail(eofErr);
-            yield err({ kind: 'transport', error: { kind: 'transport', error: eofErr } });
+            yield failTransportFrame(eofErr);
             return;
           }
 
           const message = step.value;
           if (message.kind !== 'text') {
-            const binaryErr = new UpstreamContractError(
+            yield failTransportFrame(new UpstreamContractError(
               'Upstream WebSocket emitted unexpected binary frame',
               { status: 200, contentType: 'application/json', bodySnippet: '<binary>', headers: [] },
-            );
-            recorderTerminated = true;
-            recorder?.fail(binaryErr);
-            yield err({ kind: 'transport', error: { kind: 'transport', error: binaryErr } });
+            ));
             return;
           }
 
           const parsedResult = parseJsonObjectFrame(message.text);
           if (!parsedResult.ok) {
             if (producer.signal.aborted) {
-              terminateRecorderCancel(producer.signal.reason);
-              yield err(abortedHttpTransportFailure(producer.signal));
+              yield abortedFrame();
               return;
             }
             const parseErr = parsedResult.error;
@@ -306,8 +301,7 @@ const createOpenAIResponsesWebSocketEventStream = (
               interruptState.unmatchedFrame = true;
               cb?.onRejected();
               if (producer.signal.aborted) {
-                terminateRecorderCancel(producer.signal.reason);
-                yield err(abortedHttpTransportFailure(producer.signal));
+                yield abortedFrame();
                 return;
               }
               continue;
@@ -316,8 +310,7 @@ const createOpenAIResponsesWebSocketEventStream = (
             if (parsed.type === 'response.interrupt.failed') {
               cb.onRejected();
               if (producer.signal.aborted) {
-                terminateRecorderCancel(producer.signal.reason);
-                yield err(abortedHttpTransportFailure(producer.signal));
+                yield abortedFrame();
                 return;
               }
               continue;

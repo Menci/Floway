@@ -213,6 +213,23 @@ const cursorParamForDataPage = (
   return 'after';
 };
 
+const collectParsedPageItems = (
+  items: readonly unknown[],
+  parseItem: (item: unknown) => CustomRawModel | null,
+  captureRawItems: boolean,
+): { readonly data: CustomRawModel[]; readonly rawItems?: unknown[] } => {
+  const data: CustomRawModel[] = [];
+  const rawItems: unknown[] | undefined = captureRawItems ? [] : undefined;
+  for (const item of items) {
+    const model = parseItem(item);
+    if (model !== null) {
+      data.push(model);
+      rawItems?.push(item);
+    }
+  }
+  return rawItems !== undefined ? { data, rawItems } : { data };
+};
+
 const parseCustomModelsPage = (
   value: unknown,
   authStyle: CustomAuthStyle,
@@ -220,45 +237,27 @@ const parseCustomModelsPage = (
 ): CustomModelsPage | null => {
   if (!isRecord(value)) return null;
   if (Array.isArray(value.models)) {
-    const data: CustomRawModel[] = [];
-    const rawItems: unknown[] | undefined = captureRawItems ? [] : undefined;
-    for (const item of value.models) {
-      const model = parseGeminiModel(item);
-      if (model) {
-        data.push(model);
-        rawItems?.push(item);
-      }
-    }
+    const parsed = collectParsedPageItems(value.models, parseGeminiModel, captureRawItems);
     // `models.list` returns 50 models per page unless asked otherwise and
     // marks a continuation with `nextPageToken`.
     // https://ai.google.dev/api/models#method:-models.list
     const nextPageToken = optionalStringField(value.nextPageToken);
     return {
-      data,
-      ...(rawItems !== undefined ? { rawItems } : {}),
+      ...parsed,
       ...(nextPageToken !== undefined ? { nextCursor: { param: 'pageToken' as const, value: nextPageToken } } : {}),
     };
   }
   if (!Array.isArray(value.data)) return null;
-  const data: CustomRawModel[] = [];
-  const rawItems: unknown[] | undefined = captureRawItems ? [] : undefined;
-  for (const item of value.data) {
-    const model = parseRawModel(item);
-    if (model) {
-      data.push(model);
-      rawItems?.push(item);
-    }
-  }
+  const parsed = collectParsedPageItems(value.data, parseRawModel, captureRawItems);
   if (value.has_more !== true || value.data.length === 0) {
-    return rawItems !== undefined ? { data, rawItems } : { data };
+    return parsed;
   }
-  const cursorValue = optionalStringField(value.last_id) ?? data.at(-1)?.id;
+  const cursorValue = optionalStringField(value.last_id) ?? parsed.data.at(-1)?.id;
   if (cursorValue === undefined) {
-    return rawItems !== undefined ? { data, rawItems } : { data };
+    return parsed;
   }
   return {
-    data,
-    ...(rawItems !== undefined ? { rawItems } : {}),
+    ...parsed,
     nextCursor: { param: cursorParamForDataPage(value, authStyle), value: cursorValue },
   };
 };

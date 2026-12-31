@@ -6,6 +6,7 @@ import {
   defineStep,
   required,
   type Err,
+  type Result,
 } from '@floway-dev/pipeline';
 import type { AnthropicErrorBody } from '@floway-dev/protocols/anthropic-messages';
 import type { OpenAIErrorBody } from '@floway-dev/protocols/common';
@@ -15,59 +16,54 @@ import {
   type UpstreamModel,
 } from '@floway-dev/upstream';
 
-export const kimiCodeSelectOpenAIModelStage = defineStep({
-  name: 'kimi-code:select-openai-model',
-  request: {
-    needs: {
-      model: required<UpstreamModel>(),
-      payload: required<{ readonly service_tier?: string | null | undefined }>(),
+const createKimiCodeSelectModelStage = <
+  TPayload,
+  TErrorBody,
+>(
+  name: string,
+  select: (model: UpstreamModel, payload: TPayload) => Result<{ readonly modelId: string }, string>,
+  toErrorBody: (message: string) => TErrorBody,
+) =>
+  defineStep({
+    name,
+    request: {
+      needs: {
+        model: required<UpstreamModel>(),
+        payload: required<TPayload>(),
+      },
+      provides: {
+        model: required<UpstreamModel>(),
+      },
     },
-    provides: {
-      model: required<UpstreamModel>(),
+    shortCircuit: {
+      response: required<Err<OperationError<TErrorBody>>>(),
     },
-  },
-  shortCircuit: {
-    response: required<Err<OperationError<OpenAIErrorBody>>>(),
-  },
-  execute: async (req, scope) => {
-    const selection = selectKimiCodeOpenAIModel(req.model, req.payload.service_tier);
-    if (!selection.ok) {
-      return {
-        response: protocolError<OpenAIErrorBody>(400, {
-          error: { type: 'invalid_request_error', message: selection.error },
-        }),
-      };
-    }
-    const resolvedModel: UpstreamModel = { ...req.model, upstreamModelId: selection.value.modelId };
-    return await scope.next({ ...req, model: resolvedModel });
-  },
-});
+    execute: async (req, scope) => {
+      const selection = select(req.model, req.payload);
+      if (!selection.ok) {
+        return { response: protocolError<TErrorBody>(400, toErrorBody(selection.error)) };
+      }
+      return await scope.next({
+        ...req,
+        model: { ...req.model, upstreamModelId: selection.value.modelId },
+      });
+    },
+  });
 
-export const kimiCodeSelectAnthropicModelStage = defineStep({
-  name: 'kimi-code:select-anthropic-model',
-  request: {
-    needs: {
-      model: required<UpstreamModel>(),
-      payload: required<{ readonly speed?: unknown }>(),
-    },
-    provides: {
-      model: required<UpstreamModel>(),
-    },
-  },
-  shortCircuit: {
-    response: required<Err<OperationError<AnthropicErrorBody>>>(),
-  },
-  execute: async (req, scope) => {
-    const selection = selectKimiCodeMessagesModel(req.model, req.payload.speed);
-    if (!selection.ok) {
-      return {
-        response: protocolError<AnthropicErrorBody>(400, {
-          type: 'error',
-          error: { type: 'invalid_request_error', message: selection.error },
-        }),
-      };
-    }
-    const resolvedModel: UpstreamModel = { ...req.model, upstreamModelId: selection.value.modelId };
-    return await scope.next({ ...req, model: resolvedModel });
-  },
-});
+export const kimiCodeSelectOpenAIModelStage = createKimiCodeSelectModelStage<
+  { readonly service_tier?: string | null | undefined },
+  OpenAIErrorBody
+>(
+  'kimi-code:select-openai-model',
+  (model, payload) => selectKimiCodeOpenAIModel(model, payload.service_tier),
+  message => ({ error: { type: 'invalid_request_error', message } }),
+);
+
+export const kimiCodeSelectAnthropicModelStage = createKimiCodeSelectModelStage<
+  { readonly speed?: unknown },
+  AnthropicErrorBody
+>(
+  'kimi-code:select-anthropic-model',
+  (model, payload) => selectKimiCodeMessagesModel(model, payload.speed),
+  message => ({ type: 'error', error: { type: 'invalid_request_error', message } }),
+);
