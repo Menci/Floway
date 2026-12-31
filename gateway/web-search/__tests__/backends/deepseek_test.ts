@@ -7,14 +7,19 @@ import { jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
 
 test('DeepSeek sends text operators and maps summaries, dates and image sources', async () => {
   const calls: Request[] = [];
-  const page = { title: 'Guide', url: 'https://example.com/guide', date: '2026-04-01T08:00:00+08:00' };
+  const page = { title: 'Guide', url: 'https://example.com/guide', date: '2026-04-01T00:00:00+08:00' };
   const backend = createDeepSeekWebSearchBackend('test', {
     fetch: async (input, init) => {
       calls.push(new Request(input, init));
       return calls.length === 1
         ? jsonResponse({
             type: 'text',
-            results: [null, { ...page, url: 'file:///tmp/x' }, { ...page, date: '2026-04-02T00:00:00Z' }, { ...page, summary: 'Details', snippet: 'Preview' }],
+            results: [
+              null, { ...page, url: 'file:///tmp/x' },
+              { ...page, date: '2026-04-01T07:59:59+08:00' },
+              { ...page, date: '2026-04-01T20:00:01+08:00' },
+              { ...page, summary: 'Details', snippet: 'Preview' },
+            ],
           })
         : jsonResponse({
             type: 'text_to_image',
@@ -57,7 +62,7 @@ test('DeepSeek uses inclusive publication days across midnight and omits unrepre
     fetch: async (_, init) => {
       const { type, query } = JSON.parse(String(init?.body));
       queries.push(query);
-      const results = ['2026-04-01', '2026-04-02'].map(day => ({
+      const results = ['2026-04-01', '2026-04-02', '2026-04-03'].map(day => ({
         title: day, url: `https://example.com/${day}`, date: `${day}T00:00:00+08:00`,
         image: { originurl: `https://example.com/${day}.jpg` },
       }));
@@ -76,7 +81,12 @@ test('DeepSeek uses inclusive publication days across midnight and omits unrepre
       images: [{ title: '2026-04-02' }],
     });
     await backend.search({ query: 'wide', publishedAfter: '0000-01-01T00:00:00Z', publishedBefore: '9999-12-31T23:59:59Z' });
-    expect(queries).toEqual(['today after:2026-04-02', 'recent after:2026-04-01', 'photo', 'wide']);
+    expect(queries).toEqual([
+      'today after:2026-04-02 before:2026-04-02',
+      'recent after:2026-04-01 before:2026-04-02',
+      'photo',
+      'wide',
+    ]);
   } finally {
     clock.mockRestore();
   }

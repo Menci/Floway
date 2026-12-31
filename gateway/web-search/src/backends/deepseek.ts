@@ -36,8 +36,9 @@ const searchDates = (request: WebSearchBackendRequest): DateRange | undefined =>
   const dates = resolveWebSearchDateFilter(request);
   if (dates?.kind === 'range') return dates;
   if (request.recencyDays === undefined) return undefined;
-  const today = Math.floor((Date.now() + DATE_OFFSET_MS) / DAY_MS);
-  return { kind: 'range', afterMs: (today - request.recencyDays) * DAY_MS - DATE_OFFSET_MS };
+  const now = Date.now();
+  const today = Math.floor((now + DATE_OFFSET_MS) / DAY_MS);
+  return { kind: 'range', afterMs: (today - request.recencyDays) * DAY_MS - DATE_OFFSET_MS, beforeMs: now };
 };
 
 // Only text searches support query operators. The session also checks the returned URLs.
@@ -121,8 +122,14 @@ export const createDeepSeekWebSearchBackend = (apiKey: string, deps?: { fetch?: 
     if (results.length && !valid.length) return failure('DeepSeek returned no usable search results.');
     const matching = dates === undefined ? valid : valid.filter(item => {
       const published = typeof item.date === 'string' ? Date.parse(item.date) : NaN;
-      return !Number.isFinite(published) || ((dates.afterMs === undefined || published >= dates.afterMs)
-        && (dates.beforeMs === undefined || published <= dates.beforeMs));
+      if (!Number.isFinite(published)) return true;
+      // DeepSeek often reports only a day, encoded as midnight in UTC+08:00.
+      // Keep overlapping days while respecting more precise publication times.
+      // https://api-docs.deepseek.com/zh-cn/api/search/
+      const dayOnly = (published + DATE_OFFSET_MS) % DAY_MS === 0;
+      const end = dayOnly ? published + DAY_MS - 1 : published;
+      return (dates.afterMs === undefined || end >= dates.afterMs)
+        && (dates.beforeMs === undefined || published <= dates.beforeMs);
     });
     return { type: 'ok', results: matching, count } as const;
   };
