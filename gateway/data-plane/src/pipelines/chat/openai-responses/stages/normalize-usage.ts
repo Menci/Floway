@@ -1,15 +1,11 @@
 import { rewriteOpenAIResponsesInboundUsageEvent } from '../lib/usage.ts';
 import {
-  createStream,
   defineStep,
-  ok,
   required,
-  type Result,
+  transformStream,
 } from '@floway-dev/pipeline';
-import type { OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 import {
   operationOk,
-  type OperationStreamError,
   type ProtocolOperationResult,
   type UpstreamModel,
   type UpstreamSnapshot,
@@ -36,25 +32,10 @@ export const normalizeOpenAIResponsesUsageStage = defineStep({
     const identity = `${req.upstream.id}/${req.model.id}`;
     const { head, body: stream } = res.response.value;
 
-    const wrappedStream = createStream(scope, producer =>
-      (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> {
-        const reader = producer.open(stream);
-        try {
-          for await (const item of reader) {
-            if (!item.ok) {
-              yield item;
-              return;
-            }
-            const normalized = rewriteOpenAIResponsesInboundUsageEvent(
-              item.value,
-              { declaredExclusive, reasoningAccounting, identity },
-            );
-            yield normalized === item.value ? item : ok(normalized);
-          }
-        } finally {
-          reader.discard();
-        }
-      })(), { moveResources: [stream] });
+    const options = { declaredExclusive, reasoningAccounting, identity };
+    const wrappedStream = transformStream(scope, stream, (event, ctrl) => {
+      ctrl.emit(rewriteOpenAIResponsesInboundUsageEvent(event, options));
+    });
 
     return {
       ...res,

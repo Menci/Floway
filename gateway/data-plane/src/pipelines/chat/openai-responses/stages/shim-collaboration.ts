@@ -5,19 +5,15 @@ import {
 import { openaiResponsesTargetPicker } from '../lib/shape.ts';
 import type { TextValue } from '@floway-dev/json-shared';
 import {
-  createStream,
   defineStep,
-  ok,
   required,
-  type Result,
+  transformStream,
 } from '@floway-dev/pipeline';
 import type {
   CanonicalOpenAIResponsesPayload,
-  OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import {
   operationOk,
-  type OperationStreamError,
   type ProtocolOperationResult,
   type UpstreamModel,
 } from '@floway-dev/upstream';
@@ -67,22 +63,9 @@ export const shimOpenAIResponsesCollaborationStage = defineStep({
 
     const { head, body: stream } = res.response.value;
     const restoreEvent = createClientEventRestorer(rewritten.targetNamespace, rewritten.names);
-    const wrappedStream = createStream(scope, producer =>
-      (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> {
-        const reader = producer.open(stream);
-        try {
-          for await (const item of reader) {
-            if (!item.ok) {
-              yield item;
-              return;
-            }
-            const restored = restoreEvent(item.value);
-            yield restored === item.value ? item : ok(restored);
-          }
-        } finally {
-          reader.discard();
-        }
-      })(), { moveResources: [stream] });
+    const wrappedStream = transformStream(scope, stream, (event, ctrl) => {
+      ctrl.emit(restoreEvent(event));
+    });
 
     return {
       ...res,

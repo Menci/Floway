@@ -3,19 +3,15 @@ import {
   normalizeOpenAIChatUsageObject,
 } from '../lib/usage.ts';
 import {
-  createStream,
   defineStep,
-  ok,
   required,
-  type Result,
+  transformStream,
 } from '@floway-dev/pipeline';
 import {
   isOpenAIChatCompletionsErrorEvent,
-  type OpenAIChatCompletionsStreamEventEx,
 } from '@floway-dev/protocols/openai-chat-completions';
 import {
   operationOk,
-  type OperationStreamError,
   type ProtocolOperationResult,
   type UpstreamModel,
   type UpstreamSnapshot,
@@ -48,54 +44,23 @@ export const normalizeOpenAIChatCompletionsUsageStage = defineStep({
     if (!res.response.ok) return res;
 
     const { head, body } = res.response.value;
-    const wrapped = createStream(scope, producer => (async function* (): AsyncGenerator<Result<OpenAIChatCompletionsStreamEventEx, OperationStreamError>> {
-      const reader = producer.open(body);
-      try {
-        for await (const item of reader) {
-          if (!item.ok) {
-            yield item;
-            return;
-          }
-          if (isOpenAIChatCompletionsErrorEvent(item.value)) {
-            yield item;
-            continue;
-          }
-
-          const chunk = item.value;
-          const rawUsage = chunk.usage;
-          if (rawUsage === undefined || rawUsage === null || typeof rawUsage !== 'object') {
-            yield item;
-            continue;
-          }
-
-          if (isZeroTotalOpenAIChatUsage(rawUsage)) {
-            if (chunk.choices.length > 0) {
-              const { usage: _stripped, ...withoutUsage } = chunk;
-              yield ok(withoutUsage);
-            }
-            continue;
-          }
-
-          const normalizedUsage = normalizeOpenAIChatUsageObject(rawUsage, {
-            declaredExclusive,
-            reasoningAccounting,
-            identity,
-          });
-
-          if (chunk.choices.length > 0) {
-            const { usage: _stripped, ...withoutUsage } = chunk;
-            yield ok(withoutUsage);
-            yield ok({ ...withoutUsage, choices: [], usage: normalizedUsage });
-          } else if (normalizedUsage !== rawUsage) {
-            yield ok({ ...chunk, usage: normalizedUsage });
-          } else {
-            yield item;
-          }
-        }
-      } finally {
-        reader.discard();
+    const options = { declaredExclusive, reasoningAccounting, identity };
+    const wrapped = transformStream(scope, body, (chunk, ctrl) => {
+      if (isOpenAIChatCompletionsErrorEvent(chunk) || chunk.usage === null || typeof chunk.usage !== 'object') {
+        ctrl.emit(chunk);
+        return;
       }
-    })(), { moveResources: [body] });
+
+      const placeholder = isZeroTotalOpenAIChatUsage(chunk.usage);
+      const usage = placeholder ? null : normalizeOpenAIChatUsageObject(chunk.usage, options);
+      if (chunk.choices.length > 0) {
+        const { usage: _stripped, ...withoutUsage } = chunk;
+        ctrl.emit(withoutUsage);
+        if (usage !== null) ctrl.emit({ ...withoutUsage, choices: [], usage });
+      } else if (usage !== null) {
+        ctrl.emit(usage === chunk.usage ? chunk : { ...chunk, usage });
+      }
+    });
 
     return {
       ...res,

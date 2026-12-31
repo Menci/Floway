@@ -7,20 +7,16 @@ import {
 import { httpSessionWritesState } from '../lib/session/store.ts';
 import type { TextValue } from '@floway-dev/json-shared';
 import {
-  createStream,
   defineStep,
-  ok,
   required,
+  transformStream,
   service,
-  type Result,
 } from '@floway-dev/pipeline';
 import type {
   CanonicalOpenAIResponsesPayload,
-  OpenAIResponsesStreamEventEx,
 } from '@floway-dev/protocols/openai-responses';
 import {
   operationOk,
-  type OperationStreamError,
   type ProtocolOperationResult,
 } from '@floway-dev/upstream';
 
@@ -54,21 +50,9 @@ export const completeOpenAIResponsesResourceStage = defineStep({
     if (!res.response.ok) return res;
 
     const { head, body } = res.response.value;
-    const completed = createStream(scope, producer =>
-      (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> {
-        const reader = producer.open(body);
-        try {
-          for await (const item of reader) {
-            if (!item.ok) {
-              yield item;
-              return;
-            }
-            yield ok(completeOpenAIResponsesEventResource(item.value, resourceSources));
-          }
-        } finally {
-          reader.discard();
-        }
-      })(), { moveResources: [body] });
+    const completed = transformStream(scope, body, (event, ctrl) => {
+      ctrl.emit(completeOpenAIResponsesEventResource(event, resourceSources));
+    });
 
     return {
       ...res,

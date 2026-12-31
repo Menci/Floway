@@ -1,10 +1,8 @@
 import {
-  createStream,
   defineStep,
   isStream,
-  ok,
   required,
-  type Result,
+  transformStream,
   type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
@@ -28,29 +26,6 @@ export type StampResponseIdStageOptions<Op extends ProtocolStreamOp> = {
   readonly stampEvent: (event: ProtocolStreamEvent<Op>, id: string) => ProtocolStreamEvent<Op>;
 } & StampScalarOptions<Op>;
 
-const wrapStampedStream = <TEvent>(
-  scope: StageScope<unknown>,
-  source: Stream<TEvent, OperationStreamError>,
-  id: string,
-  stampEvent: (event: TEvent, id: string) => TEvent,
-): Stream<TEvent, OperationStreamError> =>
-  createStream(scope, producer =>
-    (async function* (): AsyncGenerator<Result<TEvent, OperationStreamError>> {
-      const reader = producer.open(source);
-      try {
-        for await (const item of reader) {
-          if (!item.ok) {
-            yield item;
-            return;
-          }
-          const stamped = stampEvent(item.value, id);
-          yield stamped === item.value ? item : ok(stamped);
-        }
-      } finally {
-        reader.discard();
-      }
-    })(), { moveResources: [source] });
-
 // One client response can span failover, cross-protocol translation, or hosted
 // tool loops, so the route egress stamps a single Floway-owned response id onto
 // every non-error frame (and scalar body) before collection, SSE framing, and
@@ -72,11 +47,10 @@ export const createStampResponseIdStage = <Op extends ProtocolStreamOp>(
     const { head, body } = res.response.value;
     const id = generateId();
     if (isStream(body)) {
-      const stamped = wrapStampedStream(
+      const stamped = transformStream(
         scope,
         body as Stream<ProtocolStreamEvent<Op>, OperationStreamError>,
-        id,
-        stampEvent,
+        (event, ctrl) => ctrl.emit(stampEvent(event, id)),
       );
       return {
         ...res,
