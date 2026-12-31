@@ -26,7 +26,6 @@ import {
   captureBakedUpstreamOps,
   createUpstreamBranchDispatchStage,
   EMPTY_ROUTE_PLUGIN_ANCHORS,
-  GATEWAY_TARGET_REQUEST,
   gatewaySpace,
   setDynamicUpstreamBranchResolver,
   type BakedUpstreamOpTargets,
@@ -90,7 +89,6 @@ import {
   UPSTREAM_REQUEST,
   upstreamRegistry,
   upstreamSpace,
-  type OperationResponse,
   type ProtocolOp,
   type UpstreamPipeline,
   type UpstreamServices,
@@ -207,61 +205,46 @@ const sameBakedUpstreamOps = (bakedOps: BakedUpstreamOpTargets): boolean => {
   return true;
 };
 
-const sameStepArray = (
-  left: readonly RouteSplicedStep[],
-  right: readonly RouteSplicedStep[],
-): boolean => {
-  if (left === right) return true;
-  if (left.length !== right.length) return false;
-  for (let i = 0; i < left.length; i += 1) {
-    if (left[i] !== right[i]) return false;
-  }
-  return true;
-};
+const sameStepArray = (left: readonly RouteSplicedStep[], right: readonly RouteSplicedStep[]): boolean =>
+  left === right || (left.length === right.length && left.every((step, i) => step === right[i]));
 
-const sameRouteAnchors = (
-  left: RoutePluginAnchors,
-  right: RoutePluginAnchors,
-): boolean =>
-  sameStepArray(left.beforeReadBody, right.beforeReadBody)
-  && sameStepArray(left.afterParse, right.afterParse)
-  && sameStepArray(left.afterRouting, right.afterRouting)
-  && sameStepArray(left.perAttempt, right.perAttempt);
-
-const isEmptyRouteAnchors = (anchors: RoutePluginAnchors): boolean =>
-  anchors.beforeReadBody.length === 0
-  && anchors.afterParse.length === 0
-  && anchors.afterRouting.length === 0
-  && anchors.perAttempt.length === 0;
+const sameRouteAnchors = (left: RoutePluginAnchors, right: RoutePluginAnchors): boolean =>
+  left === right || (
+    sameStepArray(left.beforeReadBody, right.beforeReadBody)
+    && sameStepArray(left.afterParse, right.afterParse)
+    && sameStepArray(left.afterRouting, right.afterRouting)
+    && sameStepArray(left.perAttempt, right.perAttempt)
+  );
 
 type PreflightOpSpace = Space<
   { readonly payload: unknown; readonly action: unknown; readonly anthropicBeta: unknown },
   { readonly response: unknown }
 >;
 
-type PreflightRequestSpec =
-  | typeof GATEWAY_TARGET_REQUEST
-  | (typeof GATEWAY_TARGET_REQUEST & { readonly action: typeof required })
-  | (typeof GATEWAY_TARGET_REQUEST & { readonly anthropicBeta: typeof required });
-
-const PREFLIGHT_REQUEST_SPECS: Readonly<Record<ProtocolOp, PreflightRequestSpec>> = {
-  openaiChatCompletions: GATEWAY_TARGET_REQUEST,
-  openaiResponses: { ...GATEWAY_TARGET_REQUEST, action: required },
-  openaiResponsesInputTokens: GATEWAY_TARGET_REQUEST,
-  anthropicMessages: { ...GATEWAY_TARGET_REQUEST, anthropicBeta: required },
-  anthropicMessagesCountTokens: { ...GATEWAY_TARGET_REQUEST, anthropicBeta: required },
-  geminiGenerateContent: GATEWAY_TARGET_REQUEST,
-  geminiGenerateContentCountTokens: GATEWAY_TARGET_REQUEST,
-  openaiCompletions: GATEWAY_TARGET_REQUEST,
-  openaiEmbeddings: GATEWAY_TARGET_REQUEST,
-  openaiImagesGenerations: GATEWAY_TARGET_REQUEST,
-  openaiImagesEdits: GATEWAY_TARGET_REQUEST,
-  openaiAudioSpeech: GATEWAY_TARGET_REQUEST,
-  openaiAudioTranscriptions: GATEWAY_TARGET_REQUEST,
-  rerank: GATEWAY_TARGET_REQUEST,
-  decision: GATEWAY_TARGET_REQUEST,
-  alphaSearch: GATEWAY_TARGET_REQUEST,
+type BranchRequests = {
+  readonly [Op in ProtocolOp]: Record<keyof UpstreamBranchRequest<Op>, typeof required>;
 };
+
+const standardRequest = { ...UPSTREAM_REQUEST, 'inbound.http.headers': required } as const;
+const anthropicRequest = { ...UPSTREAM_ANTHROPIC_REQUEST, 'inbound.http.headers': required } as const;
+const branchRequests = {
+  openaiChatCompletions: standardRequest,
+  openaiResponses: { ...UPSTREAM_OPENAI_RESPONSES_REQUEST, 'inbound.http.headers': required },
+  openaiResponsesInputTokens: standardRequest,
+  anthropicMessages: anthropicRequest,
+  anthropicMessagesCountTokens: anthropicRequest,
+  geminiGenerateContent: standardRequest,
+  geminiGenerateContentCountTokens: standardRequest,
+  openaiCompletions: standardRequest,
+  openaiEmbeddings: standardRequest,
+  openaiImagesGenerations: standardRequest,
+  openaiImagesEdits: standardRequest,
+  openaiAudioSpeech: standardRequest,
+  openaiAudioTranscriptions: standardRequest,
+  rerank: standardRequest,
+  decision: standardRequest,
+  alphaSearch: standardRequest,
+} as const satisfies BranchRequests;
 
 // Compiles `pipeline` standalone and inside a minimal gateway wrapper matching
 // the `dispatch-upstream` request/response boundary for `op`, verifying both
@@ -274,7 +257,7 @@ export const validateUpstreamPipelineForDataPlane = (
   compileGraph('preflight-upstream', `${op}:wrapper`, compose({
     name: `gateway:${PROTOCOL_OPS[op].slug}:preflight`,
     spaces: [gatewaySpace, protocolOpSpaces[op] as PreflightOpSpace],
-    request: PREFLIGHT_REQUEST_SPECS[op],
+    request: branchRequests[op],
     response: OPERATION_RESPONSE,
     stages: [pipeline as Pipeline<Record<never, never>, { readonly response: unknown }, GatewayServices>],
   }));
@@ -351,106 +334,57 @@ const compileHttpRoute = (
   };
 };
 
-interface CachedBaselineHttpRoute {
-  readonly compiled: CompiledGatewayHttpRoute;
+interface CachedCompilation<T> {
+  readonly compiled: T;
   readonly bakedOps: BakedUpstreamOpTargets;
   upstreamVersion: number;
 }
 
-interface CachedActiveHttpRoute {
+interface CachedHttpRoute extends CachedCompilation<CompiledGatewayHttpRoute> {
   readonly anchors: RoutePluginAnchors;
-  readonly compiled: CompiledGatewayHttpRoute;
-  readonly bakedOps: BakedUpstreamOpTargets;
   stageVersion: number;
-  upstreamVersion: number;
 }
+
+// Dynamic dispatch skips the baked targets check. Keep the original version
+// until a static caller has actually validated those targets.
+const canReuse = (
+  entry: CachedCompilation<unknown>,
+  version: number,
+  options?: CompiledPipelineOptions,
+): boolean => {
+  if (options?.dynamicUpstreamDispatch === true || entry.upstreamVersion === version) return true;
+  if (!sameBakedUpstreamOps(entry.bakedOps)) return false;
+  entry.upstreamVersion = version;
+  return true;
+};
 
 // Retain stage-free baseline compilations across plugin activations so
 // disabling or evicting a stage plugin restores the route with zero recompiles.
-const baselineHttpRoutes = new Map<DataPlanePipelineRouteKey, CachedBaselineHttpRoute>();
-const activeHttpRoutes = new Map<DataPlanePipelineRouteKey, CachedActiveHttpRoute>();
+const baselineHttpRoutes = new Map<DataPlanePipelineRouteKey, CachedHttpRoute>();
+const activeHttpRoutes = new Map<DataPlanePipelineRouteKey, CachedHttpRoute>();
 
 export const getCompiledHttpRoute = (
   routeKey: DataPlanePipelineRouteKey,
   options?: CompiledPipelineOptions,
 ): CompiledGatewayHttpRoute => {
-  const dynamicUpstreamDispatch = options?.dynamicUpstreamDispatch === true;
   const stageVersion = pipelineStageRegistry.getVersion();
   const upstreamVersion = upstreamRegistry.getVersion();
-
   const active = activeHttpRoutes.get(routeKey);
-  if (
-    active?.stageVersion === stageVersion
-    && (dynamicUpstreamDispatch || active.upstreamVersion === upstreamVersion)
-  ) {
-    return active.compiled;
+  const anchors = active?.stageVersion === stageVersion
+    ? active.anchors
+    : buildRouteAnchors(routeKey, pipelineStageRegistry.snapshot());
+  const baseline = anchors === EMPTY_ROUTE_PLUGIN_ANCHORS;
+  const cached = baseline && active?.anchors !== anchors ? baselineHttpRoutes.get(routeKey) : active;
+  if (cached && sameRouteAnchors(cached.anchors, anchors) && canReuse(cached, upstreamVersion, options)) {
+    cached.stageVersion = stageVersion;
+    if (cached !== active) activeHttpRoutes.set(routeKey, cached);
+    return cached.compiled;
   }
 
-  const anchors = buildRouteAnchors(routeKey, pipelineStageRegistry.snapshot());
-  if (
-    active !== undefined
-    && sameRouteAnchors(active.anchors, anchors)
-    && (
-      dynamicUpstreamDispatch
-      || active.upstreamVersion === upstreamVersion
-      || sameBakedUpstreamOps(active.bakedOps)
-    )
-  ) {
-    active.stageVersion = stageVersion;
-    if (!dynamicUpstreamDispatch) {
-      active.upstreamVersion = upstreamVersion;
-    }
-    return active.compiled;
-  }
-
-  if (isEmptyRouteAnchors(anchors)) {
-    const baseline = baselineHttpRoutes.get(routeKey);
-    if (
-      baseline !== undefined
-      && (
-        dynamicUpstreamDispatch
-        || baseline.upstreamVersion === upstreamVersion
-        || sameBakedUpstreamOps(baseline.bakedOps)
-      )
-    ) {
-      if (!dynamicUpstreamDispatch) {
-        baseline.upstreamVersion = upstreamVersion;
-      }
-      activeHttpRoutes.set(routeKey, {
-        anchors: EMPTY_ROUTE_PLUGIN_ANCHORS,
-        compiled: baseline.compiled,
-        bakedOps: baseline.bakedOps,
-        stageVersion,
-        upstreamVersion: baseline.upstreamVersion,
-      });
-      return baseline.compiled;
-    }
-
-    const fresh = compileHttpRoute(routeKey, EMPTY_ROUTE_PLUGIN_ANCHORS, 'http-route');
-    baselineHttpRoutes.set(routeKey, {
-      compiled: fresh.compiled,
-      bakedOps: fresh.bakedOps,
-      upstreamVersion,
-    });
-    activeHttpRoutes.set(routeKey, {
-      anchors: EMPTY_ROUTE_PLUGIN_ANCHORS,
-      compiled: fresh.compiled,
-      bakedOps: fresh.bakedOps,
-      stageVersion,
-      upstreamVersion,
-    });
-    return fresh.compiled;
-  }
-
-  const fresh = compileHttpRoute(routeKey, anchors, 'http-route');
-  activeHttpRoutes.set(routeKey, {
-    anchors,
-    compiled: fresh.compiled,
-    bakedOps: fresh.bakedOps,
-    stageVersion,
-    upstreamVersion,
-  });
-  return fresh.compiled;
+  const entry = { ...compileHttpRoute(routeKey, anchors, 'http-route'), anchors, stageVersion, upstreamVersion };
+  if (baseline) baselineHttpRoutes.set(routeKey, entry);
+  activeHttpRoutes.set(routeKey, entry);
+  return entry.compiled;
 };
 
 export interface PluginPipelineStageCompileFailure {
@@ -471,18 +405,7 @@ export const validatePluginPipelineStagesForDataPlane = (
     return { failures: [], adopt: () => {} };
   }
 
-  const affectedRouteSet = new Set<DataPlanePipelineRouteKey>();
-  for (const stage of candidateStages) {
-    if (stage.routes === undefined) {
-      for (const routeKey of DATA_PLANE_PIPELINE_ROUTE_KEYS) {
-        affectedRouteSet.add(routeKey);
-      }
-      break;
-    }
-    for (const routeKey of stage.routes) {
-      affectedRouteSet.add(routeKey);
-    }
-  }
+  const affectedRouteSet = new Set(candidateStages.flatMap(stage => stage.routes ?? DATA_PLANE_PIPELINE_ROUTE_KEYS));
 
   // Validate every affected route against both the merged overlay (catching
   // cross-plugin consume conflicts and producing the adoptable active graph)
@@ -492,14 +415,7 @@ export const validatePluginPipelineStagesForDataPlane = (
   const standaloneSnapshot = pipelineStageRegistry.standaloneOverlay(candidateStages);
   const mergedSnapshot = pipelineStageRegistry.withCandidateOverlay(pluginId, candidateStages);
   const failures: PluginPipelineStageCompileFailure[] = [];
-  const stagedRoutes = new Map<
-    DataPlanePipelineRouteKey,
-    {
-      readonly anchors: RoutePluginAnchors;
-      readonly compiled: CompiledGatewayHttpRoute;
-      readonly bakedOps: BakedUpstreamOpTargets;
-    }
-  >();
+  const stagedRoutes = new Map<DataPlanePipelineRouteKey, Omit<CachedHttpRoute, 'stageVersion'>>();
 
   for (const routeKey of DATA_PLANE_PIPELINE_ROUTE_KEYS) {
     if (!affectedRouteSet.has(routeKey)) continue;
@@ -510,11 +426,7 @@ export const validatePluginPipelineStagesForDataPlane = (
       if (!sameRouteAnchors(standaloneAnchors, mergedAnchors)) {
         compileHttpRoute(routeKey, standaloneAnchors, 'preflight-stage-standalone');
       }
-      stagedRoutes.set(routeKey, {
-        anchors: mergedAnchors,
-        compiled: merged.compiled,
-        bakedOps: merged.bakedOps,
-      });
+      stagedRoutes.set(routeKey, { ...merged, anchors: mergedAnchors, upstreamVersion });
     } catch (error) {
       failures.push({ routeKey, error });
     }
@@ -526,44 +438,25 @@ export const validatePluginPipelineStagesForDataPlane = (
       if (failures.length > 0) return;
       const stageVersion = pipelineStageRegistry.getVersion();
       for (const [routeKey, staged] of stagedRoutes) {
-        activeHttpRoutes.set(routeKey, {
-          anchors: staged.anchors,
-          compiled: staged.compiled,
-          bakedOps: staged.bakedOps,
-          stageVersion,
-          upstreamVersion,
-        });
+        activeHttpRoutes.set(routeKey, { ...staged, stageVersion });
       }
     },
   };
 };
-
-interface CachedSlotEntry<Req, Res, S> {
-  readonly compiled: CompiledPipeline<Req, Res, S>;
-  readonly bakedOps: BakedUpstreamOpTargets;
-  upstreamVersion: number;
-}
 
 const createCompiledSlot = <Req, Res, S>(
   kind: DataPlaneCompileKind,
   target: string,
   pipeline: Pipeline<Req, Res, S>,
 ) => {
-  let entry: CachedSlotEntry<Req, Res, S> | null = null;
+  let entry: CachedCompilation<CompiledPipeline<Req, Res, S>> | null = null;
   return {
     get: (options?: CompiledPipelineOptions): CompiledPipeline<Req, Res, S> => {
-      const dynamicUpstreamDispatch = options?.dynamicUpstreamDispatch === true;
       const upstreamVersion = upstreamRegistry.getVersion();
-      if (entry !== null && (dynamicUpstreamDispatch || entry.upstreamVersion === upstreamVersion)) {
-        return entry.compiled;
+      if (!entry || !canReuse(entry, upstreamVersion, options)) {
+        entry = { ...compileGraph(kind, target, pipeline), upstreamVersion };
       }
-      if (entry !== null && sameBakedUpstreamOps(entry.bakedOps)) {
-        entry.upstreamVersion = upstreamVersion;
-        return entry.compiled;
-      }
-      const { compiled, bakedOps } = compileGraph(kind, target, pipeline);
-      entry = { compiled, bakedOps, upstreamVersion };
-      return compiled;
+      return entry.compiled;
     },
     reset: (): void => {
       entry = null;
@@ -571,23 +464,15 @@ const createCompiledSlot = <Req, Res, S>(
   };
 };
 
-const SUB_REQUEST_PIPELINES = {
-  alphaSearch: alphaSearchSubRequestPipeline,
-  decision: decisionSubRequestPipeline,
-  openaiChatCompletions: openaiChatCompletionsSubRequestPipeline,
-  openaiImagesEdits: openaiImagesEditsSubRequestPipeline,
-  openaiImagesGenerations: openaiImagesGenerationsSubRequestPipeline,
-} as const;
-
-export type SubRequestPipelineKey = keyof typeof SUB_REQUEST_PIPELINES;
-
 const subRequestSlots = {
-  alphaSearch: createCompiledSlot('sub-request', 'alphaSearch', SUB_REQUEST_PIPELINES.alphaSearch),
-  decision: createCompiledSlot('sub-request', 'decision', SUB_REQUEST_PIPELINES.decision),
-  openaiChatCompletions: createCompiledSlot('sub-request', 'openaiChatCompletions', SUB_REQUEST_PIPELINES.openaiChatCompletions),
-  openaiImagesEdits: createCompiledSlot('sub-request', 'openaiImagesEdits', SUB_REQUEST_PIPELINES.openaiImagesEdits),
-  openaiImagesGenerations: createCompiledSlot('sub-request', 'openaiImagesGenerations', SUB_REQUEST_PIPELINES.openaiImagesGenerations),
-} as const;
+  alphaSearch: createCompiledSlot('sub-request', 'alphaSearch', alphaSearchSubRequestPipeline),
+  decision: createCompiledSlot('sub-request', 'decision', decisionSubRequestPipeline),
+  openaiChatCompletions: createCompiledSlot('sub-request', 'openaiChatCompletions', openaiChatCompletionsSubRequestPipeline),
+  openaiImagesEdits: createCompiledSlot('sub-request', 'openaiImagesEdits', openaiImagesEditsSubRequestPipeline),
+  openaiImagesGenerations: createCompiledSlot('sub-request', 'openaiImagesGenerations', openaiImagesGenerationsSubRequestPipeline),
+};
+
+export type SubRequestPipelineKey = keyof typeof subRequestSlots;
 
 type SubRequestCompiledPipelineMap = {
   readonly [K in SubRequestPipelineKey]: ReturnType<(typeof subRequestSlots)[K]['get']>;
@@ -619,225 +504,99 @@ export const getCompiledWebSocketPipeline = () =>
 export const getCompiledWebSocketTurn = (options?: CompiledPipelineOptions) =>
   webSocketTurnSlot.get(options);
 
-const STANDARD_UPSTREAM_BRANCH_REQUEST = {
-  ...UPSTREAM_REQUEST,
-  'inbound.http.headers': required,
-} as const;
+const upstreamBranchSpec = <Op extends ProtocolOp>(op: Op) => ({
+  spaces: [upstreamSpace, protocolOpSpaces[op]],
+  request: branchRequests[op],
+  response: OPERATION_RESPONSE,
+  stages: [createUpstreamBranchDispatchStage(op)],
+} as const);
 
-const OPENAI_RESPONSES_UPSTREAM_BRANCH_REQUEST = {
-  ...UPSTREAM_OPENAI_RESPONSES_REQUEST,
-  'inbound.http.headers': required,
-} as const;
+const upstreamBranches: { [Op in ProtocolOp]: UpstreamPipeline<Op> } = {
+  openaiChatCompletions: compose({
+    name: 'gateway:openai-chat-completions:upstream-branch',
+    ...upstreamBranchSpec('openaiChatCompletions'),
+  }),
+  openaiResponses: compose({
+    name: 'gateway:openai-responses:upstream-branch',
+    ...upstreamBranchSpec('openaiResponses'),
+  }),
+  openaiResponsesInputTokens: compose({
+    name: 'gateway:openai-responses-input-tokens:upstream-branch',
+    ...upstreamBranchSpec('openaiResponsesInputTokens'),
+  }),
+  anthropicMessages: compose({
+    name: 'gateway:anthropic-messages:upstream-branch',
+    ...upstreamBranchSpec('anthropicMessages'),
+  }),
+  anthropicMessagesCountTokens: compose({
+    name: 'gateway:anthropic-messages-count-tokens:upstream-branch',
+    ...upstreamBranchSpec('anthropicMessagesCountTokens'),
+  }),
+  geminiGenerateContent: compose({
+    name: 'gateway:gemini-generate-content:upstream-branch',
+    ...upstreamBranchSpec('geminiGenerateContent'),
+  }),
+  geminiGenerateContentCountTokens: compose({
+    name: 'gateway:gemini-generate-content-count-tokens:upstream-branch',
+    ...upstreamBranchSpec('geminiGenerateContentCountTokens'),
+  }),
+  openaiCompletions: compose({
+    name: 'gateway:openai-completions:upstream-branch',
+    ...upstreamBranchSpec('openaiCompletions'),
+  }),
+  openaiEmbeddings: compose({
+    name: 'gateway:openai-embeddings:upstream-branch',
+    ...upstreamBranchSpec('openaiEmbeddings'),
+  }),
+  openaiImagesGenerations: compose({
+    name: 'gateway:openai-images-generations:upstream-branch',
+    ...upstreamBranchSpec('openaiImagesGenerations'),
+  }),
+  openaiImagesEdits: compose({
+    name: 'gateway:openai-images-edits:upstream-branch',
+    ...upstreamBranchSpec('openaiImagesEdits'),
+  }),
+  openaiAudioSpeech: compose({
+    name: 'gateway:openai-audio-speech:upstream-branch',
+    ...upstreamBranchSpec('openaiAudioSpeech'),
+  }),
+  openaiAudioTranscriptions: compose({
+    name: 'gateway:openai-audio-transcriptions:upstream-branch',
+    ...upstreamBranchSpec('openaiAudioTranscriptions'),
+  }),
+  rerank: compose({
+    name: 'gateway:rerank:upstream-branch',
+    ...upstreamBranchSpec('rerank'),
+  }),
+  decision: compose({
+    name: 'gateway:decision:upstream-branch',
+    ...upstreamBranchSpec('decision'),
+  }),
+  alphaSearch: compose({
+    name: 'gateway:alpha-search:upstream-branch',
+    ...upstreamBranchSpec('alphaSearch'),
+  }),
+};
 
-const ANTHROPIC_UPSTREAM_BRANCH_REQUEST = {
-  ...UPSTREAM_ANTHROPIC_REQUEST,
-  'inbound.http.headers': required,
-} as const;
-
-const STANDARD_REQUEST_KEYS = Object.freeze(Object.keys(STANDARD_UPSTREAM_BRANCH_REQUEST));
-const OPENAI_RESPONSES_REQUEST_KEYS = Object.freeze(Object.keys(OPENAI_RESPONSES_UPSTREAM_BRANCH_REQUEST));
-const ANTHROPIC_REQUEST_KEYS = Object.freeze(Object.keys(ANTHROPIC_UPSTREAM_BRANCH_REQUEST));
-
-type UpstreamBranchSpecMap = {
-  readonly [Op in ProtocolOp]: {
-    readonly pipeline: Pipeline<UpstreamBranchRequest<Op>, OperationResponse<Op>, UpstreamServices>;
-    readonly requestKeys: readonly string[];
+const createBranchSlot = <Op extends ProtocolOp>(op: Op) => {
+  const pipeline: UpstreamPipeline<Op> = upstreamBranches[op];
+  return {
+    ...createCompiledSlot('upstream-branch', op, pipeline),
+    requestKeys: Object.freeze(Object.keys(branchRequests[op])),
   };
 };
 
-const UPSTREAM_BRANCH_SPECS_BY_OP: UpstreamBranchSpecMap = {
-  openaiChatCompletions: {
-    pipeline: compose({
-      name: 'gateway:openai-chat-completions:upstream-branch',
-      spaces: [upstreamSpace, protocolOpSpaces.openaiChatCompletions],
-      request: STANDARD_UPSTREAM_BRANCH_REQUEST,
-      response: OPERATION_RESPONSE,
-      stages: [createUpstreamBranchDispatchStage('openaiChatCompletions')],
-    }),
-    requestKeys: STANDARD_REQUEST_KEYS,
-  },
-  openaiResponses: {
-    pipeline: compose({
-      name: 'gateway:openai-responses:upstream-branch',
-      spaces: [upstreamSpace, protocolOpSpaces.openaiResponses],
-      request: OPENAI_RESPONSES_UPSTREAM_BRANCH_REQUEST,
-      response: OPERATION_RESPONSE,
-      stages: [createUpstreamBranchDispatchStage('openaiResponses')],
-    }),
-    requestKeys: OPENAI_RESPONSES_REQUEST_KEYS,
-  },
-  openaiResponsesInputTokens: {
-    pipeline: compose({
-      name: 'gateway:openai-responses-input-tokens:upstream-branch',
-      spaces: [upstreamSpace, protocolOpSpaces.openaiResponsesInputTokens],
-      request: STANDARD_UPSTREAM_BRANCH_REQUEST,
-      response: OPERATION_RESPONSE,
-      stages: [createUpstreamBranchDispatchStage('openaiResponsesInputTokens')],
-    }),
-    requestKeys: STANDARD_REQUEST_KEYS,
-  },
-  anthropicMessages: {
-    pipeline: compose({
-      name: 'gateway:anthropic-messages:upstream-branch',
-      spaces: [upstreamSpace, protocolOpSpaces.anthropicMessages],
-      request: ANTHROPIC_UPSTREAM_BRANCH_REQUEST,
-      response: OPERATION_RESPONSE,
-      stages: [createUpstreamBranchDispatchStage('anthropicMessages')],
-    }),
-    requestKeys: ANTHROPIC_REQUEST_KEYS,
-  },
-  anthropicMessagesCountTokens: {
-    pipeline: compose({
-      name: 'gateway:anthropic-messages-count-tokens:upstream-branch',
-      spaces: [upstreamSpace, protocolOpSpaces.anthropicMessagesCountTokens],
-      request: ANTHROPIC_UPSTREAM_BRANCH_REQUEST,
-      response: OPERATION_RESPONSE,
-      stages: [createUpstreamBranchDispatchStage('anthropicMessagesCountTokens')],
-    }),
-    requestKeys: ANTHROPIC_REQUEST_KEYS,
-  },
-  geminiGenerateContent: {
-    pipeline: compose({
-      name: 'gateway:gemini-generate-content:upstream-branch',
-      spaces: [upstreamSpace, protocolOpSpaces.geminiGenerateContent],
-      request: STANDARD_UPSTREAM_BRANCH_REQUEST,
-      response: OPERATION_RESPONSE,
-      stages: [createUpstreamBranchDispatchStage('geminiGenerateContent')],
-    }),
-    requestKeys: STANDARD_REQUEST_KEYS,
-  },
-  geminiGenerateContentCountTokens: {
-    pipeline: compose({
-      name: 'gateway:gemini-generate-content-count-tokens:upstream-branch',
-      spaces: [upstreamSpace, protocolOpSpaces.geminiGenerateContentCountTokens],
-      request: STANDARD_UPSTREAM_BRANCH_REQUEST,
-      response: OPERATION_RESPONSE,
-      stages: [createUpstreamBranchDispatchStage('geminiGenerateContentCountTokens')],
-    }),
-    requestKeys: STANDARD_REQUEST_KEYS,
-  },
-  openaiCompletions: {
-    pipeline: compose({
-      name: 'gateway:openai-completions:upstream-branch',
-      spaces: [upstreamSpace, protocolOpSpaces.openaiCompletions],
-      request: STANDARD_UPSTREAM_BRANCH_REQUEST,
-      response: OPERATION_RESPONSE,
-      stages: [createUpstreamBranchDispatchStage('openaiCompletions')],
-    }),
-    requestKeys: STANDARD_REQUEST_KEYS,
-  },
-  openaiEmbeddings: {
-    pipeline: compose({
-      name: 'gateway:openai-embeddings:upstream-branch',
-      spaces: [upstreamSpace, protocolOpSpaces.openaiEmbeddings],
-      request: STANDARD_UPSTREAM_BRANCH_REQUEST,
-      response: OPERATION_RESPONSE,
-      stages: [createUpstreamBranchDispatchStage('openaiEmbeddings')],
-    }),
-    requestKeys: STANDARD_REQUEST_KEYS,
-  },
-  openaiImagesGenerations: {
-    pipeline: compose({
-      name: 'gateway:openai-images-generations:upstream-branch',
-      spaces: [upstreamSpace, protocolOpSpaces.openaiImagesGenerations],
-      request: STANDARD_UPSTREAM_BRANCH_REQUEST,
-      response: OPERATION_RESPONSE,
-      stages: [createUpstreamBranchDispatchStage('openaiImagesGenerations')],
-    }),
-    requestKeys: STANDARD_REQUEST_KEYS,
-  },
-  openaiImagesEdits: {
-    pipeline: compose({
-      name: 'gateway:openai-images-edits:upstream-branch',
-      spaces: [upstreamSpace, protocolOpSpaces.openaiImagesEdits],
-      request: STANDARD_UPSTREAM_BRANCH_REQUEST,
-      response: OPERATION_RESPONSE,
-      stages: [createUpstreamBranchDispatchStage('openaiImagesEdits')],
-    }),
-    requestKeys: STANDARD_REQUEST_KEYS,
-  },
-  openaiAudioSpeech: {
-    pipeline: compose({
-      name: 'gateway:openai-audio-speech:upstream-branch',
-      spaces: [upstreamSpace, protocolOpSpaces.openaiAudioSpeech],
-      request: STANDARD_UPSTREAM_BRANCH_REQUEST,
-      response: OPERATION_RESPONSE,
-      stages: [createUpstreamBranchDispatchStage('openaiAudioSpeech')],
-    }),
-    requestKeys: STANDARD_REQUEST_KEYS,
-  },
-  openaiAudioTranscriptions: {
-    pipeline: compose({
-      name: 'gateway:openai-audio-transcriptions:upstream-branch',
-      spaces: [upstreamSpace, protocolOpSpaces.openaiAudioTranscriptions],
-      request: STANDARD_UPSTREAM_BRANCH_REQUEST,
-      response: OPERATION_RESPONSE,
-      stages: [createUpstreamBranchDispatchStage('openaiAudioTranscriptions')],
-    }),
-    requestKeys: STANDARD_REQUEST_KEYS,
-  },
-  rerank: {
-    pipeline: compose({
-      name: 'gateway:rerank:upstream-branch',
-      spaces: [upstreamSpace, protocolOpSpaces.rerank],
-      request: STANDARD_UPSTREAM_BRANCH_REQUEST,
-      response: OPERATION_RESPONSE,
-      stages: [createUpstreamBranchDispatchStage('rerank')],
-    }),
-    requestKeys: STANDARD_REQUEST_KEYS,
-  },
-  decision: {
-    pipeline: compose({
-      name: 'gateway:decision:upstream-branch',
-      spaces: [upstreamSpace, protocolOpSpaces.decision],
-      request: STANDARD_UPSTREAM_BRANCH_REQUEST,
-      response: OPERATION_RESPONSE,
-      stages: [createUpstreamBranchDispatchStage('decision')],
-    }),
-    requestKeys: STANDARD_REQUEST_KEYS,
-  },
-  alphaSearch: {
-    pipeline: compose({
-      name: 'gateway:alpha-search:upstream-branch',
-      spaces: [upstreamSpace, protocolOpSpaces.alphaSearch],
-      request: STANDARD_UPSTREAM_BRANCH_REQUEST,
-      response: OPERATION_RESPONSE,
-      stages: [createUpstreamBranchDispatchStage('alphaSearch')],
-    }),
-    requestKeys: STANDARD_REQUEST_KEYS,
-  },
-};
-
-const upstreamBranchSlots = new Map<
-  ProtocolOp,
-  ReturnType<typeof createCompiledSlot<any, any, UpstreamServices>>
->();
-for (const [op, spec] of Object.entries(UPSTREAM_BRANCH_SPECS_BY_OP) as Array<
-  [ProtocolOp, UpstreamBranchSpecMap[ProtocolOp]]
->) {
-  upstreamBranchSlots.set(
-    op,
-    createCompiledSlot('upstream-branch', op, spec.pipeline as Pipeline<any, any, UpstreamServices>),
-  );
-}
+const upstreamBranchSlots = new Map(
+  (Object.keys(upstreamBranches) as ProtocolOp[]).map(op => [op, createBranchSlot(op)]),
+);
 
 const getCompiledUpstreamBranch = <Op extends ProtocolOp>(
   op: Op,
   kind: string,
 ): CompiledUpstreamBranch<Op> | undefined => {
-  if (upstreamRegistry.find(kind)?.pipelines[op] === undefined) {
-    return undefined;
-  }
-  const spec = UPSTREAM_BRANCH_SPECS_BY_OP[op];
+  if (upstreamRegistry.find(kind)?.pipelines[op] === undefined) return undefined;
   const slot = upstreamBranchSlots.get(op)!;
-  return {
-    pipeline: slot.get() as CompiledPipeline<
-      UpstreamBranchRequest<Op>,
-      OperationResponse<Op>,
-      UpstreamServices
-    >,
-    requestKeys: spec.requestKeys,
-  };
+  return { pipeline: slot.get() as CompiledUpstreamBranch<Op>['pipeline'], requestKeys: slot.requestKeys };
 };
 
 setDynamicUpstreamBranchResolver(getCompiledUpstreamBranch);

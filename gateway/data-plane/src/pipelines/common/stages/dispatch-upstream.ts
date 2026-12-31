@@ -37,23 +37,10 @@ export type UpstreamBranchRequest<Op extends ProtocolOp> =
   }
   & ProtocolOpMap[Op]['request'];
 
-type UpstreamDispatchTestRequest<Op extends ProtocolOp> =
-  & {
-    readonly upstream: UpstreamSnapshot;
-    readonly model: UpstreamModel;
-    readonly 'inbound.http.headers': HttpHeaders;
-  }
-  & ProtocolOpMap[Op]['request'];
-
-type UpstreamDispatchTestResponse<Op extends ProtocolOp> = {
-  readonly response: ProtocolOperationResult<Op>;
-  readonly 'outbound.dialStartedAt'?: number;
-};
-
 export type UpstreamDispatchTestHandler<Op extends ProtocolOp = ProtocolOp> = (
-  req: UpstreamDispatchTestRequest<Op>,
+  req: UpstreamBranchRequest<Op>,
   scope: StageScope<GatewayServices>,
-) => Promise<UpstreamDispatchTestResponse<Op>>;
+) => Promise<OperationResponse<Op>>;
 
 export type UpstreamDispatchTestOverrides = ReadonlyMap<
   string,
@@ -236,7 +223,7 @@ export const createDispatchUpstreamStage = <Op extends ProtocolOp>(
           upstreamVersion: req.upstream.version,
           op,
         });
-        const res = await handler(req as UpstreamDispatchTestRequest<Op>, scope);
+        const res = await handler(req as UpstreamBranchRequest<Op>, scope);
         if (!res.response.ok) {
           scope.services.dump?.markUpstreamAttemptError(req.upstream.id);
         }
