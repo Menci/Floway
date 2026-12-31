@@ -21,8 +21,8 @@
 // operator's browser fetch an image from ollama.com on every dashboard visit,
 // and the Copilot card next to this one names its account without one.
 
-import { assertOllamaUpstreamRecord, type OllamaUpstreamConfig } from './config.ts';
-import { ollamaFetchMe } from './fetch.ts';
+import type { OllamaUpstreamConfig } from './config.ts';
+import { ollamaFetchMe, readOllamaJsonObject, resolveOllamaPersistVersion } from './fetch.ts';
 import { type OllamaAccountEntry, type OllamaUpstreamState, readOllamaUpstreamState } from './state.ts';
 import type { Fetcher } from '@floway-dev/http';
 import type { UpstreamRuntimeRepo } from '@floway-dev/upstream';
@@ -51,44 +51,13 @@ export const fetchOllamaAccount = async (
     { method: 'POST', headers: new Headers({ accept: 'application/json' }), body: '{}' },
     fetcher,
   );
-  const rawText = await response.text();
-  if (!response.ok) {
-    throw new Error(`Ollama /api/me returned ${response.status}: ${rawText.trim().slice(0, 256)}`);
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(rawText);
-  } catch (cause) {
-    throw new Error(`Ollama /api/me returned a non-JSON body (${response.status})`, { cause: cause as Error });
-  }
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    throw new Error(`Ollama /api/me returned a non-object body (${response.status})`);
-  }
-  const body = parsed as Record<string, unknown>;
+  const body = await readOllamaJsonObject(response, '/api/me');
   return {
     fetchedAt: Date.now(),
     plan: optionalString(body.Plan),
     name: optionalString(body.Name),
     email: optionalString(body.Email),
   };
-};
-
-const resolvePersistVersion = async (
-  upstreamId: string,
-  config: OllamaUpstreamConfig,
-  repo: UpstreamRuntimeRepo,
-  expectedVersion?: number,
-): Promise<number | null> => {
-  if (upstreamId === '') return null;
-  if (expectedVersion !== undefined) return expectedVersion;
-  const saved = await repo.upstreams.getById(upstreamId);
-  if (saved === null) return null;
-  const savedConfig = assertOllamaUpstreamRecord(saved).config;
-  return savedConfig.baseUrl === config.baseUrl
-    && savedConfig.apiKey === config.apiKey
-    && savedConfig.cloudUsage === config.cloudUsage
-    ? saved.version
-    : null;
 };
 
 const persistAccountEntry = async (
@@ -115,7 +84,7 @@ export const refreshOllamaAccount = async (
   repo: UpstreamRuntimeRepo,
   expectedVersion?: number,
 ): Promise<OllamaAccountEntry> => {
-  const version = await resolvePersistVersion(upstreamId, config, repo, expectedVersion);
+  const version = await resolveOllamaPersistVersion(upstreamId, config, repo, expectedVersion);
   let entry: OllamaAccountEntry;
   try {
     entry = await fetchOllamaAccount(config, fetcher);

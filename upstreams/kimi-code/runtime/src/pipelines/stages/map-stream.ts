@@ -13,7 +13,9 @@ import {
   operationOk,
   type OperationOk,
   type OperationStreamError,
+  type ProtocolOperationError,
   type ProtocolOperationResult,
+  type ProtocolStreamEvent,
   type UpstreamModel,
 } from '@floway-dev/upstream';
 
@@ -30,80 +32,60 @@ const mapStreamResponse = <TEvent, TError>(
   return operationOk(head, mapped);
 };
 
+const createKimiCodeOpenAIMapStreamStage = <Op extends 'openaiChatCompletions' | 'openaiResponses'>(
+  name: string,
+  stampTier: (event: ProtocolStreamEvent<Op>, tier: string) => ProtocolStreamEvent<Op>,
+) =>
+  defineStep({
+    name,
+    request: {
+      needs: {
+        model: required<UpstreamModel>(),
+        payload: required<{ readonly service_tier?: string | null | undefined }>(),
+      },
+    },
+    response: {
+      needs: {
+        response: required<ProtocolOperationResult<Op>>(),
+      },
+      provides: {
+        response: required<ProtocolOperationResult<Op>>(),
+      },
+    },
+    execute: async (req, scope) => {
+      const res = await scope.next(req);
+      if (!isFastServiceTier(req.payload.service_tier)) return res;
+
+      const tier = selectKimiCodeModel(req.model, true)?.lane === 'fast' ? FAST_SERVICE_TIER : 'default';
+      return {
+        ...res,
+        response: mapStreamResponse<ProtocolStreamEvent<Op>, ProtocolOperationError<Op>>(
+          res.response as Result<OperationOk<Stream<ProtocolStreamEvent<Op>, OperationStreamError>>, ProtocolOperationError<Op>>,
+          scope,
+          event => stampTier(event, tier),
+        ) as ProtocolOperationResult<Op>,
+      };
+    },
+  });
+
 // In observed chat requests Kimi accepts `priority` and omits a response tier
 // marker while rejecting `fast`. Expose the selected catalog lane on emitted
 // chunks whenever fast mode was requested.
 // https://www.kimi.com/code/docs/en/kimi-code/models.html
 // https://developers.openai.com/api/docs/guides/priority-processing
-export const kimiCodeMapOpenAIChatCompletionsStreamStage = defineStep({
-  name: 'kimi-code:openai-chat-completions:map-stream',
-  request: {
-    needs: {
-      model: required<UpstreamModel>(),
-      payload: required<{ readonly service_tier?: string | null | undefined }>(),
-    },
-  },
-  response: {
-    needs: {
-      response: required<ProtocolOperationResult<'openaiChatCompletions'>>(),
-    },
-    provides: {
-      response: required<ProtocolOperationResult<'openaiChatCompletions'>>(),
-    },
-  },
-  execute: async (req, scope) => {
-    const res = await scope.next(req);
-    if (!isFastServiceTier(req.payload.service_tier)) return res;
-
-    const lane = selectKimiCodeModel(req.model, true)?.lane;
-    const tier = lane === 'fast' ? FAST_SERVICE_TIER : 'default';
-    return {
-      ...res,
-      response: mapStreamResponse(
-        res.response,
-        scope,
-        event => (isOpenAIChatCompletionsErrorEvent(event) ? event : { ...event, service_tier: tier }),
-      ),
-    };
-  },
-});
+export const kimiCodeMapOpenAIChatCompletionsStreamStage = createKimiCodeOpenAIMapStreamStage<'openaiChatCompletions'>(
+  'kimi-code:openai-chat-completions:map-stream',
+  (event, tier) => (isOpenAIChatCompletionsErrorEvent(event) ? event : { ...event, service_tier: tier }),
+);
 
 // Expose the selected catalog lane on Responses events whenever fast mode was
 // requested so clients and billing match the dispatched model.
 // https://www.kimi.com/code/docs/en/kimi-code/models.html
 // https://developers.openai.com/api/docs/guides/priority-processing
-export const kimiCodeMapOpenAIResponsesStreamStage = defineStep({
-  name: 'kimi-code:openai-responses:map-stream',
-  request: {
-    needs: {
-      model: required<UpstreamModel>(),
-      payload: required<{ readonly service_tier?: string | null | undefined }>(),
-    },
-  },
-  response: {
-    needs: {
-      response: required<ProtocolOperationResult<'openaiResponses'>>(),
-    },
-    provides: {
-      response: required<ProtocolOperationResult<'openaiResponses'>>(),
-    },
-  },
-  execute: async (req, scope) => {
-    const res = await scope.next(req);
-    if (!isFastServiceTier(req.payload.service_tier)) return res;
-
-    const lane = selectKimiCodeModel(req.model, true)?.lane;
-    const tier = lane === 'fast' ? FAST_SERVICE_TIER : 'default';
-    return {
-      ...res,
-      response: mapStreamResponse(
-        res.response,
-        scope,
-        event => ('response' in event ? { ...event, response: { ...event.response, service_tier: tier } } : event),
-      ),
-    };
-  },
-});
+export const kimiCodeMapOpenAIResponsesStreamStage = createKimiCodeOpenAIMapStreamStage<'openaiResponses'>(
+  'kimi-code:openai-responses:map-stream',
+  (event, tier) => ('response' in event ? { ...event, response: { ...event.response, service_tier: tier } } : event),
+);
 
 // Messages accepts `speed` and omits a usage speed marker on the wire. Stamp
 // known speeds onto `message_start` usage while passing absent or open-string

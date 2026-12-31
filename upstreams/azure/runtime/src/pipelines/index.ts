@@ -6,7 +6,7 @@ import {
   azureResourceRootUrl,
 } from '../endpoint.ts';
 import { anthropicHeaders, openAIHeaders } from './lib/headers.ts';
-import { compose, defineStep, required } from '@floway-dev/pipeline';
+import { compose, defineStep, required, type Pipeline, type Space, type SpaceStep } from '@floway-dev/pipeline';
 import { DEFAULT_DECISION_PATHS } from '@floway-dev/protocols/decision';
 import { serializeModelPathOpenAIAudioTranscriptionRequest } from '@floway-dev/protocols/openai-audio';
 import { serializeOpenAIImagesEditsRequest } from '@floway-dev/protocols/openai-images';
@@ -35,10 +35,14 @@ import {
   UPSTREAM_REQUEST,
   upstreamSpace,
   type BuildHttpRequestInput,
+  type OperationResponse,
   type OutboundHttpRequest,
   type ProtocolOp,
   type ProtocolOpMap,
+  type UpstreamModel,
   type UpstreamPipelineMap,
+  type UpstreamServices,
+  type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 // Azure OpenAI retains stored Responses API data for 30 days by default.
@@ -71,40 +75,85 @@ const buildAzureHttpRequest = <Op extends ProtocolOp>(
     build: input => build(input, parseAzureConfigFromSnapshot(input.upstream)),
   });
 
-export const azurePipelines = {
-  openaiCompletions: compose({
-    name: `azure:${PROTOCOL_OPS.openaiCompletions.slug}`,
-    spaces: [upstreamSpace, protocolOpSpaces.openaiCompletions],
-    request: UPSTREAM_REQUEST,
-    response: OPERATION_RESPONSE,
-    stages: [
-      buildAzureHttpRequest('openaiCompletions', ({ model, payload }, config) => ({
-        url: azureOpenAiV1Url(config.endpoint, '/completions'),
-        method: 'POST',
-        headers: openAIHeaders(config),
-        body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
-      })),
-      createDecodeProtocolResponseStage('openaiCompletions'),
-      sendHttpStage,
-    ],
-  }),
+type ClosedAzurePipeline<Op extends ProtocolOp> = Pipeline<
+  { upstream: UpstreamSnapshot; model: UpstreamModel } & ProtocolOpMap[Op]['request'],
+  OperationResponse<Op>,
+  UpstreamServices
+>;
 
-  openaiChatCompletions: compose({
-    name: `azure:${PROTOCOL_OPS.openaiChatCompletions.slug}`,
-    spaces: [upstreamSpace, protocolOpSpaces.openaiChatCompletions],
+type ErasedOpSpace = Space<
+  { payload: unknown; anthropicBeta: readonly string[] },
+  { response: unknown }
+>;
+
+type AnyOpStep = SpaceStep<
+  { payload: unknown; anthropicBeta: readonly string[] },
+  { response: unknown },
+  UpstreamServices
+>;
+
+const opStep = (step: unknown): AnyOpStep => step as AnyOpStep;
+
+const composeAzureOpenAIPipeline = <
+  Op extends Exclude<ProtocolOp, 'openaiResponses' | 'anthropicMessages' | 'anthropicMessagesCountTokens'>,
+>(
+  op: Op,
+  build: (input: BuildHttpRequestInput<Op>, config: AzureUpstreamConfig) => OutboundHttpRequest,
+): ClosedAzurePipeline<Op> =>
+  compose({
+    name: `azure:${PROTOCOL_OPS[op].slug}`,
+    spaces: [upstreamSpace, protocolOpSpaces[op] as unknown as ErasedOpSpace],
     request: UPSTREAM_REQUEST,
     response: OPERATION_RESPONSE,
     stages: [
-      buildAzureHttpRequest('openaiChatCompletions', ({ model, payload }, config) => ({
-        url: azureOpenAiV1Url(config.endpoint, '/chat/completions'),
-        method: 'POST',
-        headers: openAIHeaders(config),
-        body: { kind: 'json', value: { ...payload, stream: true, model: model.upstreamModelId } },
-      })),
-      createDecodeProtocolResponseStage('openaiChatCompletions'),
+      opStep(buildAzureHttpRequest(op, build)),
+      opStep(createDecodeProtocolResponseStage(op)),
       sendHttpStage,
     ],
-  }),
+  }) as unknown as ClosedAzurePipeline<Op>;
+
+const composeAzureAnthropicPipeline = <
+  Op extends 'anthropicMessages' | 'anthropicMessagesCountTokens',
+>(
+  op: Op,
+  path: string,
+  stream?: boolean,
+): ClosedAzurePipeline<Op> =>
+  compose({
+    name: `azure:${PROTOCOL_OPS[op].slug}`,
+    spaces: [upstreamSpace, protocolOpSpaces[op] as unknown as ErasedOpSpace],
+    request: UPSTREAM_ANTHROPIC_REQUEST,
+    response: OPERATION_RESPONSE,
+    stages: [
+      opStep(buildAzureHttpRequest(op, ({ model, payload }, config) => ({
+        url: joinBaseAndPath(azureAnthropicBaseUrl(config.endpoint), path),
+        method: 'POST',
+        headers: anthropicHeaders(config),
+        body: {
+          kind: 'json',
+          value: { ...payload, ...(stream === undefined ? {} : { stream }), model: model.upstreamModelId },
+        },
+      }))),
+      attachAnthropicBetaHeaderStage,
+      opStep(createDecodeProtocolResponseStage(op)),
+      sendHttpStage,
+    ],
+  }) as unknown as ClosedAzurePipeline<Op>;
+
+export const azurePipelines = {
+  openaiCompletions: composeAzureOpenAIPipeline('openaiCompletions', ({ model, payload }, config) => ({
+    url: azureOpenAiV1Url(config.endpoint, '/completions'),
+    method: 'POST',
+    headers: openAIHeaders(config),
+    body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
+  })),
+
+  openaiChatCompletions: composeAzureOpenAIPipeline('openaiChatCompletions', ({ model, payload }, config) => ({
+    url: azureOpenAiV1Url(config.endpoint, '/chat/completions'),
+    method: 'POST',
+    headers: openAIHeaders(config),
+    body: { kind: 'json', value: { ...payload, stream: true, model: model.upstreamModelId } },
+  })),
 
   // Azure OpenAI supports WebSocket mode on `wss://<resource>.openai.azure.com/openai/v1/responses`.
   // https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/websockets
@@ -174,156 +223,64 @@ export const azurePipelines = {
     ],
   }),
 
-  anthropicMessages: compose({
-    name: `azure:${PROTOCOL_OPS.anthropicMessages.slug}`,
-    spaces: [upstreamSpace, protocolOpSpaces.anthropicMessages],
-    request: UPSTREAM_ANTHROPIC_REQUEST,
-    response: OPERATION_RESPONSE,
-    stages: [
-      buildAzureHttpRequest('anthropicMessages', ({ model, payload }, config) => ({
-        url: joinBaseAndPath(azureAnthropicBaseUrl(config.endpoint), '/v1/messages'),
-        method: 'POST',
-        headers: anthropicHeaders(config),
-        body: { kind: 'json', value: { ...payload, stream: true, model: model.upstreamModelId } },
-      })),
-      attachAnthropicBetaHeaderStage,
-      createDecodeProtocolResponseStage('anthropicMessages'),
-      sendHttpStage,
-    ],
+  anthropicMessages: composeAzureAnthropicPipeline('anthropicMessages', '/v1/messages', true),
+
+  anthropicMessagesCountTokens: composeAzureAnthropicPipeline('anthropicMessagesCountTokens', '/v1/messages/count_tokens'),
+
+  openaiEmbeddings: composeAzureOpenAIPipeline('openaiEmbeddings', ({ model, payload }, config) => ({
+    url: azureOpenAiV1Url(config.endpoint, '/embeddings'),
+    method: 'POST',
+    headers: openAIHeaders(config),
+    body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
+  })),
+
+  openaiImagesGenerations: composeAzureOpenAIPipeline('openaiImagesGenerations', ({ model, payload }, config) => ({
+    url: azureOpenAiV1Url(config.endpoint, '/images/generations', AZURE_IMAGES_QUERY),
+    method: 'POST',
+    headers: openAIHeaders(config),
+    body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
+  })),
+
+  openaiImagesEdits: composeAzureOpenAIPipeline('openaiImagesEdits', ({ model, payload }, config) => {
+    const body = serializeOpenAIImagesEditsRequest(payload, model.upstreamModelId);
+    return {
+      url: azureOpenAiV1Url(config.endpoint, '/images/edits', AZURE_IMAGES_QUERY),
+      method: 'POST',
+      headers: openAIHeaders(config, body.kind),
+      body,
+    };
   }),
 
-  anthropicMessagesCountTokens: compose({
-    name: `azure:${PROTOCOL_OPS.anthropicMessagesCountTokens.slug}`,
-    spaces: [upstreamSpace, protocolOpSpaces.anthropicMessagesCountTokens],
-    request: UPSTREAM_ANTHROPIC_REQUEST,
-    response: OPERATION_RESPONSE,
-    stages: [
-      buildAzureHttpRequest('anthropicMessagesCountTokens', ({ model, payload }, config) => ({
-        url: joinBaseAndPath(azureAnthropicBaseUrl(config.endpoint), '/v1/messages/count_tokens'),
-        method: 'POST',
-        headers: anthropicHeaders(config),
-        body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
-      })),
-      attachAnthropicBetaHeaderStage,
-      createDecodeProtocolResponseStage('anthropicMessagesCountTokens'),
-      sendHttpStage,
-    ],
+  // Azure OpenAI v1 exposes POST /openai/v1/audio/speech directly with
+  // the deployment id in the JSON `model` field and supports both raw
+  // audio and `stream_format: 'sse'`.
+  // https://github.com/Azure/azure-rest-api-specs/blob/fd8d35ac5f44a6102549eaa3f9f2a2c3f74b130e/specification/ai-foundry/data-plane/Foundry/src/openai/audio/routes.generated.tsp#L13-L48
+  // https://github.com/Azure/azure-rest-api-specs/blob/fd8d35ac5f44a6102549eaa3f9f2a2c3f74b130e/specification/ai-foundry/data-plane/Foundry/src/openai/audio/routes.meta.tsp#L11-L147
+  openaiAudioSpeech: composeAzureOpenAIPipeline('openaiAudioSpeech', ({ model, payload }, config) => ({
+    url: azureOpenAiV1Url(config.endpoint, '/audio/speech'),
+    method: 'POST',
+    headers: openAIHeaders(config),
+    body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
+  })),
+
+  openaiAudioTranscriptions: composeAzureOpenAIPipeline('openaiAudioTranscriptions', ({ model, payload }, config) => {
+    const body = serializeModelPathOpenAIAudioTranscriptionRequest(payload);
+    return {
+      url: azureDeploymentScopedOpenAIAudioTranscriptionUrl(config.endpoint, model.upstreamModelId),
+      method: 'POST',
+      headers: openAIHeaders(config, body.kind),
+      body,
+    };
   }),
 
-  openaiEmbeddings: compose({
-    name: `azure:${PROTOCOL_OPS.openaiEmbeddings.slug}`,
-    spaces: [upstreamSpace, protocolOpSpaces.openaiEmbeddings],
-    request: UPSTREAM_REQUEST,
-    response: OPERATION_RESPONSE,
-    stages: [
-      buildAzureHttpRequest('openaiEmbeddings', ({ model, payload }, config) => ({
-        url: azureOpenAiV1Url(config.endpoint, '/embeddings'),
-        method: 'POST',
-        headers: openAIHeaders(config),
-        body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
-      })),
-      createDecodeProtocolResponseStage('openaiEmbeddings'),
-      sendHttpStage,
-    ],
-  }),
-
-  openaiImagesGenerations: compose({
-    name: `azure:${PROTOCOL_OPS.openaiImagesGenerations.slug}`,
-    spaces: [upstreamSpace, protocolOpSpaces.openaiImagesGenerations],
-    request: UPSTREAM_REQUEST,
-    response: OPERATION_RESPONSE,
-    stages: [
-      buildAzureHttpRequest('openaiImagesGenerations', ({ model, payload }, config) => ({
-        url: azureOpenAiV1Url(config.endpoint, '/images/generations', AZURE_IMAGES_QUERY),
-        method: 'POST',
-        headers: openAIHeaders(config),
-        body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
-      })),
-      createDecodeProtocolResponseStage('openaiImagesGenerations'),
-      sendHttpStage,
-    ],
-  }),
-
-  openaiImagesEdits: compose({
-    name: `azure:${PROTOCOL_OPS.openaiImagesEdits.slug}`,
-    spaces: [upstreamSpace, protocolOpSpaces.openaiImagesEdits],
-    request: UPSTREAM_REQUEST,
-    response: OPERATION_RESPONSE,
-    stages: [
-      buildAzureHttpRequest('openaiImagesEdits', ({ model, payload }, config) => {
-        const body = serializeOpenAIImagesEditsRequest(payload, model.upstreamModelId);
-        return {
-          url: azureOpenAiV1Url(config.endpoint, '/images/edits', AZURE_IMAGES_QUERY),
-          method: 'POST',
-          headers: openAIHeaders(config, body.kind),
-          body,
-        };
-      }),
-      createDecodeProtocolResponseStage('openaiImagesEdits'),
-      sendHttpStage,
-    ],
-  }),
-
-  openaiAudioSpeech: compose({
-    name: `azure:${PROTOCOL_OPS.openaiAudioSpeech.slug}`,
-    spaces: [upstreamSpace, protocolOpSpaces.openaiAudioSpeech],
-    request: UPSTREAM_REQUEST,
-    response: OPERATION_RESPONSE,
-    stages: [
-      buildAzureHttpRequest('openaiAudioSpeech', ({ model, payload }, config) => ({
-        // Azure OpenAI v1 exposes POST /openai/v1/audio/speech directly with
-        // the deployment id in the JSON `model` field and supports both raw
-        // audio and `stream_format: 'sse'`.
-        // https://github.com/Azure/azure-rest-api-specs/blob/fd8d35ac5f44a6102549eaa3f9f2a2c3f74b130e/specification/ai-foundry/data-plane/Foundry/src/openai/audio/routes.generated.tsp#L13-L48
-        // https://github.com/Azure/azure-rest-api-specs/blob/fd8d35ac5f44a6102549eaa3f9f2a2c3f74b130e/specification/ai-foundry/data-plane/Foundry/src/openai/audio/routes.meta.tsp#L11-L147
-        url: azureOpenAiV1Url(config.endpoint, '/audio/speech'),
-        method: 'POST',
-        headers: openAIHeaders(config),
-        body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
-      })),
-      createDecodeProtocolResponseStage('openaiAudioSpeech'),
-      sendHttpStage,
-    ],
-  }),
-
-  openaiAudioTranscriptions: compose({
-    name: `azure:${PROTOCOL_OPS.openaiAudioTranscriptions.slug}`,
-    spaces: [upstreamSpace, protocolOpSpaces.openaiAudioTranscriptions],
-    request: UPSTREAM_REQUEST,
-    response: OPERATION_RESPONSE,
-    stages: [
-      buildAzureHttpRequest('openaiAudioTranscriptions', ({ model, payload }, config) => {
-        const body = serializeModelPathOpenAIAudioTranscriptionRequest(payload);
-        return {
-          url: azureDeploymentScopedOpenAIAudioTranscriptionUrl(config.endpoint, model.upstreamModelId),
-          method: 'POST',
-          headers: openAIHeaders(config, body.kind),
-          body,
-        };
-      }),
-      createDecodeProtocolResponseStage('openaiAudioTranscriptions'),
-      sendHttpStage,
-    ],
-  }),
-
-  decision: compose({
-    name: `azure:${PROTOCOL_OPS.decision.slug}`,
-    spaces: [upstreamSpace, protocolOpSpaces.decision],
-    request: UPSTREAM_REQUEST,
-    response: OPERATION_RESPONSE,
-    stages: [
-      buildAzureHttpRequest('decision', ({ model, payload }, config) => {
-        const decisionTarget = requireDecisionTarget(model);
-        const path = decisionTarget.path ?? DEFAULT_DECISION_PATHS[decisionTarget.protocol];
-        return {
-          url: joinBaseAndPath(azureResourceRootUrl(config.endpoint), path),
-          method: 'POST',
-          headers: openAIHeaders(config),
-          body: { kind: 'json', value: serializeDecisionRequest(decisionTarget.protocol, model.upstreamModelId, payload) },
-        };
-      }),
-      createDecodeProtocolResponseStage('decision'),
-      sendHttpStage,
-    ],
+  decision: composeAzureOpenAIPipeline('decision', ({ model, payload }, config) => {
+    const decisionTarget = requireDecisionTarget(model);
+    const path = decisionTarget.path ?? DEFAULT_DECISION_PATHS[decisionTarget.protocol];
+    return {
+      url: joinBaseAndPath(azureResourceRootUrl(config.endpoint), path),
+      method: 'POST',
+      headers: openAIHeaders(config),
+      body: { kind: 'json', value: serializeDecisionRequest(decisionTarget.protocol, model.upstreamModelId, payload) },
+    };
   }),
 } satisfies UpstreamPipelineMap;

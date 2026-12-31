@@ -7,7 +7,7 @@ import {
   vertexOpenAIChatCompletionsUrl,
 } from '../endpoints.ts';
 import { vertexAuthenticateRequestStage } from './stages/authenticate-request.ts';
-import { compose, type HttpHeaders } from '@floway-dev/pipeline';
+import { compose, type HttpHeaders, type Pipeline, type Result, type Space, type SpaceStep } from '@floway-dev/pipeline';
 import { serializeDecisionRequest } from '@floway-dev/translate/decision';
 import {
   attachAnthropicBetaHeaderStage,
@@ -22,9 +22,16 @@ import {
   UPSTREAM_REQUEST,
   upstreamSpace,
   type BuildHttpRequestInput,
+  type OperationError,
+  type OperationOk,
+  type OperationResponse,
   type OutboundHttpRequest,
   type ProtocolOp,
+  type ProtocolOpMap,
+  type UpstreamModel,
   type UpstreamPipelineMap,
+  type UpstreamServices,
+  type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 import { assertAnthropicPublisher, splitVertexModelId } from '@floway-dev/upstream-vertex-shared';
 
@@ -42,11 +49,8 @@ const openAIModelField = (upstreamModelId: string): string =>
   splitVertexModelId(upstreamModelId).publisher === undefined ? `google/${upstreamModelId}` : upstreamModelId;
 
 const stripModelField = (payload: object): Record<string, unknown> => {
-  const copy: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(payload)) {
-    if (key !== 'model') copy[key] = value;
-  }
-  return copy;
+  const { model: _model, ...rest } = payload as Record<string, unknown>;
+  return rest;
 };
 
 const buildVertexHttpRequest = <Op extends ProtocolOp>(
@@ -58,156 +62,146 @@ const buildVertexHttpRequest = <Op extends ProtocolOp>(
     build: input => build(input, parseVertexUpstreamSnapshot(input.upstream).config),
   });
 
+type ClosedVertexPipeline<Op extends ProtocolOp> = Pipeline<
+  { upstream: UpstreamSnapshot; model: UpstreamModel } & ProtocolOpMap[Op]['request'],
+  OperationResponse<Op>,
+  UpstreamServices
+>;
+
+type AnyOperationResult = Result<OperationOk<unknown>, OperationError<unknown>>;
+
+type ErasedOpSpace = Space<
+  { payload: unknown; anthropicBeta: readonly string[] },
+  { response: AnyOperationResult }
+>;
+
+type AnyOpStep = SpaceStep<
+  { payload: unknown; anthropicBeta: readonly string[] },
+  { response: AnyOperationResult },
+  UpstreamServices
+>;
+
+const opStep = (step: unknown): AnyOpStep => step as AnyOpStep;
+
+const composeVertexPipeline = <
+  Op extends Exclude<ProtocolOp, 'openaiResponses' | 'anthropicMessages' | 'anthropicMessagesCountTokens'>,
+>(
+  op: Op,
+  build: (input: BuildHttpRequestInput<Op>, config: VertexUpstreamConfig) => OutboundHttpRequest,
+): ClosedVertexPipeline<Op> =>
+  compose({
+    name: `vertex:${PROTOCOL_OPS[op].slug}`,
+    spaces: [upstreamSpace, protocolOpSpaces[op] as unknown as ErasedOpSpace],
+    request: UPSTREAM_REQUEST,
+    response: OPERATION_RESPONSE,
+    stages: [
+      opStep(buildVertexHttpRequest(op, build)),
+      vertexAuthenticateRequestStage,
+      opStep(createDecodeProtocolResponseStage(op)),
+      sendHttpStage,
+    ],
+  }) as unknown as ClosedVertexPipeline<Op>;
+
+const composeVertexAnthropicPipeline = <Op extends 'anthropicMessages' | 'anthropicMessagesCountTokens'>(
+  op: Op,
+  build: (input: BuildHttpRequestInput<Op>, config: VertexUpstreamConfig) => OutboundHttpRequest,
+): ClosedVertexPipeline<Op> =>
+  compose({
+    name: `vertex:${PROTOCOL_OPS[op].slug}`,
+    spaces: [upstreamSpace, protocolOpSpaces[op] as unknown as ErasedOpSpace],
+    request: UPSTREAM_ANTHROPIC_REQUEST,
+    response: OPERATION_RESPONSE,
+    stages: [
+      opStep(buildVertexHttpRequest(op, build)),
+      attachAnthropicBetaHeaderStage,
+      vertexAuthenticateRequestStage,
+      opStep(createDecodeProtocolResponseStage(op)),
+      sendHttpStage,
+    ],
+  }) as unknown as ClosedVertexPipeline<Op>;
+
 export const vertexPipelines = {
-  openaiChatCompletions: compose({
-    name: `vertex:${PROTOCOL_OPS.openaiChatCompletions.slug}`,
-    spaces: [upstreamSpace, protocolOpSpaces.openaiChatCompletions],
-    request: UPSTREAM_REQUEST,
-    response: OPERATION_RESPONSE,
-    stages: [
-      buildVertexHttpRequest('openaiChatCompletions', ({ model, payload }, config) => ({
-        method: 'POST',
-        url: vertexOpenAIChatCompletionsUrl(config),
-        headers: JSON_HEADERS,
-        body: {
-          kind: 'json',
-          value: {
-            ...payload,
-            stream: true,
-            model: openAIModelField(model.upstreamModelId),
-          },
+  openaiChatCompletions: composeVertexPipeline('openaiChatCompletions', ({ model, payload }, config) => ({
+    method: 'POST',
+    url: vertexOpenAIChatCompletionsUrl(config),
+    headers: JSON_HEADERS,
+    body: {
+      kind: 'json',
+      value: {
+        ...payload,
+        stream: true,
+        model: openAIModelField(model.upstreamModelId),
+      },
+    },
+  })),
+
+  anthropicMessages: composeVertexAnthropicPipeline('anthropicMessages', ({ model, payload }, config) => {
+    const modelId = assertAnthropicPublisher(model.upstreamModelId);
+    return {
+      method: 'POST',
+      url: vertexAnthropicMessagesUrl(config, modelId),
+      headers: JSON_HEADERS,
+      body: {
+        kind: 'json',
+        value: {
+          ...stripModelField(payload),
+          anthropic_version: VERTEX_ANTHROPIC_VERSION,
+          stream: true,
         },
-      })),
-      vertexAuthenticateRequestStage,
-      createDecodeProtocolResponseStage('openaiChatCompletions'),
-      sendHttpStage,
-    ],
+      },
+    };
   }),
 
-  anthropicMessages: compose({
-    name: `vertex:${PROTOCOL_OPS.anthropicMessages.slug}`,
-    spaces: [upstreamSpace, protocolOpSpaces.anthropicMessages],
-    request: UPSTREAM_ANTHROPIC_REQUEST,
-    response: OPERATION_RESPONSE,
-    stages: [
-      buildVertexHttpRequest('anthropicMessages', ({ model, payload }, config) => {
-        const modelId = assertAnthropicPublisher(model.upstreamModelId);
-        return {
-          method: 'POST',
-          url: vertexAnthropicMessagesUrl(config, modelId),
-          headers: JSON_HEADERS,
-          body: {
-            kind: 'json',
-            value: {
-              ...stripModelField(payload),
-              anthropic_version: VERTEX_ANTHROPIC_VERSION,
-              stream: true,
-            },
-          },
-        };
-      }),
-      attachAnthropicBetaHeaderStage,
-      vertexAuthenticateRequestStage,
-      createDecodeProtocolResponseStage('anthropicMessages'),
-      sendHttpStage,
-    ],
+  anthropicMessagesCountTokens: composeVertexAnthropicPipeline('anthropicMessagesCountTokens', ({ model, payload }, config) => {
+    const modelId = assertAnthropicPublisher(model.upstreamModelId);
+    return {
+      method: 'POST',
+      url: vertexAnthropicCountTokensUrl(config),
+      headers: JSON_HEADERS,
+      body: {
+        kind: 'json',
+        value: {
+          ...payload,
+          anthropic_version: VERTEX_ANTHROPIC_VERSION,
+          model: modelId,
+        },
+      },
+    };
   }),
 
-  anthropicMessagesCountTokens: compose({
-    name: `vertex:${PROTOCOL_OPS.anthropicMessagesCountTokens.slug}`,
-    spaces: [upstreamSpace, protocolOpSpaces.anthropicMessagesCountTokens],
-    request: UPSTREAM_ANTHROPIC_REQUEST,
-    response: OPERATION_RESPONSE,
-    stages: [
-      buildVertexHttpRequest('anthropicMessagesCountTokens', ({ model, payload }, config) => {
-        const modelId = assertAnthropicPublisher(model.upstreamModelId);
-        return {
-          method: 'POST',
-          url: vertexAnthropicCountTokensUrl(config),
-          headers: JSON_HEADERS,
-          body: {
-            kind: 'json',
-            value: {
-              ...payload,
-              anthropic_version: VERTEX_ANTHROPIC_VERSION,
-              model: modelId,
-            },
-          },
-        };
-      }),
-      attachAnthropicBetaHeaderStage,
-      vertexAuthenticateRequestStage,
-      createDecodeProtocolResponseStage('anthropicMessagesCountTokens'),
-      sendHttpStage,
-    ],
+  geminiGenerateContent: composeVertexPipeline('geminiGenerateContent', ({ model, payload }, config) => ({
+    method: 'POST',
+    url: vertexGeminiUrl(config, model.upstreamModelId, 'streamGenerateContent'),
+    headers: JSON_HEADERS,
+    body: { kind: 'json', value: payload },
+  })),
+
+  geminiGenerateContentCountTokens: composeVertexPipeline('geminiGenerateContentCountTokens', ({ model, payload }, config) => {
+    const { contents, systemInstruction, tools, generationConfig } = payload;
+    // Vertex countTokens takes the counted fields at its top level and
+    // rejects the rest of a generate request, unlike the Gemini API's
+    // `generateContentRequest` envelope.
+    // https://docs.cloud.google.com/vertex-ai/docs/reference/rest/v1/projects.locations.publishers.models/countTokens
+    return {
+      method: 'POST',
+      url: vertexGeminiUrl(config, model.upstreamModelId, 'countTokens'),
+      headers: JSON_HEADERS,
+      body: {
+        kind: 'json',
+        value: {
+          contents,
+          ...(systemInstruction !== undefined ? { systemInstruction } : {}),
+          ...(tools !== undefined ? { tools } : {}),
+          ...(generationConfig !== undefined ? { generationConfig } : {}),
+        },
+      },
+    };
   }),
 
-  geminiGenerateContent: compose({
-    name: `vertex:${PROTOCOL_OPS.geminiGenerateContent.slug}`,
-    spaces: [upstreamSpace, protocolOpSpaces.geminiGenerateContent],
-    request: UPSTREAM_REQUEST,
-    response: OPERATION_RESPONSE,
-    stages: [
-      buildVertexHttpRequest('geminiGenerateContent', ({ model, payload }, config) => ({
-        method: 'POST',
-        url: vertexGeminiUrl(config, model.upstreamModelId, 'streamGenerateContent'),
-        headers: JSON_HEADERS,
-        body: { kind: 'json', value: payload },
-      })),
-      vertexAuthenticateRequestStage,
-      createDecodeProtocolResponseStage('geminiGenerateContent'),
-      sendHttpStage,
-    ],
-  }),
-
-  geminiGenerateContentCountTokens: compose({
-    name: `vertex:${PROTOCOL_OPS.geminiGenerateContentCountTokens.slug}`,
-    spaces: [upstreamSpace, protocolOpSpaces.geminiGenerateContentCountTokens],
-    request: UPSTREAM_REQUEST,
-    response: OPERATION_RESPONSE,
-    stages: [
-      buildVertexHttpRequest('geminiGenerateContentCountTokens', ({ model, payload }, config) => {
-        const { contents, systemInstruction, tools, generationConfig } = payload;
-        // Vertex countTokens takes the counted fields at its top level and
-        // rejects the rest of a generate request, unlike the Gemini API's
-        // `generateContentRequest` envelope.
-        // https://docs.cloud.google.com/vertex-ai/docs/reference/rest/v1/projects.locations.publishers.models/countTokens
-        return {
-          method: 'POST',
-          url: vertexGeminiUrl(config, model.upstreamModelId, 'countTokens'),
-          headers: JSON_HEADERS,
-          body: {
-            kind: 'json',
-            value: {
-              contents,
-              ...(systemInstruction !== undefined ? { systemInstruction } : {}),
-              ...(tools !== undefined ? { tools } : {}),
-              ...(generationConfig !== undefined ? { generationConfig } : {}),
-            },
-          },
-        };
-      }),
-      vertexAuthenticateRequestStage,
-      createDecodeProtocolResponseStage('geminiGenerateContentCountTokens'),
-      sendHttpStage,
-    ],
-  }),
-
-  decision: compose({
-    name: `vertex:${PROTOCOL_OPS.decision.slug}`,
-    spaces: [upstreamSpace, protocolOpSpaces.decision],
-    request: UPSTREAM_REQUEST,
-    response: OPERATION_RESPONSE,
-    stages: [
-      buildVertexHttpRequest('decision', ({ model, payload }, config) => ({
-        method: 'POST',
-        url: vertexDecisionsUrl(config),
-        headers: JSON_HEADERS,
-        body: { kind: 'json', value: serializeDecisionRequest(requireDecisionTarget(model).protocol, model.upstreamModelId, payload) },
-      })),
-      vertexAuthenticateRequestStage,
-      createDecodeProtocolResponseStage('decision'),
-      sendHttpStage,
-    ],
-  }),
+  decision: composeVertexPipeline('decision', ({ model, payload }, config) => ({
+    method: 'POST',
+    url: vertexDecisionsUrl(config),
+    headers: JSON_HEADERS,
+    body: { kind: 'json', value: serializeDecisionRequest(requireDecisionTarget(model).protocol, model.upstreamModelId, payload) },
+  })),
 } satisfies UpstreamPipelineMap;

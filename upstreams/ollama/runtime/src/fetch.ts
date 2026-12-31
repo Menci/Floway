@@ -1,9 +1,9 @@
 // HTTP transport for Ollama catalog and account/usage probe endpoints
 // (ollama.com or a self-hosted daemon; API key optional for the latter).
 
-import type { OllamaUpstreamConfig } from './config.ts';
+import { assertOllamaUpstreamRecord, type OllamaUpstreamConfig } from './config.ts';
 import type { Fetcher, FetchInit } from '@floway-dev/http';
-import { joinBaseAndPath } from '@floway-dev/upstream';
+import { joinBaseAndPath, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
 
 const ollamaFetchInternal = async (
   config: OllamaUpstreamConfig,
@@ -35,3 +35,38 @@ export const ollamaFetchBalance = (config: OllamaUpstreamConfig, init: FetchInit
 // the endpoint answers 405 to GET. See account-probe.ts for the body's shape.
 export const ollamaFetchMe = (config: OllamaUpstreamConfig, init: FetchInit, fetcher: Fetcher): Promise<Response> =>
   ollamaFetchInternal(config, '/api/me', init, fetcher);
+
+export const readOllamaJsonObject = async (response: Response, path: string): Promise<Record<string, unknown>> => {
+  const rawText = await response.text();
+  if (!response.ok) {
+    throw new Error(`Ollama ${path} returned ${response.status}: ${rawText.trim().slice(0, 256)}`);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch (cause) {
+    throw new Error(`Ollama ${path} returned a non-JSON body (${response.status})`, { cause });
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new Error(`Ollama ${path} returned a non-object body (${response.status})`);
+  }
+  return parsed as Record<string, unknown>;
+};
+
+export const resolveOllamaPersistVersion = async (
+  upstreamId: string,
+  config: OllamaUpstreamConfig,
+  repo: UpstreamRuntimeRepo,
+  expectedVersion?: number,
+): Promise<number | null> => {
+  if (upstreamId === '') return null;
+  if (expectedVersion !== undefined) return expectedVersion;
+  const saved = await repo.upstreams.getById(upstreamId);
+  if (saved === null) return null;
+  const savedConfig = assertOllamaUpstreamRecord(saved).config;
+  return savedConfig.baseUrl === config.baseUrl
+    && savedConfig.apiKey === config.apiKey
+    && savedConfig.cloudUsage === config.cloudUsage
+    ? saved.version
+    : null;
+};

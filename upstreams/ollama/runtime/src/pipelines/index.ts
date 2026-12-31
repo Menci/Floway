@@ -1,7 +1,7 @@
 import { parseOllamaConfigFromSnapshot, type OllamaUpstreamConfig } from '../config.ts';
 import { ollamaArmProbesStage } from './stages/arm-probes.ts';
 import type { TextValue } from '@floway-dev/json-shared';
-import { compose, secret, type HttpHeaderEntry, type HttpHeaders } from '@floway-dev/pipeline';
+import { compose, secret, type HttpHeaderEntry, type HttpHeaders, type Pipeline, type Result, type Space, type SpaceStep } from '@floway-dev/pipeline';
 import type { HttpRequestBody } from '@floway-dev/protocols/common';
 import { DEFAULT_DECISION_PATHS } from '@floway-dev/protocols/decision';
 import { serializeModelFieldOpenAIAudioTranscriptionRequest } from '@floway-dev/protocols/openai-audio';
@@ -24,9 +24,16 @@ import {
   UPSTREAM_REQUEST,
   upstreamSpace,
   type BuildHttpRequestInput,
+  type OperationError,
+  type OperationOk,
+  type OperationResponse,
   type OutboundHttpRequest,
   type ProtocolOp,
+  type ProtocolOpMap,
+  type UpstreamModel,
   type UpstreamPipelineMap,
+  type UpstreamServices,
+  type UpstreamSnapshot,
 } from '@floway-dev/upstream';
 
 const ollamaHeaders = (
@@ -69,24 +76,80 @@ const buildOllamaHttpRequest = <Op extends ProtocolOp>(
     build: input => build(input, parseOllamaConfigFromSnapshot(input.upstream)),
   });
 
-export const ollamaPipelines = {
-  openaiChatCompletions: compose({
-    name: `ollama:${PROTOCOL_OPS.openaiChatCompletions.slug}`,
-    spaces: [upstreamSpace, protocolOpSpaces.openaiChatCompletions],
+type ClosedOllamaPipeline<Op extends ProtocolOp> = Pipeline<
+  { upstream: UpstreamSnapshot; model: UpstreamModel } & ProtocolOpMap[Op]['request'],
+  OperationResponse<Op>,
+  UpstreamServices
+>;
+
+type AnyOperationResult = Result<OperationOk<unknown>, OperationError<unknown>>;
+
+type ErasedOpSpace = Space<
+  { payload: unknown; anthropicBeta: readonly string[] },
+  { response: AnyOperationResult }
+>;
+
+type AnyOpStep = SpaceStep<
+  { payload: unknown; anthropicBeta: readonly string[] },
+  { response: AnyOperationResult },
+  UpstreamServices
+>;
+
+const opStep = (step: unknown): AnyOpStep => step as AnyOpStep;
+
+const composeOllamaPipeline = <
+  Op extends Exclude<ProtocolOp, 'openaiResponses' | 'anthropicMessages' | 'anthropicMessagesCountTokens'>,
+>(
+  op: Op,
+  build: (input: BuildHttpRequestInput<Op>, config: OllamaUpstreamConfig) => OutboundHttpRequest,
+): ClosedOllamaPipeline<Op> =>
+  compose({
+    name: `ollama:${PROTOCOL_OPS[op].slug}`,
+    spaces: [upstreamSpace, protocolOpSpaces[op] as unknown as ErasedOpSpace],
     request: UPSTREAM_REQUEST,
     response: OPERATION_RESPONSE,
     stages: [
-      buildOllamaHttpRequest('openaiChatCompletions', ({ model, payload }, config) => ({
-        url: joinBaseAndPath(config.baseUrl, '/v1/chat/completions'),
-        method: 'POST',
-        headers: ollamaHeaders(config),
-        body: { kind: 'json', value: { ...renameOutputCap(payload), stream: true, model: model.upstreamModelId } },
-      })),
+      opStep(buildOllamaHttpRequest(op, build)),
       ollamaArmProbesStage,
-      createDecodeProtocolResponseStage('openaiChatCompletions'),
+      opStep(createDecodeProtocolResponseStage(op)),
       sendHttpStage,
     ],
-  }),
+  }) as unknown as ClosedOllamaPipeline<Op>;
+
+const composeOllamaAnthropicPipeline = <Op extends 'anthropicMessages' | 'anthropicMessagesCountTokens'>(
+  op: Op,
+  path: string,
+  armProbes: boolean,
+): ClosedOllamaPipeline<Op> =>
+  compose({
+    name: `ollama:${PROTOCOL_OPS[op].slug}`,
+    spaces: [upstreamSpace, protocolOpSpaces[op] as unknown as ErasedOpSpace],
+    request: UPSTREAM_ANTHROPIC_REQUEST,
+    response: OPERATION_RESPONSE,
+    stages: [
+      opStep(buildOllamaHttpRequest(op, ({ model, payload }, config) => ({
+        url: joinBaseAndPath(config.baseUrl, path),
+        method: 'POST',
+        headers: ollamaHeaders(config),
+        body: {
+          kind: 'json',
+          value: { ...payload, ...(armProbes ? { stream: true } : {}), model: model.upstreamModelId },
+        },
+      }))),
+      attachAnthropicBetaHeaderStage,
+      ...(armProbes ? [ollamaArmProbesStage] : []),
+      opStep(createDecodeProtocolResponseStage(op)),
+      sendHttpStage,
+    ],
+  }) as unknown as ClosedOllamaPipeline<Op>;
+
+export const ollamaPipelines = {
+  openaiChatCompletions: composeOllamaPipeline('openaiChatCompletions', ({ model, payload }, config) => ({
+    url: joinBaseAndPath(config.baseUrl, '/v1/chat/completions'),
+    method: 'POST',
+    headers: ollamaHeaders(config),
+    body: { kind: 'json', value: { ...renameOutputCap(payload), stream: true, model: model.upstreamModelId } },
+  })),
 
   openaiResponses: compose({
     name: `ollama:${PROTOCOL_OPS.openaiResponses.slug}`,
@@ -114,147 +177,59 @@ export const ollamaPipelines = {
     ],
   }),
 
-  anthropicMessages: compose({
-    name: `ollama:${PROTOCOL_OPS.anthropicMessages.slug}`,
-    spaces: [upstreamSpace, protocolOpSpaces.anthropicMessages],
-    request: UPSTREAM_ANTHROPIC_REQUEST,
-    response: OPERATION_RESPONSE,
-    stages: [
-      buildOllamaHttpRequest('anthropicMessages', ({ model, payload }, config) => ({
-        url: joinBaseAndPath(config.baseUrl, '/v1/messages'),
-        method: 'POST',
-        headers: ollamaHeaders(config),
-        body: { kind: 'json', value: { ...payload, stream: true, model: model.upstreamModelId } },
-      })),
-      attachAnthropicBetaHeaderStage,
-      ollamaArmProbesStage,
-      createDecodeProtocolResponseStage('anthropicMessages'),
-      sendHttpStage,
-    ],
-  }),
+  anthropicMessages: composeOllamaAnthropicPipeline('anthropicMessages', '/v1/messages', true),
 
   // Token counting leaves usage windows and account quota untouched, so its
   // pipeline omits active probe arming.
-  anthropicMessagesCountTokens: compose({
-    name: `ollama:${PROTOCOL_OPS.anthropicMessagesCountTokens.slug}`,
-    spaces: [upstreamSpace, protocolOpSpaces.anthropicMessagesCountTokens],
-    request: UPSTREAM_ANTHROPIC_REQUEST,
-    response: OPERATION_RESPONSE,
-    stages: [
-      buildOllamaHttpRequest('anthropicMessagesCountTokens', ({ model, payload }, config) => ({
-        url: joinBaseAndPath(config.baseUrl, '/v1/messages/count_tokens'),
-        method: 'POST',
-        headers: ollamaHeaders(config),
-        body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
-      })),
-      attachAnthropicBetaHeaderStage,
-      createDecodeProtocolResponseStage('anthropicMessagesCountTokens'),
-      sendHttpStage,
-    ],
-  }),
+  anthropicMessagesCountTokens: composeOllamaAnthropicPipeline('anthropicMessagesCountTokens', '/v1/messages/count_tokens', false),
 
-  openaiCompletions: compose({
-    name: `ollama:${PROTOCOL_OPS.openaiCompletions.slug}`,
-    spaces: [upstreamSpace, protocolOpSpaces.openaiCompletions],
-    request: UPSTREAM_REQUEST,
-    response: OPERATION_RESPONSE,
-    stages: [
-      buildOllamaHttpRequest('openaiCompletions', ({ model, payload }, config) => ({
-        url: joinBaseAndPath(config.baseUrl, '/v1/completions'),
-        method: 'POST',
-        headers: ollamaHeaders(config),
-        body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
-      })),
-      ollamaArmProbesStage,
-      createDecodeProtocolResponseStage('openaiCompletions'),
-      sendHttpStage,
-    ],
-  }),
+  openaiCompletions: composeOllamaPipeline('openaiCompletions', ({ model, payload }, config) => ({
+    url: joinBaseAndPath(config.baseUrl, '/v1/completions'),
+    method: 'POST',
+    headers: ollamaHeaders(config),
+    body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
+  })),
 
-  openaiEmbeddings: compose({
-    name: `ollama:${PROTOCOL_OPS.openaiEmbeddings.slug}`,
-    spaces: [upstreamSpace, protocolOpSpaces.openaiEmbeddings],
-    request: UPSTREAM_REQUEST,
-    response: OPERATION_RESPONSE,
-    stages: [
-      buildOllamaHttpRequest('openaiEmbeddings', ({ model, payload }, config) => ({
-        url: joinBaseAndPath(config.baseUrl, '/v1/embeddings'),
-        method: 'POST',
-        headers: ollamaHeaders(config),
-        body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
-      })),
-      ollamaArmProbesStage,
-      createDecodeProtocolResponseStage('openaiEmbeddings'),
-      sendHttpStage,
-    ],
-  }),
+  openaiEmbeddings: composeOllamaPipeline('openaiEmbeddings', ({ model, payload }, config) => ({
+    url: joinBaseAndPath(config.baseUrl, '/v1/embeddings'),
+    method: 'POST',
+    headers: ollamaHeaders(config),
+    body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
+  })),
 
   // Stock Ollama mounts POST /v1/audio/speech for models declaring
   // `model.CapabilitySpeech`, streaming audio bytes directly.
   // https://github.com/ollama/ollama/blob/16d307bab08134bb7c56d7b13aee7c225b4172b7/server/routes.go#L2518-L2521
   // https://github.com/ollama/ollama/blob/16d307bab08134bb7c56d7b13aee7c225b4172b7/server/speech.go#L27-L120
-  openaiAudioSpeech: compose({
-    name: `ollama:${PROTOCOL_OPS.openaiAudioSpeech.slug}`,
-    spaces: [upstreamSpace, protocolOpSpaces.openaiAudioSpeech],
-    request: UPSTREAM_REQUEST,
-    response: OPERATION_RESPONSE,
-    stages: [
-      buildOllamaHttpRequest('openaiAudioSpeech', ({ model, payload }, config) => ({
-        url: joinBaseAndPath(config.baseUrl, '/v1/audio/speech'),
-        method: 'POST',
-        headers: ollamaHeaders(config),
-        body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
-      })),
-      ollamaArmProbesStage,
-      createDecodeProtocolResponseStage('openaiAudioSpeech'),
-      sendHttpStage,
-    ],
-  }),
+  openaiAudioSpeech: composeOllamaPipeline('openaiAudioSpeech', ({ model, payload }, config) => ({
+    url: joinBaseAndPath(config.baseUrl, '/v1/audio/speech'),
+    method: 'POST',
+    headers: ollamaHeaders(config),
+    body: { kind: 'json', value: { ...payload, model: model.upstreamModelId } },
+  })),
 
   // Stock Ollama mounts this OpenAI-compatible route, parses its multipart body,
   // and adapts the audio into an internal chat request.
   // https://github.com/ollama/ollama/blob/573386c35eac76124ffce571f4b0fefa0a7fe13c/server/routes.go#L1916-L1922
   // https://github.com/ollama/ollama/blob/573386c35eac76124ffce571f4b0fefa0a7fe13c/middleware/openai.go#L682-L789
-  openaiAudioTranscriptions: compose({
-    name: `ollama:${PROTOCOL_OPS.openaiAudioTranscriptions.slug}`,
-    spaces: [upstreamSpace, protocolOpSpaces.openaiAudioTranscriptions],
-    request: UPSTREAM_REQUEST,
-    response: OPERATION_RESPONSE,
-    stages: [
-      buildOllamaHttpRequest('openaiAudioTranscriptions', ({ model, payload }, config) => {
-        const body = serializeModelFieldOpenAIAudioTranscriptionRequest(payload, model.upstreamModelId);
-        return {
-          url: joinBaseAndPath(config.baseUrl, '/v1/audio/transcriptions'),
-          method: 'POST',
-          headers: ollamaHeaders(config, body.kind),
-          body,
-        };
-      }),
-      ollamaArmProbesStage,
-      createDecodeProtocolResponseStage('openaiAudioTranscriptions'),
-      sendHttpStage,
-    ],
+  openaiAudioTranscriptions: composeOllamaPipeline('openaiAudioTranscriptions', ({ model, payload }, config) => {
+    const body = serializeModelFieldOpenAIAudioTranscriptionRequest(payload, model.upstreamModelId);
+    return {
+      url: joinBaseAndPath(config.baseUrl, '/v1/audio/transcriptions'),
+      method: 'POST',
+      headers: ollamaHeaders(config, body.kind),
+      body,
+    };
   }),
 
-  decision: compose({
-    name: `ollama:${PROTOCOL_OPS.decision.slug}`,
-    spaces: [upstreamSpace, protocolOpSpaces.decision],
-    request: UPSTREAM_REQUEST,
-    response: OPERATION_RESPONSE,
-    stages: [
-      buildOllamaHttpRequest('decision', ({ model, payload }, config) => {
-        const decisionTarget = requireDecisionTarget(model);
-        const path = decisionTarget.path ?? DEFAULT_DECISION_PATHS[decisionTarget.protocol];
-        return {
-          url: joinBaseAndPath(config.baseUrl, path),
-          method: 'POST',
-          headers: ollamaHeaders(config),
-          body: { kind: 'json', value: serializeDecisionRequest(decisionTarget.protocol, model.upstreamModelId, payload) },
-        };
-      }),
-      ollamaArmProbesStage,
-      createDecodeProtocolResponseStage('decision'),
-      sendHttpStage,
-    ],
+  decision: composeOllamaPipeline('decision', ({ model, payload }, config) => {
+    const decisionTarget = requireDecisionTarget(model);
+    const path = decisionTarget.path ?? DEFAULT_DECISION_PATHS[decisionTarget.protocol];
+    return {
+      url: joinBaseAndPath(config.baseUrl, path),
+      method: 'POST',
+      headers: ollamaHeaders(config),
+      body: { kind: 'json', value: serializeDecisionRequest(decisionTarget.protocol, model.upstreamModelId, payload) },
+    };
   }),
 } satisfies UpstreamPipelineMap;
