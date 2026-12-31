@@ -78,51 +78,36 @@ export const DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS: BudgetToEffortThresholds = Obj
   highMax: 32768,
 });
 
+const optionGroup = <Group extends UpstreamOptionGroupId>(group: Group) => {
+  const choice = <const Values extends readonly [string, ...string[]]>(...values: Values) =>
+    ({ kind: 'enum', values, group }) as const;
+  return {
+    flag: () => ({ kind: 'boolean', group }) as const,
+    choice,
+    nativeOrShim: () => choice('native', 'shim'),
+  };
+};
+
+const general = optionGroup('general');
+const messages = optionGroup('messagesAndTools');
+const chat = optionGroup('openaiChatCompletions');
+const responses = optionGroup('openaiResponses');
+const anthropic = optionGroup('anthropicMessages');
+const gemini = optionGroup('geminiGenerateContent');
+
 export const UPSTREAM_OPTION_SPECS = {
   // General
-  usageCachedTokensAccounting: {
-    kind: 'enum',
-    values: ['auto', 'exclusive'] as const,
-    group: 'general',
-  },
-  usageReasoningTokensAccounting: {
-    kind: 'enum',
-    values: ['auto', 'inclusive', 'exclusive'] as const,
-    group: 'general',
-  },
-  stripPromptCacheKey: {
-    kind: 'boolean',
-    group: 'general',
-  },
-  forceBreakPrefixCache: {
-    kind: 'boolean',
-    group: 'general',
-  },
-  onClientDisconnect: {
-    kind: 'enum',
-    values: ['cancel', 'complete'] as const,
-    group: 'general',
-  },
+  usageCachedTokensAccounting: general.choice('auto', 'exclusive'),
+  usageReasoningTokensAccounting: general.choice('auto', 'inclusive', 'exclusive'),
+  stripPromptCacheKey: general.flag(),
+  forceBreakPrefixCache: general.flag(),
+  onClientDisconnect: general.choice('cancel', 'complete'),
 
   // Messages & Tools
-  instructionRole: {
-    kind: 'enum',
-    values: ['preserve', 'system', 'developer', 'user'] as const,
-    group: 'messagesAndTools',
-  },
-  inlineSystem: {
-    kind: 'enum',
-    values: ['keep', 'rewrite-disallowed', 'rewrite-all'] as const,
-    group: 'messagesAndTools',
-  },
-  mergeConsecutiveSameRole: {
-    kind: 'boolean',
-    group: 'messagesAndTools',
-  },
-  emptyToolsToolChoiceNone: {
-    kind: 'boolean',
-    group: 'messagesAndTools',
-  },
+  instructionRole: messages.choice('preserve', 'system', 'developer', 'user'),
+  inlineSystem: messages.choice('keep', 'rewrite-disallowed', 'rewrite-all'),
+  mergeConsecutiveSameRole: messages.flag(),
+  emptyToolsToolChoiceNone: messages.flag(),
   minMaxTokens: {
     kind: 'number',
     integer: true,
@@ -138,101 +123,27 @@ export const UPSTREAM_OPTION_SPECS = {
   },
 
   // OpenAI Chat Completions
-  openaiChatCompletionsTargetProtocol: {
-    kind: 'enum',
-    values: ['auto', 'anthropicMessages', 'openaiResponses', 'geminiGenerateContent'] as const,
-    group: 'openaiChatCompletions',
-  },
-  openaiChatCompletionsMaxTokensParam: {
-    kind: 'enum',
-    values: ['max_completion_tokens', 'max_tokens'] as const,
-    group: 'openaiChatCompletions',
-  },
-  openaiChatCompletionsDisableThinkingStyle: {
-    kind: 'enum',
-    values: ['effort-none', 'deepseek-thinking-disabled', 'qwen-enable-thinking-false'] as const,
-    group: 'openaiChatCompletions',
-  },
-  openaiChatCompletionsContinuousUsageStats: {
-    kind: 'boolean',
-    group: 'openaiChatCompletions',
-  },
-  openaiChatCompletionsJsonSchemaFallback: {
-    kind: 'enum',
-    values: ['native', 'downgrade-json-object'] as const,
-    group: 'openaiChatCompletions',
-  },
-  openaiChatCompletionsStrictFieldWhitelist: {
-    kind: 'enum',
-    values: ['none', 'mistral'] as const,
-    group: 'openaiChatCompletions',
-  },
-  openaiChatCompletionsToolResultMedia: {
-    kind: 'enum',
-    values: ['hoist-to-user', 'inline'] as const,
-    group: 'openaiChatCompletions',
-  },
-  openaiChatCompletionsCustomTools: {
-    kind: 'enum',
-    values: ['native', 'shim'] as const,
-    group: 'openaiChatCompletions',
-  },
+  openaiChatCompletionsTargetProtocol: chat.choice('auto', 'anthropicMessages', 'openaiResponses', 'geminiGenerateContent'),
+  openaiChatCompletionsMaxTokensParam: chat.choice('max_completion_tokens', 'max_tokens'),
+  openaiChatCompletionsDisableThinkingStyle: chat.choice('effort-none', 'deepseek-thinking-disabled', 'qwen-enable-thinking-false'),
+  openaiChatCompletionsContinuousUsageStats: chat.flag(),
+  openaiChatCompletionsJsonSchemaFallback: chat.choice('native', 'downgrade-json-object'),
+  openaiChatCompletionsStrictFieldWhitelist: chat.choice('none', 'mistral'),
+  openaiChatCompletionsToolResultMedia: chat.choice('hoist-to-user', 'inline'),
+  openaiChatCompletionsCustomTools: chat.nativeOrShim(),
 
   // OpenAI Responses
-  openaiResponsesTargetProtocol: {
-    kind: 'enum',
-    values: ['auto', 'anthropicMessages', 'openaiChatCompletions', 'geminiGenerateContent'] as const,
-    group: 'openaiResponses',
-  },
-  openaiResponsesDisableThinkingStyle: {
-    kind: 'enum',
-    values: ['effort-none', 'enable-thinking-false'] as const,
-    group: 'openaiResponses',
-  },
-  openaiResponsesCompaction: {
-    kind: 'enum',
-    values: ['native', 'native-decrypt', 'shim'] as const,
-    group: 'openaiResponses',
-  },
-  openaiResponsesWebSearch: {
-    kind: 'enum',
-    values: ['native', 'shim'] as const,
-    group: 'openaiResponses',
-  },
-  openaiResponsesImageGeneration: {
-    kind: 'enum',
-    values: ['native', 'shim'] as const,
-    group: 'openaiResponses',
-  },
-  openaiResponsesCollaboration: {
-    kind: 'enum',
-    values: ['native', 'shim'] as const,
-    group: 'openaiResponses',
-  },
-  openaiResponsesCustomTools: {
-    kind: 'enum',
-    values: ['native', 'shim'] as const,
-    group: 'openaiResponses',
-  },
-  openaiResponsesAgentMessages: {
-    kind: 'enum',
-    values: ['native', 'shim'] as const,
-    group: 'openaiResponses',
-  },
-  openaiResponsesStandaloneToolOutput: {
-    kind: 'enum',
-    values: ['native', 'shim'] as const,
-    group: 'openaiResponses',
-  },
-  openaiResponsesNullUnresolvedFunctionCallNamespace: {
-    kind: 'boolean',
-    group: 'openaiResponses',
-  },
-  openaiResponsesStore: {
-    kind: 'enum',
-    values: ['preserve', 'force-false'] as const,
-    group: 'openaiResponses',
-  },
+  openaiResponsesTargetProtocol: responses.choice('auto', 'anthropicMessages', 'openaiChatCompletions', 'geminiGenerateContent'),
+  openaiResponsesDisableThinkingStyle: responses.choice('effort-none', 'enable-thinking-false'),
+  openaiResponsesCompaction: responses.choice('native', 'native-decrypt', 'shim'),
+  openaiResponsesWebSearch: responses.nativeOrShim(),
+  openaiResponsesImageGeneration: responses.nativeOrShim(),
+  openaiResponsesCollaboration: responses.nativeOrShim(),
+  openaiResponsesCustomTools: responses.nativeOrShim(),
+  openaiResponsesAgentMessages: responses.nativeOrShim(),
+  openaiResponsesStandaloneToolOutput: responses.nativeOrShim(),
+  openaiResponsesNullUnresolvedFunctionCallNamespace: responses.flag(),
+  openaiResponsesStore: responses.choice('preserve', 'force-false'),
   openaiResponsesPersistentEffort: {
     kind: 'presetOrString',
     presets: ['off', 'default', 'highest'] as const,
@@ -241,25 +152,10 @@ export const UPSTREAM_OPTION_SPECS = {
   },
 
   // Anthropic Messages
-  anthropicMessagesTargetProtocol: {
-    kind: 'enum',
-    values: ['auto', 'openaiResponses', 'openaiChatCompletions', 'geminiGenerateContent'] as const,
-    group: 'anthropicMessages',
-  },
-  anthropicMessagesWebSearch: {
-    kind: 'enum',
-    values: ['native', 'shim'] as const,
-    group: 'anthropicMessages',
-  },
-  anthropicMessagesSafeguards: {
-    kind: 'enum',
-    values: ['native', 'shim'] as const,
-    group: 'anthropicMessages',
-  },
-  anthropicMessagesStripBillingAttribution: {
-    kind: 'boolean',
-    group: 'anthropicMessages',
-  },
+  anthropicMessagesTargetProtocol: anthropic.choice('auto', 'openaiResponses', 'openaiChatCompletions', 'geminiGenerateContent'),
+  anthropicMessagesWebSearch: anthropic.nativeOrShim(),
+  anthropicMessagesSafeguards: anthropic.nativeOrShim(),
+  anthropicMessagesStripBillingAttribution: anthropic.flag(),
   anthropicMessagesFallbackMaxTokens: {
     kind: 'presetOrString',
     presets: ['auto'] as const,
@@ -268,26 +164,10 @@ export const UPSTREAM_OPTION_SPECS = {
   },
 
   // Gemini GenerateContent
-  geminiGenerateContentTargetProtocol: {
-    kind: 'enum',
-    values: ['auto', 'openaiChatCompletions', 'anthropicMessages', 'openaiResponses'] as const,
-    group: 'geminiGenerateContent',
-  },
-  geminiGenerateContentWebSearch: {
-    kind: 'enum',
-    values: ['native', 'shim'] as const,
-    group: 'geminiGenerateContent',
-  },
-  geminiGenerateContentUrlContext: {
-    kind: 'enum',
-    values: ['native', 'shim'] as const,
-    group: 'geminiGenerateContent',
-  },
-  geminiGenerateContentMissingThoughtSignature: {
-    kind: 'enum',
-    values: ['skip-sentinel', 'omit'] as const,
-    group: 'geminiGenerateContent',
-  },
+  geminiGenerateContentTargetProtocol: gemini.choice('auto', 'openaiChatCompletions', 'anthropicMessages', 'openaiResponses'),
+  geminiGenerateContentWebSearch: gemini.nativeOrShim(),
+  geminiGenerateContentUrlContext: gemini.nativeOrShim(),
+  geminiGenerateContentMissingThoughtSignature: gemini.choice('skip-sentinel', 'omit'),
 } as const satisfies Record<string, UpstreamOptionSpec>;
 
 export type UpstreamOptionId = keyof typeof UPSTREAM_OPTION_SPECS;
@@ -332,6 +212,7 @@ export type ResolvedUpstreamOptions = {
   readonly [K in UpstreamOptionId]: ResolvedUpstreamOptionValue<UpstreamOptionValues[K]>;
 };
 
+const SORTED_OPTION_IDS = UPSTREAM_OPTION_IDS.toSorted();
 const KNOWN_OPTION_IDS: ReadonlySet<string> = new Set(UPSTREAM_OPTION_IDS);
 
 export const isKnownUpstreamOptionId = (id: string): id is UpstreamOptionId => KNOWN_OPTION_IDS.has(id);
@@ -477,20 +358,14 @@ export const resolveEffectiveOptions = (
   layers: readonly (UpstreamOptionOverrides | undefined)[],
 ): UpstreamOptionValues => {
   const resolved: Record<string, unknown> = {};
-  for (const id of UPSTREAM_OPTION_IDS) {
-    resolved[id] = defaults[id];
-  }
+  for (const id of SORTED_OPTION_IDS) resolved[id] = defaults[id];
   for (const layer of layers) {
     if (!layer) continue;
     for (const [id, value] of Object.entries(layer)) {
-      if (value !== undefined && isKnownUpstreamOptionId(id)) {
-        resolved[id] = value;
-      }
+      if (value !== undefined && isKnownUpstreamOptionId(id)) resolved[id] = value;
     }
   }
-  const sorted: Record<string, unknown> = {};
-  for (const id of Object.keys(resolved).sort()) sorted[id] = resolved[id];
-  return sorted as UpstreamOptionValues;
+  return resolved as UpstreamOptionValues;
 };
 
 export const resolveUpstreamOptionsWithSource = (
