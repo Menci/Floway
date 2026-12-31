@@ -7,7 +7,7 @@ import { useTranslation } from '../../i18n/translation';
 import { GroupAvatar, GroupIdentity } from '../groups/identity';
 import { UserAvatar } from '../users/avatar';
 import { UserIdentity } from '../users/identity';
-import { parsePrincipal, principalKey, principalName } from './principals';
+import { findPrincipal, parsePrincipal, principalKey } from './principals';
 import type { ScopeExpressionData } from './scope-expression';
 import type { AccessPrincipal } from '@floway-dev/gateway-access-control';
 import { Combobox } from '@floway-dev/web-ui';
@@ -15,12 +15,11 @@ import { Option, OptionGroup } from '@floway-dev/web-winui';
 
 export function PrincipalIdentity({ data, principal }: { data: ScopeExpressionData; principal: AccessPrincipal }) {
   const { t } = useTranslation();
-  if (principal.kind === 'group') {
-    const group = data.groups.find(group => group.id === principal.id);
-    return group ? <GroupIdentity group={group} /> : <span className="floway-identity text-fui-fg2"><PeopleRegular />{t('permissions.scope.unknown', { id: String(principal.id) })}</span>;
-  }
-  const user = data.users.find(user => user.id === principal.id);
-  return user ? <UserIdentity email={user.email} isAdmin={user.isAdmin} username={user.username} /> : <span className="floway-identity text-fui-fg2"><PersonRegular />{t('permissions.scope.unknown', { id: String(principal.id) })}</span>;
+  const resolved = findPrincipal(principal, data);
+  if (resolved?.kind === 'group') return <GroupIdentity group={resolved.entity} />;
+  if (resolved?.kind === 'user') return <UserIdentity email={resolved.entity.email} isAdmin={resolved.entity.isAdmin} username={resolved.entity.username} />;
+  const Icon = principal.kind === 'group' ? PeopleRegular : PersonRegular;
+  return <span className="floway-identity text-fui-fg2"><Icon />{t('permissions.scope.unknown', { id: String(principal.id) })}</span>;
 }
 
 export function PrincipalPicker({ clearable = false, data, disabled = false, includeAll = false, label, onChange, value }: {
@@ -39,15 +38,16 @@ export function PrincipalPicker({ clearable = false, data, disabled = false, inc
   const needle = (query ?? '').trim().toLowerCase();
   const users = data.users.filter(user => user.username.toLowerCase().includes(needle));
   const groups = data.groups.filter(group => group.name.toLowerCase().includes(needle));
-  const selected = value === null ? 'all' : principalKey(value);
-  const present = value === null || (value.kind === 'user' ? data.users.some(user => user.id === value.id) : data.groups.some(group => group.id === value.id));
-  const selectedLabel = value === null ? includeAll ? t('permissions.filters.allPrincipals') : ''
-    : present ? principalName(value, data) : t('permissions.scope.unknown', { id: String(value.id) });
-  const selectedGroup = value?.kind === 'group' ? data.groups.find(group => group.id === value.id) : undefined;
-  const selectedUser = value?.kind === 'user' ? data.users.find(user => user.id === value.id) : undefined;
-  const selectedAvatar = selectedGroup ? <GroupAvatar group={selectedGroup} /> : selectedUser ? <UserAvatar email={selectedUser.email} username={selectedUser.username} /> : null;
+  const resolved = findPrincipal(value, data);
+  const selectedLabel = value === null
+    ? (includeAll ? t('permissions.filters.allPrincipals') : '')
+    : (resolved ? (resolved.kind === 'user' ? resolved.entity.username : resolved.entity.name) : t('permissions.scope.unknown', { id: String(value.id) }));
   const renderRoot: SlotRenderFunction<ComponentProps<'div'>> = (Component, props) => <Component {...props}>
-    {value !== null && present && <span aria-hidden className="floway-principal-picker-avatar">{selectedAvatar}</span>}
+    {resolved && <span aria-hidden className="floway-principal-picker-avatar">
+      {resolved.kind === 'group'
+        ? <GroupAvatar group={resolved.entity} />
+        : <UserAvatar email={resolved.entity.email} username={resolved.entity.username} />}
+    </span>}
     {props.children}
   </Component>;
   return <Combobox
@@ -72,7 +72,7 @@ export function PrincipalPicker({ clearable = false, data, disabled = false, inc
     open={open}
     ref={inputRef}
     root={{ children: renderRoot }}
-    selectedOptions={[selected]}
+    selectedOptions={[value === null ? 'all' : principalKey(value)]}
     spellCheck={false}
     value={query ?? selectedLabel}
   >

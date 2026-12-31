@@ -7,8 +7,12 @@ import {
 
 export type ScopeKind = 'self' | 'upstream' | 'user' | 'group';
 
-export const parseScope = (value: string | null): AccessScope | null => value === null ? null : accessScopeSchema.parse(JSON.parse(value));
-export const scopeKind = (scope: AccessScope | null): ScopeKind | null => {
+export const parseScope = (value: string | null): AccessScope | null =>
+  value === null ? null : accessScopeSchema.parse(JSON.parse(value));
+
+export function scopeKind(scope: AccessScope): ScopeKind;
+export function scopeKind(scope: AccessScope | null): ScopeKind | null;
+export function scopeKind(scope: AccessScope | null): ScopeKind | null {
   if (scope === null) return null;
   switch (scope.kind) {
   case 'upstreams':
@@ -20,7 +24,23 @@ export const scopeKind = (scope: AccessScope | null): ScopeKind | null => {
   case 'group': return 'group';
   case 'self': return 'self';
   }
+}
+
+export const collectionScope = (kind: ScopeKind | null): AccessScope | null => {
+  switch (kind) {
+  case 'upstream': return { kind: 'upstreams' };
+  case 'user': return { kind: 'users' };
+  case 'group': return { kind: 'groups' };
+  case 'self': return { kind: 'self' };
+  case null: return null;
+  }
 };
+
+export const hasUpstreamInstance = (
+  scope: AccessScope | null,
+): scope is Extract<AccessScope, { kind: 'upstream' | 'upstreamModel' }> =>
+  scope?.kind === 'upstream' || scope?.kind === 'upstreamModel';
+
 export const scopeResourceId = (scope: AccessScope): string => {
   switch (scope.kind) {
   case 'upstreamModel':
@@ -33,26 +53,25 @@ export const scopeResourceId = (scope: AccessScope): string => {
   case 'groups': return '';
   }
 };
+
 export const scopeResourceName = (scope: AccessScope, data: Pick<ScopeExpressionData, 'groups' | 'upstreams' | 'users'>): string | undefined => {
-  if (scope.kind === 'upstream' || scope.kind === 'upstreamModel') return data.upstreams.find(upstream => upstream.id === scope.upstreamId)?.name;
+  if (hasUpstreamInstance(scope)) return data.upstreams.find(upstream => upstream.id === scope.upstreamId)?.name;
   if (scope.kind === 'user') return data.users.find(user => user.id === scope.userId)?.username;
   if (scope.kind === 'group') return data.groups.find(group => group.id === scope.groupId)?.name;
   return undefined;
 };
 
-export const scopeCoversTarget = (outer: AccessScope, inner: AccessScope): boolean => {
-  if (accessScopeKey(outer) === accessScopeKey(inner)) return true;
-  if (outer.kind === 'upstreams') return inner.kind === 'upstream' || inner.kind === 'upstreamModel';
-  if (outer.kind === 'upstream') return inner.kind === 'upstreamModel' && outer.upstreamId === inner.upstreamId;
-  if (outer.kind === 'upstreamModel') return outer.model.kind === 'regex' && inner.kind === 'upstreamModel'
-    && inner.model.kind === 'exact' && inner.upstreamId === outer.upstreamId && new RegExp(outer.model.value).test(inner.model.value);
-  if (outer.kind === 'users') return inner.kind === 'user';
-  if (outer.kind === 'groups') return inner.kind === 'group';
-  return false;
-};
-
 export const scopeContains = (outer: AccessScope | null, inner: AccessScope, data: Pick<ScopeExpressionData, 'groups'>): boolean => {
-  if (outer === null || scopeCoversTarget(outer, inner)) return true;
-  if (outer.kind === 'group' && inner.kind === 'user') return data.groups.some(group => group.id === outer.groupId && group.memberIds.includes(inner.userId));
-  return false;
+  if (outer === null || accessScopeKey(outer) === accessScopeKey(inner)) return true;
+  switch (outer.kind) {
+  case 'upstreams': return hasUpstreamInstance(inner);
+  case 'upstream': return inner.kind === 'upstreamModel' && outer.upstreamId === inner.upstreamId;
+  case 'upstreamModel': return outer.model.kind === 'regex' && inner.kind === 'upstreamModel'
+    && inner.model.kind === 'exact' && inner.upstreamId === outer.upstreamId && new RegExp(outer.model.value).test(inner.model.value);
+  case 'users': return inner.kind === 'user';
+  case 'groups': return inner.kind === 'group';
+  case 'group': return inner.kind === 'user' && data.groups.some(group => group.id === outer.groupId && group.memberIds.includes(inner.userId));
+  case 'user':
+  case 'self': return false;
+  }
 };

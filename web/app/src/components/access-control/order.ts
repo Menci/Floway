@@ -3,7 +3,7 @@ import { scopeKind, scopeResourceId, type ScopeKind } from './scope';
 import { accessScopeDepth, type AccessScope } from '@floway-dev/gateway-access-control';
 
 const FAMILY_ORDER: Record<ScopeKind, number> = { upstream: 0, self: 1, user: 2, group: 3 };
-const family = (scope: AccessScope) => FAMILY_ORDER[scopeKind(scope)!];
+const family = (scope: AccessScope) => FAMILY_ORDER[scopeKind(scope)];
 
 // Model patterns share the resolver's depth and order group: exact matches do
 // not outrank regex matches. Other scopes never enter a draggable segment.

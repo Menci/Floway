@@ -69,6 +69,36 @@ test('new records start at the root slash and reject an incomplete scope inline'
   expect(fetch).not.toHaveBeenCalled();
 });
 
+test('guards edited principal and scope drafts on close and preserves model sortOrder only within the same boundary', async () => {
+  const modelRecord: AccessRecord = {
+    ...record,
+    scope: { kind: 'upstreamModel', upstreamId: 'up_a', model: { kind: 'exact', value: 'gpt-5' } },
+    sortOrder: 4,
+  };
+  const fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => Response.json({ ...modelRecord, ...JSON.parse(init!.body as string) }));
+  vi.stubGlobal('fetch', fetch);
+  const onOpenChange = vi.fn();
+  await renderDialog({
+    data: { ...data, upstreams: [...data.upstreams, { id: 'up_b', name: 'vLLM', kind: 'custom', enabled: true, hue: 30, modelCount: 0 }] },
+    onOpenChange,
+    record: modelRecord,
+    suggestedSortOrder: 9,
+  });
+
+  fireEvent.click(screen.getByRole('button', { name: 'Copilot' }));
+  fireEvent.click(screen.getByRole('option', { name: 'vLLM' }));
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('ui.cancel') }));
+  expect(screen.getByText(i18n.t('ui.discard.title'))).toBeTruthy();
+  expect(onOpenChange).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: i18n.t('ui.discard.keep') }));
+
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: i18n.t('ui.save') })); });
+  expect(JSON.parse(fetch.mock.calls[0]![1]!.body as string)).toMatchObject({
+    scope: { kind: 'upstreamModel', upstreamId: 'up_b', model: { kind: 'exact', value: 'gpt-5' } },
+    sortOrder: 9,
+  });
+});
+
 test('an administrator target keeps its permission fields and saves normally', async () => {
   const fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => Response.json({ ...record, ...JSON.parse(init!.body as string) }));
   vi.stubGlobal('fetch', fetch);

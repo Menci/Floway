@@ -1,31 +1,23 @@
 import { CubeRegular, MoreHorizontal16Regular, PeopleRegular, PersonRegular, TextAsteriskRegular } from '@fluentui/react-icons';
-import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { ComponentProps, ReactNode, Ref, RefObject } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { ComponentProps, ReactNode, RefObject } from 'react';
 
 import type { ControlPlaneModel, PermissionsGroup, PermissionsUser, UpstreamOption } from '../../api/types';
 import { type TFunction, useTranslation } from '../../i18n/translation';
 import { GroupIdentity } from '../groups/identity';
 import { UpstreamBadge } from '../upstreams/upstream-kind-badge';
 import { UserIdentity } from '../users/identity';
-import { scopeKind, scopeResourceId, scopeResourceName, type ScopeKind } from './scope';
+import { collectionScope, hasUpstreamInstance, scopeKind, scopeResourceId, scopeResourceName, type ScopeKind } from './scope';
 import type { AccessScope } from '@floway-dev/gateway-access-control';
 import { FieldClearIcon, InlineCombobox, TooltipIconButton } from '@floway-dev/web-ui';
 import { highlight, prismTokenStyles } from '@floway-dev/web-ui/prism';
 import { Option, Tooltip, makeStyles, mergeClasses } from '@floway-dev/web-winui';
 
 type Part = 'kind' | 'instance' | 'model';
+type InstanceKind = Exclude<ScopeKind, 'self'>;
 
-interface SegmentContextValue {
-  onActivate: () => void;
-  readOnly: boolean;
-  triggerRef: Ref<HTMLButtonElement>;
-}
-
-const SegmentContext = createContext<SegmentContextValue | null>(null);
-
-const useStyles = makeStyles({
-  regex: prismTokenStyles,
-});
+const useStyles = makeStyles({ regex: prismTokenStyles });
+const NAVIGATION_KEYS = new Set(['ArrowDown', 'ArrowUp', 'Home', 'End', 'PageDown', 'PageUp']);
 
 export interface ScopeExpressionData {
   groups: PermissionsGroup[];
@@ -36,34 +28,6 @@ export interface ScopeExpressionData {
 
 export function ScopeEditor(props: Omit<ComponentProps<typeof ScopeExpression>, 'framed'>) {
   return <ScopeExpression {...props} framed />;
-}
-
-function ScopeEditorSurface({ children, className, expressionRef, onActivate, onRemove, readOnly }: {
-  children: ReactNode;
-  className?: string | undefined;
-  expressionRef: RefObject<HTMLDivElement | null>;
-  onActivate: () => void;
-  onRemove?: (() => void) | undefined;
-  readOnly: boolean;
-}) {
-  const { t } = useTranslation();
-  const isWhitespace = (target: EventTarget, root: HTMLElement) => target === root || target === expressionRef.current;
-  return <div aria-disabled={readOnly ? true : undefined} className={mergeClasses('floway-scope-editor', className)}
-    onMouseDown={event => {
-      if (!readOnly && (isWhitespace(event.target, event.currentTarget)
-        || (event.target instanceof Element && !expressionRef.current?.contains(event.target)))) {
-        event.preventDefault();
-      }
-    }}
-    onClick={event => {
-      if (!readOnly && isWhitespace(event.target, event.currentTarget)) {
-        onActivate();
-      }
-    }}
-  >
-    {children}
-    {onRemove && <TooltipIconButton disabled={readOnly} icon={<FieldClearIcon />} label={t('permissions.actions.removeScopeSegment')} onClick={onRemove} />}
-  </div>;
 }
 
 export function ScopeExpression({ className, data, framed = false, onChange, onNavigate, purpose = 'scope', readOnly = false, value }: {
@@ -88,9 +52,9 @@ export function ScopeExpression({ className, data, framed = false, onChange, onN
   const kind = (purpose === 'scope' ? pendingKind : null) ?? scopeKind(value);
   const interactive = !readOnly || onNavigate !== undefined;
 
-  const resetInput = (part: Part | null, query = '') => {
+  const resetInput = (part: Part | null, nextQuery = '') => {
     keyboardNavigatedRef.current = false;
-    setDraft(part && { part, query, dirty: false });
+    setDraft(part && { part, query: nextQuery, dirty: false });
   };
   const closeInput = () => {
     resetInput(null);
@@ -98,52 +62,39 @@ export function ScopeExpression({ className, data, framed = false, onChange, onN
   };
   const activate = (part: Part) => {
     if (onNavigate) {
-      if (part === 'kind') onNavigate(collectionScope(kind));
-      else if (part === 'instance' && hasUpstreamInstance(value)) onNavigate({ kind: 'upstream', upstreamId: value.upstreamId });
-      else onNavigate(value);
+      onNavigate(part === 'kind'
+        ? collectionScope(kind)
+        : part === 'instance' && hasUpstreamInstance(value)
+          ? { kind: 'upstream', upstreamId: value.upstreamId }
+          : value);
       return;
     }
     if (readOnly) return;
-    if (active === part) {
-      inputRef.current?.focus();
+    if (active === part) inputRef.current?.focus();
+    else resetInput(part, partValue(part, kind, value, data, t));
+  };
+  const commitOption = (part: Part, option: string, advance = true) => {
+    if (part === 'kind') {
+      const nextKind = option as ScopeKind;
+      if (nextKind !== scopeKind(value) || purpose === 'filter') onChange?.(collectionScope(nextKind));
+      const next = advance && nextKind !== 'self' ? nextKind : null;
+      setPendingKind(next);
+      resetInput(next && 'instance');
       return;
     }
-    resetInput(part, partValue(part, kind, value, data, t));
-  };
-  const commitKind = (nextKind: ScopeKind, advance = true) => {
-    if (nextKind !== scopeKind(value) || purpose === 'filter') {
-      onChange?.(collectionScope(nextKind));
+    if (part === 'instance') {
+      if (kind !== null && kind !== 'self') onChange?.(RESOURCES[kind].toScope(option, value, purpose));
+      setPendingKind(null);
+      resetInput(kind === 'upstream' && advance ? 'model' : null);
+      return;
     }
-    const next = advance && nextKind !== 'self' ? nextKind : null;
-    setPendingKind(next);
-    resetInput(next && 'instance');
-  };
-  const commitInstance = (id: string, advance = true) => {
-    if (kind === 'upstream') {
-      const next = value?.kind === 'upstreamModel' && purpose !== 'filter'
-        ? { ...value, upstreamId: id }
-        : { kind: 'upstream' as const, upstreamId: id };
-      onChange?.(next);
-    } else if (kind === 'user') onChange?.({ kind: 'user', userId: Number(id) });
-    else if (kind === 'group') onChange?.({ kind: 'group', groupId: Number(id) });
-    setPendingKind(null);
-    resetInput(kind === 'upstream' && advance ? 'model' : null);
-  };
-  const commitModel = (option: string) => {
     if (!hasUpstreamInstance(value)) return;
     const model = { kind: option.startsWith('regex:') ? 'regex' : 'exact', value: option.slice(6) } as const;
     onChange?.({ kind: 'upstreamModel', upstreamId: value.upstreamId, model });
     closeInput();
   };
-  const commitOption = (part: Part, option: string, advance = true) => {
-    if (part === 'kind') commitKind(option as ScopeKind, advance);
-    else if (part === 'instance') commitInstance(option, advance);
-    else commitModel(option);
-  };
-  const options = useMemo(
-    () => optionsFor(active, kind, query, value, data, t),
-    [active, data, kind, query, t, value],
-  );
+
+  const options = useMemo(() => optionsFor(active, kind, query, value, data, t), [active, data, kind, query, t, value]);
   const defaultOption = options.find(option => option.matched) ?? null;
   const commitBlur = () => {
     if (draft?.dirty && query.trim() && defaultOption && defaultOption.value !== currentOptionValue(active, kind, value)) {
@@ -156,8 +107,7 @@ export function ScopeExpression({ className, data, framed = false, onChange, onN
     const next = event.relatedTarget;
     // A submit click reads the parent's scope after focus leaves this editor.
     // Internal focus and option selection must still be able to replace a draft.
-    if (next instanceof HTMLElement && !next.closest('[role="listbox"]')
-      && !expressionRef.current!.contains(next)) {
+    if (next instanceof HTMLElement && !next.closest('[role="listbox"]') && !expressionRef.current?.contains(next)) {
       commitBlur();
       return;
     }
@@ -166,42 +116,58 @@ export function ScopeExpression({ className, data, framed = false, onChange, onN
       if (inputRef.current === input && document.activeElement !== input) commitBlur();
     });
   };
-
   const commitEnter = () => {
     if (active === null) return;
     const candidate = query.trim() === '' ? (options[0] ?? null) : defaultOption;
     if (candidate !== null) commitOption(active, candidate.value);
     else closeInput();
   };
-  const input = active === null ? null : <PartInput
-    ariaLabel={t(`permissions.scope.${active}`)}
-    emptyMessage={t('permissions.scope.noMatches')}
-    inputRef={inputRef}
-    name={`scope-${active}`}
-    onBlur={onInputBlur}
-    onChange={next => {
-      keyboardNavigatedRef.current = false;
-      const query = active === 'model' && purpose === 'scope' ? next.replace(/^\//, '').replace(/\/$/, '') : next;
-      setDraft({ part: active, query, dirty: true });
-    }}
-    onSelect={option => commitOption(active, option)}
-    options={options}
-    part={active}
-    query={query}
-    regex={active === 'model' && value?.kind === 'upstreamModel' && value.model.kind === 'regex'}
-  />;
-  const hasInstance = instanceMatchesKind(kind, value);
+
+  const model = active === 'model';
+  const ModelIcon = value?.kind === 'upstreamModel' && value.model.kind === 'regex' ? TextAsteriskRegular : CubeRegular;
+  const input = active === null ? null : <span className={mergeClasses('floway-scope-expression-part', active === 'kind' && 'floway-scope-expression-kind')}>
+    {model && <ModelIcon className="floway-scope-expression-model-icon" />}
+    <InlineCombobox
+      aria-label={t(`permissions.scope.${active}`)}
+      autoComplete="off"
+      autoFocus
+      className={model ? 'font-mono' : undefined}
+      defaultOpen
+      // Unmatched resources remain visible, but must not become an automatic
+      // Tab completion just because they are first in the open list.
+      // https://github.com/microsoft/fluentui/blob/4aa1084999a8c1ac7245724ad6c76210fe80acf6/packages/react-components/react-combobox/library/src/components/Listbox/useListbox.ts#L169-L183
+      // https://github.com/microsoft/fluentui/blob/4aa1084999a8c1ac7245724ad6c76210fe80acf6/packages/react-components/react-combobox/library/src/utils/useTriggerSlot.ts#L216-L218
+      disableAutoFocus={!model}
+      emptyMessage={t('permissions.scope.noMatches')}
+      freeform={model}
+      name={`scope-${active}`}
+      onBlur={onInputBlur}
+      onChange={event => {
+        keyboardNavigatedRef.current = false;
+        const nextQuery = model && purpose === 'scope' ? event.target.value.replace(/^\//, '').replace(/\/$/, '') : event.target.value;
+        setDraft({ part: active, query: nextQuery, dirty: true });
+      }}
+      onOptionSelect={(_, option) => option.optionValue && commitOption(active, option.optionValue)}
+      ref={inputRef}
+      spellCheck={false}
+      value={query}
+    >
+      {options.map(option => <Option key={option.key} text={option.text} value={option.value}>
+        <span className={mergeClasses('floway-scope-expression-option', option.dimmed && 'floway-scope-expression-dimmed')}>{option.content}</span>
+      </Option>)}
+    </InlineCombobox>
+  </span>;
+
+  const hasInstance = kind !== null && kind !== 'self' && RESOURCES[kind].hasInstance(value);
   const showInstance = kind !== null && kind !== 'self' && (active === 'instance' || hasInstance || (!readOnly && active === null));
   const showModel = kind === 'upstream' && hasUpstreamInstance(value) && (active === 'model' || value.kind === 'upstreamModel' || (!readOnly && active === null));
-  const lastPart = showModel ? 'model' : showInstance ? 'instance' : 'kind';
+  const lastPart: Part = showModel ? 'model' : showInstance ? 'instance' : 'kind';
   const editable = !readOnly && !onNavigate;
   const deepestPart: Part | null = value?.kind === 'upstreamModel' || active === 'model'
     ? 'model'
     : hasInstance || active === 'instance'
       ? 'instance'
-      : kind !== null || active === 'kind'
-        ? 'kind'
-        : null;
+      : kind !== null || active === 'kind' ? 'kind' : null;
   const discardSegment = (part: Part, reason: 'remove' | 'backspace') => {
     setPendingKind(null);
     if (part === 'kind') {
@@ -209,16 +175,13 @@ export function ScopeExpression({ className, data, framed = false, onChange, onN
       if (value !== null) onChange?.(null);
       return;
     }
-    const previous = part === 'model' ? 'instance' : 'kind';
+    const previous: Part = part === 'model' ? 'instance' : 'kind';
     const next = part === 'model'
-      ? value?.kind === 'upstreamModel' ? { kind: 'upstream' as const, upstreamId: value.upstreamId } : value
-      : hasInstance ? collectionScope(kind) : value;
+      ? (value?.kind === 'upstreamModel' ? { kind: 'upstream' as const, upstreamId: value.upstreamId } : value)
+      : (hasInstance ? collectionScope(kind) : value);
     resetInput(previous, partValue(previous, kind, next, data, t));
     if (next !== value) onChange?.(next);
     inputRef.current?.focus();
-  };
-  const removeLast = () => {
-    if (deepestPart !== null) discardSegment(deepestPart, 'remove');
   };
   const segment = (part: Part, empty: boolean) => ({
     part,
@@ -233,34 +196,60 @@ export function ScopeExpression({ className, data, framed = false, onChange, onN
     onEnter: commitEnter,
   });
 
-  const expression = <div aria-label={interactive ? t('permissions.fields.scope') : undefined} className={mergeClasses('floway-scope-expression', !framed && className)} ref={expressionRef} role={interactive ? 'group' : undefined}
+  const instanceToken = showInstance && hasInstance && value !== null ? RESOURCES[kind].token(scopeResourceId(value), data, t) : null;
+  const expression = <div
+    aria-label={interactive ? t('permissions.fields.scope') : undefined}
+    className={mergeClasses('floway-scope-expression', !framed && className)}
+    onMouseDown={onNavigate ? event => event.preventDefault() : undefined}
+    ref={expressionRef}
+    role={interactive ? 'group' : undefined}
+  >
+    <Segment {...segment('kind', active === 'kind' && query === '' && value !== null)} token={kind === null
+      ? (readOnly ? null : { append: true, label: t('permissions.scope.kind') })
+      : { className: 'floway-scope-expression-kind', content: kindLabel(kind, t) }} />
+    {showInstance && <Segment {...segment('instance', active === 'instance' ? query === '' : !hasInstance)} token={instanceToken
+      ? (instanceToken.found
+          ? { content: instanceToken.content }
+          : { className: 'floway-scope-expression-dimmed', content: <>{instanceToken.icon}<span className="floway-control-label">{t('permissions.scope.unknownLabel')}</span></>, tooltip: instanceToken.description })
+      : { append: true, label: t('permissions.scope.instance') }} />}
+    {showModel && <Segment {...segment('model', active === 'model' ? query === '' : value.kind !== 'upstreamModel')} token={value.kind === 'upstreamModel'
+      ? { content: <ModelContent kind={value.model.kind} pattern={value.model.value} /> }
+      : { append: true, label: t('permissions.scope.model') }} />}
+  </div>;
+
+  if (!framed) return expression;
+  const isWhitespace = (target: EventTarget, root: HTMLElement) => target === root || target === expressionRef.current;
+  return <div
+    aria-disabled={readOnly ? true : undefined}
+    className={mergeClasses('floway-scope-editor', className)}
+    onClick={event => { if (!readOnly && isWhitespace(event.target, event.currentTarget)) activate(lastPart); }}
     onMouseDown={event => {
-      if (onNavigate) event.preventDefault();
+      if (!readOnly && (isWhitespace(event.target, event.currentTarget)
+        || (event.target instanceof Element && !expressionRef.current?.contains(event.target)))) {
+        event.preventDefault();
+      }
     }}
   >
-    <Segment {...segment('kind', active === 'kind' && query === '' && value !== null)}>{kind === null
-      ? !readOnly && <AppendTrigger label={t('permissions.scope.kind')} />
-      : <PartToken className="floway-scope-expression-kind">{kindLabel(kind, t)}</PartToken>}
-    </Segment>
-
-    {showInstance && <Segment {...segment('instance', active === 'instance' ? query === '' : !hasInstance)}>{hasInstance
-      ? <InstancePart data={data} kind={kind} t={t} value={value} />
-      : <AppendTrigger label={t('permissions.scope.instance')} />}
-    </Segment>}
-
-    {showModel && <Segment {...segment('model', active === 'model' ? query === '' : value.kind !== 'upstreamModel')}>{value.kind === 'upstreamModel'
-      ? <ModelPart scope={value} />
-      : <AppendTrigger label={t('permissions.scope.model')} />}
-    </Segment>}
+    {expression}
+    {kind !== null && deepestPart !== null && <TooltipIconButton
+      disabled={readOnly}
+      icon={<FieldClearIcon />}
+      label={t('permissions.actions.removeScopeSegment')}
+      onClick={() => discardSegment(deepestPart, 'remove')}
+    />}
   </div>;
-  return framed ? <ScopeEditorSurface className={className} expressionRef={expressionRef} onActivate={() => activate(lastPart)} onRemove={kind === null ? undefined : removeLast} readOnly={readOnly}>{expression}</ScopeEditorSurface> : expression;
 }
 
-const NAVIGATION_KEYS = new Set(['ArrowDown', 'ArrowUp', 'Home', 'End', 'PageDown', 'PageUp']);
+interface TokenSpec {
+  append?: boolean;
+  className?: string;
+  content?: ReactNode;
+  label?: string;
+  tooltip?: string;
+}
 
-function Segment({ active, children, dirty, input, interactive, keyboardNavigatedRef, onActivate, onBackspace, onCancel, onEnter, part }: {
+function Segment({ active, dirty, input, interactive, keyboardNavigatedRef, onActivate, onBackspace, onCancel, onEnter, part, token }: {
   active: boolean;
-  children: ReactNode;
   dirty: boolean;
   input: ReactNode;
   interactive: boolean;
@@ -270,6 +259,7 @@ function Segment({ active, children, dirty, input, interactive, keyboardNavigate
   onCancel: () => void;
   onEnter: () => void;
   part: Part;
+  token: TokenSpec | null;
 }) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false);
@@ -279,7 +269,21 @@ function Segment({ active, children, dirty, input, interactive, keyboardNavigate
       triggerRef.current?.focus();
     }
   }, [active]);
-  return <SegmentContext value={{ onActivate, readOnly: active || !interactive, triggerRef }}><span className="floway-scope-expression-segment" data-scope-part={part} onKeyDownCapture={event => {
+  const readOnly = active || !interactive;
+  let children: ReactNode = null;
+  if (token !== null) {
+    const classes = mergeClasses('floway-scope-expression-part', token.append && 'floway-scope-expression-append', token.className);
+    const body = token.append ? <MoreHorizontal16Regular /> : typeof token.content === 'string' ? <span className="floway-control-label">{token.content}</span> : token.content;
+    const node = readOnly
+      ? <span className={classes}>{body}</span>
+      : <button aria-label={token.label} className={classes} onClick={onActivate} ref={triggerRef} type="button">{body}</button>;
+    children = token.tooltip
+      ? <Tooltip content={token.tooltip} relationship="description">
+          <span className="winui-focus-rect inline-flex max-w-full" tabIndex={readOnly ? 0 : undefined}>{node}</span>
+        </Tooltip>
+      : node;
+  }
+  return <span className="floway-scope-expression-segment" data-scope-part={part} onKeyDownCapture={event => {
     if (event.nativeEvent.isComposing) return;
     const modified = event.altKey || event.ctrlKey || event.metaKey;
     const key = event.key;
@@ -299,96 +303,103 @@ function Segment({ active, children, dirty, input, interactive, keyboardNavigate
     event.preventDefault();
     event.stopPropagation();
     handle();
-  }}><Slash onActivate={interactive ? onActivate : undefined} />{active
+  }}>
+    <span aria-hidden="true" className="floway-scope-expression-slash" onClick={interactive ? onActivate : undefined} onMouseDown={interactive ? event => event.preventDefault() : undefined}><span className="floway-control-label">/</span></span>
+    {active
       ? <span className="floway-scope-expression-part-editor" data-pristine={!dirty ? true : undefined}>
           {!dirty && <span aria-hidden className="floway-scope-expression-part-preview" inert>{children}</span>}
           <span className="floway-scope-expression-part-control">{input}</span>
         </span>
       : children}
-  </span></SegmentContext>;
-}
-
-function PartInput({ ariaLabel, emptyMessage, inputRef, name, onBlur, onChange, onSelect, options, part, query, regex }: {
-  ariaLabel: string;
-  emptyMessage: string;
-  inputRef: Ref<HTMLInputElement>;
-  name: string;
-  onBlur: ComponentProps<typeof InlineCombobox>['onBlur'];
-  onChange: (value: string) => void;
-  onSelect: (value: string) => void;
-  options: ScopeOption[];
-  part: Part;
-  query: string;
-  regex: boolean;
-}) {
-  const model = part === 'model';
-  const Icon = regex ? TextAsteriskRegular : CubeRegular;
-  return <span className={mergeClasses('floway-scope-expression-part', part === 'kind' && 'floway-scope-expression-kind')}>
-    {model && <Icon className="floway-scope-expression-model-icon" />}
-    <InlineCombobox
-      aria-label={ariaLabel}
-      autoComplete="off"
-      autoFocus
-      className={model ? 'font-mono' : undefined}
-      emptyMessage={emptyMessage}
-      // Unmatched resources remain visible, but must not become an automatic
-      // Tab completion just because they are first in the open list.
-      // https://github.com/microsoft/fluentui/blob/4aa1084999a8c1ac7245724ad6c76210fe80acf6/packages/react-components/react-combobox/library/src/components/Listbox/useListbox.ts#L169-L183
-      // https://github.com/microsoft/fluentui/blob/4aa1084999a8c1ac7245724ad6c76210fe80acf6/packages/react-components/react-combobox/library/src/utils/useTriggerSlot.ts#L216-L218
-      disableAutoFocus={!model}
-      freeform={model}
-      onBlur={onBlur}
-      name={name}
-      onChange={event => onChange(event.target.value)}
-      defaultOpen
-      onOptionSelect={(_, option) => option.optionValue && onSelect(option.optionValue)}
-      spellCheck={false}
-      ref={inputRef}
-      value={query}
-    >
-      {options.map(option => <Option key={option.key} text={option.text} value={option.value}>
-        <span className={mergeClasses('floway-scope-expression-option', option.dimmed && 'floway-scope-expression-dimmed')}>{option.content}</span>
-      </Option>)}
-    </InlineCombobox>
   </span>;
 }
 
-function AppendTrigger({ label }: { label: string }) {
-  const { onActivate, readOnly, triggerRef } = useContext(SegmentContext)!;
-  const className = 'floway-scope-expression-part floway-scope-expression-append';
-  return readOnly
-    ? <span className={className}><MoreHorizontal16Regular /></span>
-    : <button aria-label={label} className={className} onClick={onActivate} ref={triggerRef} type="button"><MoreHorizontal16Regular /></button>;
-}
-
-function Slash({ onActivate }: { onActivate?: (() => void) | undefined }) {
-  return <span aria-hidden="true" className="floway-scope-expression-slash" onClick={onActivate} onMouseDown={onActivate ? event => event.preventDefault() : undefined}><span className="floway-control-label">/</span></span>;
-}
-
-function PartToken({ children, className }: {
-  children: ReactNode;
-  className?: string | undefined;
-}) {
-  const { onActivate, readOnly, triggerRef } = useContext(SegmentContext)!;
-  const classes = mergeClasses('floway-scope-expression-part', className);
-  const content = typeof children === 'string' ? <span className="floway-control-label">{children}</span> : children;
-  return readOnly
-    ? <span className={classes}>{content}</span>
-    : <button className={classes} onClick={onActivate} ref={triggerRef} type="button">{content}</button>;
+function ModelContent({ kind, pattern }: { kind: 'exact' | 'regex'; pattern: string }) {
+  const styles = useStyles();
+  return kind === 'exact'
+    ? <><CubeRegular className="floway-scope-expression-model-icon" /><span className="floway-control-label font-mono" translate="no">{pattern}</span></>
+    : <><TextAsteriskRegular className="floway-scope-expression-model-icon" /><span className={mergeClasses('floway-control-label font-mono floway-scope-expression-regex', styles.regex)} translate="no"><span className="token regex">/<span dangerouslySetInnerHTML={{ __html: highlight(pattern, 'regex') }} />/</span></span></>;
 }
 
 interface ScopeOption { key: string; value: string; text: string; content: ReactNode; dimmed?: boolean; matched: boolean }
 
+type InstanceToken = { found: true; content: ReactNode } | { found: false; description: string; icon?: ReactNode };
+
+interface ResourceDescriptor {
+  hasInstance: (scope: AccessScope | null) => boolean;
+  toScope: (id: string, current: AccessScope | null, purpose: 'scope' | 'filter') => AccessScope;
+  options: (data: ScopeExpressionData, needle: string) => ScopeOption[];
+  token: (id: string, data: ScopeExpressionData, t: TFunction) => InstanceToken;
+}
+
+const RESOURCES: Record<InstanceKind, ResourceDescriptor> = {
+  upstream: {
+    hasInstance: hasUpstreamInstance,
+    toScope: (id, current, purpose) => current?.kind === 'upstreamModel' && purpose !== 'filter'
+      ? { ...current, upstreamId: id }
+      : { kind: 'upstream', upstreamId: id },
+    options: (data, needle) => data.upstreams.map(upstream => ({
+      key: upstream.id,
+      value: upstream.id,
+      text: upstream.name,
+      content: <UpstreamBadge label={upstream.name} upstream={upstream} />,
+      matched: upstream.name.toLowerCase().includes(needle) || upstream.id.toLowerCase().includes(needle),
+    })),
+    token: (id, data, t) => {
+      const upstream = data.upstreams.find(candidate => candidate.id === id);
+      return upstream
+        ? { found: true, content: <UpstreamBadge label={upstream.name} upstream={upstream} /> }
+        : { found: false, description: t('permissions.scope.unknownUpstreamId', { id }) };
+    },
+  },
+  user: {
+    hasInstance: scope => scope?.kind === 'user',
+    toScope: id => ({ kind: 'user', userId: Number(id) }),
+    options: (data, needle) => data.users.map(user => ({
+      key: String(user.id),
+      value: String(user.id),
+      text: user.username,
+      content: <UserIdentity email={user.email} isAdmin={user.isAdmin} username={user.username} />,
+      matched: user.username.toLowerCase().includes(needle),
+    })),
+    token: (id, data, t) => {
+      const user = data.users.find(candidate => candidate.id === Number(id));
+      return user
+        ? { found: true, content: <UserIdentity email={user.email} isAdmin={user.isAdmin} username={user.username} /> }
+        : { found: false, description: t('permissions.scope.unknownUserId', { id }), icon: <PersonRegular /> };
+    },
+  },
+  group: {
+    hasInstance: scope => scope?.kind === 'group',
+    toScope: id => ({ kind: 'group', groupId: Number(id) }),
+    options: (data, needle) => data.groups.map(group => ({
+      key: String(group.id),
+      value: String(group.id),
+      text: group.name,
+      content: <GroupIdentity group={group} />,
+      matched: group.name.toLowerCase().includes(needle),
+    })),
+    token: (id, data, t) => {
+      const group = data.groups.find(candidate => candidate.id === Number(id));
+      return group
+        ? { found: true, content: <GroupIdentity group={group} /> }
+        : { found: false, description: t('permissions.scope.unknownGroupId', { id }), icon: <PeopleRegular /> };
+    },
+  },
+};
+
 const currentOptionValue = (part: Part | null, kind: ScopeKind | null, value: AccessScope | null): string | null => {
   if (part === 'kind') return kind;
-  if (part === 'instance') {
-    if (hasUpstreamInstance(value)) return value.upstreamId;
-    if (value?.kind === 'user') return String(value.userId);
-    if (value?.kind === 'group') return String(value.groupId);
+  if (part === 'instance' && value !== null && kind !== null && kind !== 'self' && RESOURCES[kind].hasInstance(value)) {
+    return scopeResourceId(value);
   }
-  if (part === 'model' && value?.kind === 'upstreamModel') return `${value.model.kind}:${value.model.value}`;
-  return null;
+  return part === 'model' && value?.kind === 'upstreamModel' ? `${value.model.kind}:${value.model.value}` : null;
 };
+
+const partitionMatched = (items: ScopeOption[]): ScopeOption[] => [
+  ...items.filter(item => item.matched),
+  ...items.filter(item => !item.matched),
+];
 
 const optionsFor = (
   active: Part | null,
@@ -400,48 +411,50 @@ const optionsFor = (
 ): ScopeOption[] => {
   const trimmed = query.trim();
   const needle = trimmed.toLowerCase();
-  const matching: ScopeOption[] = [];
-  const unmatched: ScopeOption[] = [];
-  const custom: ScopeOption[] = [];
-  const preferred: ScopeOption[] = [];
-  const add = (option: Omit<ScopeOption, 'matched'>, matches: boolean) =>
-    (matches ? matching : unmatched).push({ ...option, matched: matches });
+  let preferred: ScopeOption[] = [];
+  let ordered: ScopeOption[] = [];
+
   if (active === 'kind') {
-    for (const candidate of ['self', 'user', 'upstream', 'group'] as const) {
+    ordered = partitionMatched((['self', 'user', 'upstream', 'group'] as const).map(candidate => {
       const label = kindLabel(candidate, t);
-      add({ key: candidate, value: candidate, text: label, content: label }, candidate.startsWith(needle) || label.toLowerCase().startsWith(needle));
-    }
-  } else if (active === 'instance' && kind === 'upstream') {
-    for (const upstream of data.upstreams) {
-      add({ key: upstream.id, value: upstream.id, text: upstream.name, content: <UpstreamBadge label={upstream.name} upstream={upstream} /> }, upstream.name.toLowerCase().includes(needle) || upstream.id.toLowerCase().includes(needle));
-    }
-  } else if (active === 'instance' && kind === 'user') {
-    for (const user of data.users) {
-      add({ key: String(user.id), value: String(user.id), text: user.username, content: <UserIdentity email={user.email} isAdmin={user.isAdmin} username={user.username} /> }, user.username.toLowerCase().includes(needle));
-    }
-  } else if (active === 'instance' && kind === 'group') {
-    for (const group of data.groups) {
-      add({ key: String(group.id), value: String(group.id), text: group.name, content: <GroupIdentity group={group} /> }, group.name.toLowerCase().includes(needle));
-    }
+      return {
+        key: candidate,
+        value: candidate,
+        text: label,
+        content: label,
+        matched: candidate.startsWith(needle) || label.toLowerCase().startsWith(needle),
+      };
+    }));
+  } else if (active === 'instance' && kind !== null && kind !== 'self') {
+    ordered = partitionMatched(RESOURCES[kind].options(data, needle));
   } else if (active === 'model' && hasUpstreamInstance(value)) {
     const ids = [...new Set(data.models.filter(model => model.upstreams.some(upstream => upstream.id === value.upstreamId)).map(model => model.id))]
       .sort((a, b) => a.localeCompare(b));
-    const editingRegex = value.kind === 'upstreamModel' && value.model.kind === 'regex';
-    const pattern = trimmed ? draftPattern(trimmed) : null;
-    for (const id of ids) {
-      add({ key: id, value: `exact:${id}`, text: id, content: <><CubeRegular className="floway-scope-expression-model-icon" /><span className="floway-control-label font-mono" translate="no">{id}</span></> }, id.toLowerCase().includes(needle) || pattern?.test(id) === true);
+    let pattern: RegExp | null = null;
+    if (trimmed) {
+      try { pattern = new RegExp(trimmed); } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+      }
     }
+    const base = ids.map((id): ScopeOption => ({
+      key: id,
+      value: `exact:${id}`,
+      text: id,
+      content: <ModelContent kind="exact" pattern={id} />,
+      matched: id.toLowerCase().includes(needle) || pattern?.test(id) === true,
+    }));
+    const custom: ScopeOption[] = [];
     if (trimmed && !ids.includes(trimmed)) {
-      custom.push({ key: `literal:${trimmed}`, value: `exact:${trimmed}`, text: trimmed, content: <><CubeRegular className="floway-scope-expression-model-icon" /><span className="floway-control-label font-mono" translate="no">{trimmed}</span></>, dimmed: true, matched: true });
+      custom.push({ key: `literal:${trimmed}`, value: `exact:${trimmed}`, text: trimmed, content: <ModelContent kind="exact" pattern={trimmed} />, dimmed: true, matched: true });
     }
     if (pattern !== null) {
-      const regexOption: ScopeOption = { key: `regex:${trimmed}`, value: `regex:${trimmed}`, text: `/${trimmed}/`, content: <><TextAsteriskRegular className="floway-scope-expression-model-icon" /><RegexPattern pattern={trimmed} /></>, matched: true };
-      if (editingRegex) preferred.push(regexOption);
+      const regexOption: ScopeOption = { key: `regex:${trimmed}`, value: `regex:${trimmed}`, text: `/${trimmed}/`, content: <ModelContent kind="regex" pattern={trimmed} />, matched: true };
+      if (value.kind === 'upstreamModel' && value.model.kind === 'regex') preferred = [regexOption];
       else custom.push(regexOption);
     }
+    ordered = [...preferred, ...base.filter(item => item.matched), ...custom, ...base.filter(item => !item.matched)];
   }
 
-  const ordered = [...preferred, ...matching, ...custom, ...unmatched];
   // Exact text matches (preferring the current selection when names collide)
   // sit at the top so Enter, clicking the first candidate, and blur resolve
   // identically.
@@ -455,90 +468,13 @@ const optionsFor = (
       : ordered.findIndex(option => option.matched && !option.dimmed && option.text.toLowerCase() === needle);
     if (promotedIndex > 0) {
       const [promoted] = ordered.splice(promotedIndex, 1);
-      ordered.unshift(promoted!);
+      if (promoted) ordered.unshift(promoted);
     }
   }
   return ordered;
 };
 
-const draftPattern = (query: string): RegExp | null => {
-  try { return new RegExp(query); } catch (error) {
-    if (error instanceof SyntaxError) return null;
-    throw error;
-  }
-};
-
-function InstancePart({ data, kind, t, value }: {
-  data: ScopeExpressionData;
-  kind: ScopeKind;
-  t: TFunction;
-  value: AccessScope | null;
-}) {
-  if (kind === 'upstream' && hasUpstreamInstance(value)) {
-    const upstream = data.upstreams.find(candidate => candidate.id === value.upstreamId);
-    return upstream
-      ? <PartToken><UpstreamBadge label={upstream.name} upstream={upstream} /></PartToken>
-      : <UnknownPart description={t('permissions.scope.unknownUpstreamId', { id: value.upstreamId })} />;
-  }
-  if (kind === 'user' && value?.kind === 'user') {
-    const user = data.users.find(candidate => candidate.id === value.userId);
-    return user
-      ? <PartToken><UserIdentity email={user.email} isAdmin={user.isAdmin} username={user.username} /></PartToken>
-      : <UnknownPart description={t('permissions.scope.unknownUserId', { id: String(value.userId) })} icon={<PersonRegular />} />;
-  }
-  if (kind === 'group' && value?.kind === 'group') {
-    const group = data.groups.find(candidate => candidate.id === value.groupId);
-    return group
-      ? <PartToken><GroupIdentity group={group} /></PartToken>
-      : <UnknownPart description={t('permissions.scope.unknownGroupId', { id: String(value.groupId) })} icon={<PeopleRegular />} />;
-  }
-  return null;
-}
-
-function ModelPart({ scope }: {
-  scope: Extract<AccessScope, { kind: 'upstreamModel' }>;
-}) {
-  return <PartToken>
-    {scope.model.kind === 'regex' ? <><TextAsteriskRegular className="floway-scope-expression-model-icon" /><RegexPattern pattern={scope.model.value} /></> : <><CubeRegular className="floway-scope-expression-model-icon" /><span className="floway-control-label font-mono" translate="no">{scope.model.value}</span></>}
-  </PartToken>;
-}
-
-function RegexPattern({ pattern }: { pattern: string }) {
-  const styles = useStyles();
-  return <span className={mergeClasses('floway-control-label font-mono floway-scope-expression-regex', styles.regex)} translate="no">
-    <span className="token regex">/<span dangerouslySetInnerHTML={{ __html: highlight(pattern, 'regex') }} />/</span>
-  </span>;
-}
-
-function UnknownPart({ description, icon }: {
-  description: string;
-  icon?: ReactNode | undefined;
-}) {
-  const { t } = useTranslation();
-  const { readOnly } = useContext(SegmentContext)!;
-  return <Tooltip content={description} relationship="description">
-    <span className="winui-focus-rect inline-flex max-w-full" tabIndex={readOnly ? 0 : undefined}>
-      <PartToken className="floway-scope-expression-dimmed">{icon}
-        <span className="floway-control-label">{t('permissions.scope.unknownLabel')}</span>
-      </PartToken>
-    </span>
-  </Tooltip>;
-}
-
-const collectionScope = (kind: ScopeKind | null): AccessScope | null => {
-  switch (kind) {
-  case 'upstream': return { kind: 'upstreams' };
-  case 'user': return { kind: 'users' };
-  case 'group': return { kind: 'groups' };
-  case 'self': return { kind: 'self' };
-  case null: return null;
-  }
-};
 const kindLabel = (kind: ScopeKind, t: TFunction) => t(`permissions.scope.kinds.${kind}`);
-const hasUpstreamInstance = (scope: AccessScope | null): scope is Extract<AccessScope, { kind: 'upstream' | 'upstreamModel' }> => scope?.kind === 'upstream' || scope?.kind === 'upstreamModel';
-const instanceMatchesKind = (kind: ScopeKind | null, scope: AccessScope | null) => kind === 'upstream'
-  ? hasUpstreamInstance(scope)
-  : kind === 'user' ? scope?.kind === 'user' : kind === 'group' && scope?.kind === 'group';
 const partValue = (part: Part, kind: ScopeKind | null, value: AccessScope | null, data: ScopeExpressionData, t: TFunction): string => {
   if (part === 'kind' && kind !== null) return kindLabel(kind, t);
   if (part === 'model' && value?.kind === 'upstreamModel') return value.model.value;
