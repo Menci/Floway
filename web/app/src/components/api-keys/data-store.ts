@@ -15,12 +15,6 @@ export interface ApiKeysSectionData {
   error: string | null;
 }
 
-export interface ApiKeyPickerState {
-  pickerQuery: string;
-  pickerScrollTop: number;
-  pickerHasScroll: boolean;
-}
-
 const emptySectionData: ApiKeysSectionData = {
   keys: null,
   upstreams: null,
@@ -29,22 +23,23 @@ const emptySectionData: ApiKeysSectionData = {
   error: null,
 };
 
-const emptyPickerState: ApiKeyPickerState = {
+const emptyPickerState = {
   pickerQuery: '',
   pickerScrollTop: 0,
   pickerHasScroll: false,
 };
 
-interface ApiKeysDataStore extends ApiKeysSectionData, ApiKeyPickerState {
+interface ApiKeysDataStore extends ApiKeysSectionData {
+  pickerQuery: string;
+  pickerScrollTop: number;
+  pickerHasScroll: boolean;
   setSnapshot: (snapshot: ApiKeysSectionData) => void;
-  setKeys: (keys: ApiKey[] | null) => void;
   setError: (error: string | null) => void;
   upsertKeyLocal: (key: ApiKey) => void;
   patchKeyLocal: (id: string, patch: Partial<ApiKey>) => void;
   removeKeyLocal: (id: string) => void;
   setPickerQuery: (query: string) => void;
   setPickerScrollTop: (scrollTop: number) => void;
-  resetPicker: () => void;
   reset: () => void;
 }
 
@@ -61,7 +56,6 @@ export const useApiKeysDataStore = create<ApiKeysDataStore>(set => ({
     ...snapshot,
     keys: snapshot.keys ? sortApiKeysByName(snapshot.keys) : null,
   }),
-  setKeys: keys => set({ keys: keys ? sortApiKeysByName(keys) : null }),
   setError: error => set({ error }),
   upsertKeyLocal: key => set(state => {
     if (state.keys === null) return state;
@@ -81,26 +75,23 @@ export const useApiKeysDataStore = create<ApiKeysDataStore>(set => ({
   })),
   setPickerQuery: pickerQuery => set({ pickerQuery, pickerScrollTop: 0, pickerHasScroll: false }),
   setPickerScrollTop: pickerScrollTop => set({ pickerScrollTop, pickerHasScroll: true }),
-  resetPicker: () => set(emptyPickerState),
   reset: () => set({ ...emptySectionData, ...emptyPickerState }),
 }));
 
-const unloadedSectionValues: Pick<ApiKeysSectionData, 'keys' | 'upstreams' | 'models' | 'clientSettings'> = {
-  keys: null,
-  upstreams: null,
-  models: null,
-  clientSettings: null,
-};
-
 export const loadApiKeysSection = async (): Promise<ApiKeysSectionData> => {
-  useApiKeysDataStore.getState().resetPicker();
+  useApiKeysDataStore.setState(emptyPickerState);
   const [keysRes, upstreamsRes, modelsRes, clientSettingsRes] = await Promise.all([
     callApi(() => api.api.keys.$get()),
     callApi(() => api.api['upstream-options'].$get({ query: { view: 'key' } })),
     callApi(() => api.api.models.$get({ query: { include_unlisted: 'true' } })),
     getClientSettings(),
   ]);
-  const { values, error } = mergeResults(unloadedSectionValues, {
+  const { values, error } = mergeResults<Omit<ApiKeysSectionData, 'error'>>({
+    keys: null,
+    upstreams: null,
+    models: null,
+    clientSettings: null,
+  }, {
     keys: keysRes,
     upstreams: upstreamsRes,
     models: mapResult(modelsRes, body => body.data),
@@ -120,12 +111,34 @@ export const loadApiKeysSection = async (): Promise<ApiKeysSectionData> => {
   return snapshot;
 };
 
-export const reloadApiKeys = async (): Promise<{ data: ApiKey[]; error: null } | { data: null; error: string }> => {
+export const syncApiKeysAfterMutation = async (
+  fallback: (store: ApiKeysDataStore) => void,
+): Promise<{ keys: ApiKey[] | null; error: string | null }> => {
   const result = await callApi(() => api.api.keys.$get());
   if (result.error) {
-    return { data: null, error: result.error.message };
+    fallback(useApiKeysDataStore.getState());
+    return { keys: null, error: result.error.message };
   }
   const keys = sortApiKeysByName(result.data);
   useApiKeysDataStore.setState({ keys, error: null });
-  return { data: keys, error: null };
+  return { keys, error: null };
+};
+
+export const deleteApiKeyAndSync = async (
+  key: Pick<ApiKey, 'id' | 'name'>,
+  toasts: {
+    start: (message: string) => { settle: () => void; succeed: (message: string) => void };
+  },
+  messages: { pending: string; success: string },
+): Promise<{ ok: true; refreshError: string | null } | { ok: false; error: string }> => {
+  const handle = toasts.start(messages.pending);
+  const result = await callApi(() => api.api.keys[':id'].$delete({ param: { id: key.id } }));
+  if (result.error) {
+    handle.settle();
+    return { ok: false, error: result.error.message };
+  }
+  const refreshed = await syncApiKeysAfterMutation(store => store.removeKeyLocal(key.id));
+  if (refreshed.error !== null) useApiKeysDataStore.getState().setError(refreshed.error);
+  handle.succeed(messages.success);
+  return { ok: true, refreshError: refreshed.error };
 };

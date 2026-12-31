@@ -2,7 +2,11 @@ import { useState } from 'react';
 
 import { api, callApi } from '../api/client';
 import type { ApiKey } from '../api/types';
-import { reloadApiKeys, useApiKeysDataStore } from '../components/api-keys/data-store';
+import {
+  deleteApiKeyAndSync,
+  syncApiKeysAfterMutation,
+  useApiKeysDataStore,
+} from '../components/api-keys/data-store';
 import { ApiKeysList } from '../components/api-keys/list';
 import { useTranslation } from '../i18n/translation';
 import type { Route } from './+types/dashboard-services-api-keys';
@@ -26,13 +30,13 @@ export default function DashboardServicesApiKeys() {
   const { t } = useTranslation();
   const toasts = useOutcomeToasts();
   const clipboard = useCopyToClipboard();
-  const keys = useApiKeysDataStore(state => state.keys);
-  const upstreams = useApiKeysDataStore(state => state.upstreams);
-  const pageError = useApiKeysDataStore(state => state.error);
-  const setPageError = useApiKeysDataStore(state => state.setError);
-  const patchKeyLocal = useApiKeysDataStore(state => state.patchKeyLocal);
-  const upsertKeyLocal = useApiKeysDataStore(state => state.upsertKeyLocal);
-  const removeKeyLocal = useApiKeysDataStore(state => state.removeKeyLocal);
+  const {
+    keys,
+    upstreams,
+    error: pageError,
+    setError: setPageError,
+    patchKeyLocal,
+  } = useApiKeysDataStore();
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(() => new Set());
 
   const markBusy = (id: string, busy: boolean) => {
@@ -59,34 +63,20 @@ export default function DashboardServicesApiKeys() {
       setPageError(result.error.message);
       return;
     }
-    const refreshed = await reloadApiKeys();
+    const refreshed = await syncApiKeysAfterMutation(store => store.upsertKeyLocal(result.data));
     markBusy(key.id, false);
-    if (refreshed.error !== null) {
-      upsertKeyLocal(result.data);
-      setPageError(refreshed.error);
-    }
+    if (refreshed.error !== null) setPageError(refreshed.error);
   };
 
   const deleteKey = async (key: ApiKey): Promise<string | null> => {
     markBusy(key.id, true);
-    const handle = toasts.start(t('apiKeys.toast.delete.pending', { name: key.name }));
-    const result = await callApi(() => api.api.keys[':id'].$delete({ param: { id: key.id } }));
-    if (result.error) {
-      markBusy(key.id, false);
-      handle.settle();
-      return result.error.message;
-    }
-    const refreshed = await reloadApiKeys();
+    const result = await deleteApiKeyAndSync(key, toasts, {
+      pending: t('apiKeys.toast.delete.pending', { name: key.name }),
+      success: t('apiKeys.toast.delete.success', { name: key.name }),
+    });
     markBusy(key.id, false);
-    if (refreshed.error !== null) {
-      removeKeyLocal(key.id);
-      setPageError(refreshed.error);
-    }
-    handle.succeed(t('apiKeys.toast.delete.success', { name: key.name }));
-    return null;
+    return result.ok ? null : result.error;
   };
-
-  const loaded = keys !== null && upstreams !== null;
 
   return <section className={`dashboard-page ${SETTINGS_COLUMN_MAX_WIDTH_CLASS}`}>
     <PageHeader className={SETTINGS_COLUMN_MAX_WIDTH_CLASS} title={t('apiKeys.title')} />
@@ -95,7 +85,7 @@ export default function DashboardServicesApiKeys() {
       <OutcomeMessageBar onDismiss={() => setPageError(null)}>{pageError}</OutcomeMessageBar>
     )}
 
-    {!loaded
+    {keys === null || upstreams === null
       ? <Panel><EmptyStateLine>{t('common.errors.viewUnavailable')}</EmptyStateLine></Panel>
       : <ApiKeysList
           busyIds={busyIds}

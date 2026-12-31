@@ -136,6 +136,43 @@ describe('API key detail subpage', () => {
     expect(router.state.location.pathname).toBe('/dashboard/services/api-keys');
   });
 
+  it('validates empty key name on submit and rotates a key with generate or custom source', async () => {
+    const rotated: ApiKey = { ...savedKey, key: 'sk-custom-rotated' };
+    const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/keys/key-1/rotate' && init?.method === 'POST') return Response.json(rotated);
+      if (String(input) === '/api/keys' && (!init?.method || init.method === 'GET')) return Response.json([rotated]);
+      return Response.json({ error: 'skip lease' }, { status: 500 });
+    });
+    vi.stubGlobal('fetch', fetch);
+
+    renderDetail(savedKey);
+
+    fireEvent.change(screen.getByLabelText(i18n.t('apiKeys.form.name')), { target: { value: '   ' } });
+    await act(async () => {
+      screen.getByRole('button', { name: i18n.t('ui.save') }).click();
+    });
+    expect(screen.getByText(i18n.t('apiKeys.validation.nameRequired'))).toBeTruthy();
+
+    await act(async () => {
+      screen.getByRole('button', { name: i18n.t('apiKeys.actions.rotate') }).click();
+    });
+    fireEvent.click(screen.getByRole('radio', { name: i18n.t('apiKeys.source.custom') }));
+
+    const submitRotate = () => screen.getAllByRole('button', { name: i18n.t('apiKeys.actions.rotate') }).at(-1)!;
+    await act(async () => { submitRotate().click(); });
+    expect(screen.getByText(i18n.t('apiKeys.validation.customKeyRequired'))).toBeTruthy();
+
+    fireEvent.change(screen.getByPlaceholderText(i18n.t('apiKeys.form.customKeyPlaceholder')), {
+      target: { value: '  sk-custom-rotated  ' },
+    });
+    await act(async () => { submitRotate().click(); });
+
+    expect(fetch).toHaveBeenCalledWith('/api/keys/key-1/rotate', expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ key_source: 'custom', custom_key: 'sk-custom-rotated' }),
+    }));
+  });
+
   it('renders client settings with inherited parent labels and persists overrides via PATCH', async () => {
     const updated: ApiKey = { ...savedKey, client_settings: { randomizeUpstreams: true } };
     const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

@@ -1,17 +1,19 @@
-import { zodResolver } from '@hookform/resolvers/zod';
-import { useCallback, useState } from 'react';
-import { useForm, useWatch } from 'react-hook-form';
-import { z } from 'zod';
+import { useCallback, useId, useState } from 'react';
 
 import { api, callApi } from '../../api/client';
 import type { ApiKey } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
-import { keySourceFields, keyWriteBody, refineKeySource, type KeySourceValues } from './source';
-import { KeySourceControl } from './source-field';
-import { DialogShell, OutcomeMessageBar, useOutcomeToasts, useDiscardGuard } from '@floway-dev/web-ui';
+import type { KeySource } from '@floway-dev/gateway-contracts';
+import {
+  ChoiceGroup,
+  DialogShell,
+  Input,
+  OutcomeMessageBar,
+  useDangerTextClass,
+  useDiscardGuard,
+  useOutcomeToasts,
+} from '@floway-dev/web-ui';
 import { Button, DialogActions, DialogTitle, Text } from '@floway-dev/web-winui';
-
-const rotateSchema = z.object(keySourceFields).superRefine(refineKeySource);
 
 export function RotateKeyDialog({
   apiKey,
@@ -25,28 +27,41 @@ export function RotateKeyDialog({
   onSaved: (key: ApiKey) => Promise<void> | void;
 }) {
   const { t } = useTranslation();
+  const dangerText = useDangerTextClass();
   const toasts = useOutcomeToasts();
-  const { control, formState: { errors }, handleSubmit, setValue } = useForm<KeySourceValues>({
-    defaultValues: { customKey: '', keySource: 'generate' },
-    resolver: zodResolver(rotateSchema),
-  });
-  const values = useWatch({ control }) as KeySourceValues;
+  const [keySource, setKeySource] = useState<KeySource>('generate');
+  const [customKey, setCustomKey] = useState('');
+  const [submitted, setSubmitted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const errorId = useId();
   const close = useCallback(() => onOpenChange(false), [onOpenChange]);
-  const { discardConfirmation, requestClose } = useDiscardGuard({ onClose: close, values });
+  const { discardConfirmation, requestClose } = useDiscardGuard({
+    onClose: close,
+    values: { customKey, keySource },
+  });
   const snapName = apiKey.name;
-  const rotate = async (values: KeySourceValues) => {
+  const label = t('apiKeys.form.customKey');
+  const trimmedKey = customKey.trim();
+  const customKeyError = submitted && keySource === 'custom' && !trimmedKey
+    ? t('apiKeys.validation.customKeyRequired')
+    : undefined;
+
+  const rotate = async () => {
     // disabledFocusable leaves the submit button submittable while the rotation
     // is in flight, so this guard is what makes a second press inert.
     if (saving) return;
+    setSubmitted(true);
+    if (keySource === 'custom' && !trimmedKey) return;
     setSaving(true);
     setError(null);
     try {
       const handle = toasts.start(t('apiKeys.toast.rotate.pending', { name: snapName }));
       const result = await callApi(() => api.api.keys[':id'].rotate.$post({
         param: { id: apiKey.id },
-        json: keyWriteBody(values.keySource, values.customKey),
+        json: keySource === 'custom'
+          ? { key_source: 'custom', custom_key: trimmedKey }
+          : { key_source: 'generate' },
       }));
       if (result.error) {
         handle.settle();
@@ -65,7 +80,7 @@ export function RotateKeyDialog({
     <>{discardConfirmation}<DialogShell
       open={open}
       onOpenChange={(_, data) => { if (!data.open && !saving) requestClose(); }}
-      onSubmit={() => void handleSubmit(rotate)()}
+      onSubmit={() => void rotate()}
       title={<DialogTitle>{t('apiKeys.rotate.title')}</DialogTitle>}
       actions={
         <DialogActions>
@@ -81,14 +96,40 @@ export function RotateKeyDialog({
       <Text size={200} className="text-fui-fg2">
         {t('apiKeys.rotate.message', { name: snapName })}
       </Text>
-      <KeySourceControl
-        customKey={values.customKey}
-        disabled={saving}
-        error={errors.customKey?.message ? t(errors.customKey.message) : undefined}
-        onCustomKeyChange={value => setValue('customKey', value, { shouldValidate: true })}
-        onSourceChange={value => setValue('keySource', value, { shouldValidate: true })}
-        source={values.keySource}
-      />
+      <div
+        aria-describedby={customKeyError ? errorId : undefined}
+        aria-label={label}
+        className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 min-w-0 max-[620px]:grid-cols-1"
+        role="group"
+      >
+        <ChoiceGroup
+          ariaLabel={label}
+          items={[
+            { value: 'generate', label: t('apiKeys.source.generate'), disabled: saving },
+            { value: 'custom', label: t('apiKeys.source.custom'), disabled: saving },
+          ]}
+          onChange={value => setKeySource(value as KeySource)}
+          value={keySource}
+        />
+        <Input
+          aria-invalid={Boolean(customKeyError)}
+          aria-label={label}
+          disabled={saving || keySource !== 'custom'}
+          onChange={(_, data) => setCustomKey(data.value)}
+          placeholder={t('apiKeys.form.customKeyPlaceholder')}
+          value={customKey}
+        />
+        {customKeyError && (
+          <Text
+            className={`col-start-2 max-[620px]:col-start-1 ${dangerText}`}
+            id={errorId}
+            role="alert"
+            size={200}
+          >
+            {customKeyError}
+          </Text>
+        )}
+      </div>
       {error && <OutcomeMessageBar onDismiss={() => setError(null)}>{error}</OutcomeMessageBar>}
     </DialogShell></>
   );

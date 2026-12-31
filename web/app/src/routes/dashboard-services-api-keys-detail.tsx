@@ -17,32 +17,12 @@ import {
   SETTINGS_COLUMN_MAX_WIDTH_CLASS,
 } from '@floway-dev/web-ui';
 
-interface DetailEntry {
-  instanceKey: string;
-  paramKeyId: string | undefined;
-  adoptedKeyId: string | null;
-  mode: 'create' | 'edit';
-  initialKey: ApiKey | null;
-}
-
-const buildDetailEntry = (paramKeyId: string | undefined, keys: ApiKey[] | null): DetailEntry => {
-  if (paramKeyId === 'new') {
-    return {
-      instanceKey: 'new',
-      paramKeyId,
-      adoptedKeyId: null,
-      mode: 'create',
-      initialKey: null,
-    };
-  }
-  return {
-    instanceKey: paramKeyId ?? '',
-    paramKeyId,
-    adoptedKeyId: null,
-    mode: 'edit',
-    initialKey: keys?.find(item => item.id === paramKeyId) ?? null,
-  };
-};
+const buildDetailEntry = (paramKeyId: string | undefined, keys: ApiKey[] | null) => ({
+  instanceKey: paramKeyId ?? '',
+  paramKeyId,
+  adoptedKeyId: null as string | null,
+  initialKey: paramKeyId === 'new' ? null : (keys?.find(item => item.id === paramKeyId) ?? null),
+});
 
 export async function clientLoader({ request }: Route.ClientLoaderArgs) {
   requireDashboardSession(request);
@@ -52,17 +32,13 @@ export async function clientLoader({ request }: Route.ClientLoaderArgs) {
 export default function DashboardServicesApiKeysDetail({ params }: Route.ComponentProps) {
   const { t } = useTranslation();
   const leaving = useContext(PageLeavingFrameContext);
-  const keys = useApiKeysDataStore(state => state.keys);
-  const upstreams = useApiKeysDataStore(state => state.upstreams);
-  const models = useApiKeysDataStore(state => state.models);
-  const clientSettings = useApiKeysDataStore(state => state.clientSettings);
-  const error = useApiKeysDataStore(state => state.error);
+  const { keys, upstreams, models, clientSettings, error } = useApiKeysDataStore();
 
   // Capture the entry snapshot per target key so an in-place `/new` -> `/:id`
   // replacement stays mounted without flicker and a leaving detail frame never
   // redirects mid-exit after deleting its key, while switching to another key
   // without an outer frame remount still loads the newly targeted key.
-  const [entry, setEntry] = useState<DetailEntry>(() => buildDetailEntry(params.keyId, keys));
+  const [entry, setEntry] = useState(() => buildDetailEntry(params.keyId, keys));
   if (!leaving && params.keyId !== entry.paramKeyId && params.keyId !== entry.adoptedKeyId) {
     setEntry(buildDetailEntry(params.keyId, keys));
   }
@@ -74,7 +50,7 @@ export default function DashboardServicesApiKeysDetail({ params }: Route.Compone
         className={SETTINGS_COLUMN_MAX_WIDTH_CLASS}
         segments={[
           { label: t('apiKeys.title'), to: '/dashboard/services/api-keys' },
-          { label: t(entry.mode === 'create' ? 'apiKeys.detail.documentTitleNew' : 'apiKeys.detail.documentTitleEdit') },
+          { label: t(entry.paramKeyId === 'new' ? 'apiKeys.detail.documentTitleNew' : 'apiKeys.detail.documentTitleEdit') },
         ]}
       />
       {error && <OutcomeMessageBar>{error}</OutcomeMessageBar>}
@@ -82,14 +58,9 @@ export default function DashboardServicesApiKeysDetail({ params }: Route.Compone
     </section>;
   }
 
-  if (entry.mode === 'edit' && entry.initialKey === null) {
+  if (entry.paramKeyId !== 'new' && entry.initialKey === null) {
     return leaving ? null : <Navigate replace to="/dashboard/services/api-keys" />;
   }
-
-  const parentClientSettings = resolveClientSettings({
-    global: clientSettings.global,
-    user: clientSettings.user,
-  });
 
   return <section className={`dashboard-page ${SETTINGS_COLUMN_MAX_WIDTH_CLASS}`}>
     {error && <OutcomeMessageBar>{error}</OutcomeMessageBar>}
@@ -98,7 +69,10 @@ export default function DashboardServicesApiKeysDetail({ params }: Route.Compone
       key={entry.instanceKey}
       models={models}
       onCreatedKey={id => setEntry(current => ({ ...current, adoptedKeyId: id }))}
-      parentClientSettings={parentClientSettings}
+      parentClientSettings={resolveClientSettings({
+        global: clientSettings.global,
+        user: clientSettings.user,
+      })}
       upstreams={upstreams}
     />
   </section>;

@@ -4,11 +4,8 @@ import {
   KeyReset24Regular,
   TextEditStyle24Regular,
 } from '@fluentui/react-icons';
-import { zodResolver } from '@hookform/resolvers/zod';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Controller, useForm, useWatch } from 'react-hook-form';
 import { useBlocker, useLocation, useNavigate, type BlockerFunction } from 'react-router';
-import { z } from 'zod';
 
 import { api, callApi } from '../../api/client';
 import type { ApiKey, ControlPlaneModel, UpstreamOption } from '../../api/types';
@@ -23,7 +20,7 @@ import { ClientSettingsSectionHeader } from '../client-settings/section-header';
 import { reachableModels } from '../models/reachability';
 import { UpstreamAccessControl } from '../upstreams/access-control';
 import { AgentSetupCard } from './agent-setup-card';
-import { reloadApiKeys, useApiKeysDataStore } from './data-store';
+import { deleteApiKeyAndSync, syncApiKeysAfterMutation, useApiKeysDataStore } from './data-store';
 import { KeyIcon } from './key-icons';
 import { RotateKeyDialog } from './rotate-dialog';
 import { sortApiKeysByName, type ResolvedClientSettings } from '@floway-dev/gateway-contracts';
@@ -51,12 +48,13 @@ import {
 } from '@floway-dev/web-ui';
 import { Button, Field } from '@floway-dev/web-winui';
 
-interface KeyFormValues {
+interface KeyDraft {
   enabled: boolean;
   name: string;
   upstreamOverride: boolean;
   upstreamIds: string[];
   dumpRetention: RetentionValue;
+  clientSettings: ClientSettingsDraft;
 }
 
 const DUMP_RETENTION_PRESETS = [
@@ -66,25 +64,21 @@ const DUMP_RETENTION_PRESETS = [
   { seconds: 7 * 86400 },
 ] as const;
 
-const capturedRequestsPath = (keyId: string) => `/dashboard/monitor/requests?key=${encodeURIComponent(keyId)}`;
+const draftFromKey = (apiKey: ApiKey | null): KeyDraft => ({
+  enabled: apiKey?.enabled ?? true,
+  name: apiKey?.name ?? '',
+  upstreamOverride: apiKey?.upstream_ids !== null && apiKey?.upstream_ids !== undefined,
+  upstreamIds: apiKey?.upstream_ids ?? [],
+  dumpRetention: apiKey?.dump_retention_seconds ?? null,
+  clientSettings: apiKey?.client_settings ?? {},
+});
 
-const keyFormSchema = z
-  .object({
-    enabled: z.boolean(),
-    name: z.string().trim().min(1, 'apiKeys.validation.nameRequired'),
-    upstreamOverride: z.boolean(),
-    upstreamIds: z.array(z.string()),
-    dumpRetention: z.union([z.number(), z.null(), z.literal('invalid')]),
-  })
-  .superRefine((value, ctx) => {
-    if (value.dumpRetention === 'invalid') {
-      ctx.addIssue({
-        code: 'custom',
-        message: 'ui.retention.invalid',
-        path: ['dumpRetention'],
-      });
-    }
-  });
+const comparableDraft = (draft: KeyDraft) => canonicalJson({
+  ...draft,
+  clientSettings: hasInvalidClientSettingsDraft(draft.clientSettings)
+    ? draft.clientSettings
+    : toClientSettingsOverrides(draft.clientSettings),
+});
 
 export function ApiKeyDetailPage({
   initialKey,
@@ -105,58 +99,40 @@ export function ApiKeyDetailPage({
   const rewrite = useEntryRewrite();
   const toasts = useOutcomeToasts();
   const clipboard = useCopyToClipboard();
-  const storedKeys = useApiKeysDataStore(state => state.keys);
-  const pickerQuery = useApiKeysDataStore(state => state.pickerQuery);
-  const pickerScrollTop = useApiKeysDataStore(state => state.pickerScrollTop);
-  const pickerHasScroll = useApiKeysDataStore(state => state.pickerHasScroll);
-  const setPickerQuery = useApiKeysDataStore(state => state.setPickerQuery);
-  const setPickerScrollTop = useApiKeysDataStore(state => state.setPickerScrollTop);
+  const {
+    keys: storedKeys,
+    pickerQuery,
+    pickerScrollTop,
+    pickerHasScroll,
+    setPickerQuery,
+    setPickerScrollTop,
+  } = useApiKeysDataStore();
 
   const [savedKey, setSavedKey] = useState<ApiKey | null>(initialKey);
   const isCreate = savedKey === null;
+  const [draft, setDraft] = useState<KeyDraft>(() => draftFromKey(initialKey));
+  const [submitted, setSubmitted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteAnchor, setDeleteAnchor] = useState<HTMLElement | null>(null);
   const rotateDialog = useDialogInvocation<ApiKey>();
-
-  const [clientSettings, setClientSettings] = useState<ClientSettingsDraft>(
-    () => initialKey?.client_settings ?? {},
-  );
-
-  // Holds the canonical JSON of the last persisted (or initial) form snapshot
-  // so dirtiness stays accurate even when fields write through setValue.
-  const [baseline, setBaseline] = useState(() => canonicalJson({
-    values: keyFormDefaults(initialKey),
-    clientSettings,
-  }));
   // Set before navigating away after Save & Return, in-place Create, or Delete
   // so the unsaved navigation blocker never prompts on a committed exit.
   const bypassBlockerRef = useRef(false);
 
-  const {
-    control,
-    handleSubmit,
-    reset,
-    setValue,
-    formState: { errors },
-  } = useForm<KeyFormValues>({
-    resolver: zodResolver(keyFormSchema),
-    defaultValues: keyFormDefaults(initialKey),
-  });
-  const values = useWatch({ control }) as KeyFormValues;
+  const patchDraft = (patch: Partial<KeyDraft>) => setDraft(current => ({ ...current, ...patch }));
+  const trimmedName = draft.name.trim();
+  const nameError = submitted && !trimmedName ? t('apiKeys.validation.nameRequired') : undefined;
   const scopedModelsPreview = useMemo<ModelCatalogPreview>(() => ({
     status: 'ready',
     models: reachableModels(
       models,
-      values.upstreamOverride ? values.upstreamIds : null,
+      draft.upstreamOverride ? draft.upstreamIds : null,
     ),
-  }), [models, values.upstreamOverride, values.upstreamIds]);
-  const hasInvalidClientSettings = hasInvalidClientSettingsDraft(clientSettings);
-  const comparableClientSettings = hasInvalidClientSettings
-    ? clientSettings
-    : toClientSettingsOverrides(clientSettings);
-  const hasUnsavedChanges = canonicalJson({ values, clientSettings: comparableClientSettings }) !== baseline;
+  }), [models, draft.upstreamOverride, draft.upstreamIds]);
+  const hasInvalidClientSettings = hasInvalidClientSettingsDraft(draft.clientSettings);
+  const hasUnsavedChanges = comparableDraft(draft) !== comparableDraft(draftFromKey(savedKey));
 
   // Re-arm the navigation blocker once an intentional in-place URL rewrite lands.
   useEffect(() => {
@@ -180,8 +156,8 @@ export function ApiKeyDetailPage({
   }
 
   useEffect(() => {
+    if (!hasUnsavedChanges) return;
     const handler = (event: BeforeUnloadEvent) => {
-      if (!hasUnsavedChanges) return;
       event.preventDefault();
     };
     window.addEventListener('beforeunload', handler);
@@ -190,7 +166,7 @@ export function ApiKeyDetailPage({
 
   const retentionWarning = retentionWarningText(
     savedKey?.dump_retention_seconds ?? null,
-    values.dumpRetention,
+    draft.dumpRetention,
     t,
   );
   const savedEffectiveOpenAIResponsesRetentionSeconds = savedKey === null
@@ -201,7 +177,7 @@ export function ApiKeyDetailPage({
   // AND the retention setting matches what is currently saved on the server.
   const showCapturedRequestsCard = savedKey !== null
     && savedKey.dump_retention_seconds !== null
-    && values.dumpRetention === savedKey.dump_retention_seconds;
+    && draft.dumpRetention === savedKey.dump_retention_seconds;
 
   const agentSetupModels = useMemo(
     () => (savedKey ? reachableModels(models, savedKey.upstream_ids) : []),
@@ -221,22 +197,20 @@ export function ApiKeyDetailPage({
     }));
   }, [savedKey, storedKeys]);
 
-  const handleSwitchKey = (item: { id: string }) => {
-    if (savedKey !== null && item.id === savedKey.id) return;
-    void navigate(`/dashboard/services/api-keys/${encodeURIComponent(item.id)}`, pageNavigation);
-  };
-
-  const persist = async (submitted: KeyFormValues, returnAfterSave: boolean) => {
+  const persist = async (returnAfterSave: boolean) => {
     if (saving || hasInvalidClientSettings) return;
+    setSubmitted(true);
+    if (!trimmedName || draft.dumpRetention === 'invalid') return;
+    const retention = parsedRetention(draft.dumpRetention);
     setSaving(true);
     setError(null);
     try {
       const common = {
-        name: submitted.name.trim(),
-        enabled: submitted.enabled,
-        upstream_ids: submitted.upstreamOverride ? submitted.upstreamIds : null,
-        dump_retention_seconds: parsedRetention(submitted.dumpRetention),
-        client_settings: toClientSettingsOverrides(clientSettings),
+        name: trimmedName,
+        enabled: draft.enabled,
+        upstream_ids: draft.upstreamOverride ? draft.upstreamIds : null,
+        dump_retention_seconds: retention,
+        client_settings: toClientSettingsOverrides(draft.clientSettings),
       };
       const mutationKind = savedKey === null ? 'create' : 'edit';
       const handle = toasts.start(t(`apiKeys.toast.${mutationKind}.pending`, { name: common.name }));
@@ -253,57 +227,37 @@ export function ApiKeyDetailPage({
         setError(result.error.message);
         return;
       }
-      const refreshed = await reloadApiKeys();
+      const refreshed = await syncApiKeysAfterMutation(store => store.upsertKeyLocal(result.data));
       if (refreshed.error !== null) {
-        useApiKeysDataStore.getState().upsertKeyLocal(result.data);
         if (returnAfterSave) useApiKeysDataStore.getState().setError(refreshed.error);
         else setError(refreshed.error);
       }
-      const nextKey = refreshed.data?.find(item => item.id === result.data.id) ?? result.data;
-      const nextValues = keyFormDefaults(nextKey);
-      const nextClientSettings = nextKey.client_settings;
+      const nextKey = refreshed.keys?.find(item => item.id === result.data.id) ?? result.data;
       const wasCreate = savedKey === null;
       setSavedKey(nextKey);
-      reset(nextValues);
-      setClientSettings(nextClientSettings);
-      setBaseline(canonicalJson({ values: nextValues, clientSettings: nextClientSettings }));
+      setDraft(draftFromKey(nextKey));
+      setSubmitted(false);
       handle.succeed(t(`apiKeys.toast.${mutationKind}.success`, { name: nextKey.name }));
       if (returnAfterSave) {
         bypassBlockerRef.current = true;
         void navigate('/dashboard/services/api-keys', slideBackNavigation);
       } else if (wasCreate) {
-        const nextPath = `/dashboard/services/api-keys/${encodeURIComponent(nextKey.id)}`;
         onCreatedKey?.(nextKey.id);
         bypassBlockerRef.current = true;
-        void navigate(nextPath, rewrite);
+        void navigate(`/dashboard/services/api-keys/${encodeURIComponent(nextKey.id)}`, rewrite);
       }
     } finally {
       setSaving(false);
     }
   };
 
-  const submitForm = (returnAfterSave: boolean) => {
-    void handleSubmit(submitted => persist(submitted, returnAfterSave))();
-  };
-
-  const handleCancel = () => {
-    void navigate('/dashboard/services/api-keys', slideBackNavigation);
-  };
-
   const handleDelete = async (): Promise<string | null> => {
     if (!savedKey) return null;
-    const handle = toasts.start(t('apiKeys.toast.delete.pending', { name: savedKey.name }));
-    const result = await callApi(() => api.api.keys[':id'].$delete({ param: { id: savedKey.id } }));
-    if (result.error) {
-      handle.settle();
-      return result.error.message;
-    }
-    const refreshed = await reloadApiKeys();
-    if (refreshed.error !== null) {
-      useApiKeysDataStore.getState().removeKeyLocal(savedKey.id);
-      useApiKeysDataStore.getState().setError(refreshed.error);
-    }
-    handle.succeed(t('apiKeys.toast.delete.success', { name: savedKey.name }));
+    const result = await deleteApiKeyAndSync(savedKey, toasts, {
+      pending: t('apiKeys.toast.delete.pending', { name: savedKey.name }),
+      success: t('apiKeys.toast.delete.success', { name: savedKey.name }),
+    });
+    if (!result.ok) return result.error;
     bypassBlockerRef.current = true;
     void navigate('/dashboard/services/api-keys', slideBackNavigation);
     return null;
@@ -327,7 +281,11 @@ export function ApiKeyDetailPage({
                   listAriaLabel={t('apiKeys.list.ariaLabel')}
                   onQueryChange={setPickerQuery}
                   onScrollTopChange={setPickerScrollTop}
-                  onSelect={handleSwitchKey}
+                  onSelect={item => {
+                    if (item.id !== savedKey.id) {
+                      void navigate(`/dashboard/services/api-keys/${encodeURIComponent(item.id)}`, pageNavigation);
+                    }
+                  }}
                   placeholder={t('apiKeys.switcher.placeholder')}
                   query={pickerQuery}
                   scrollTop={pickerScrollTop}
@@ -346,7 +304,7 @@ export function ApiKeyDetailPage({
       className={SETTINGS_PAGE_CLASS}
       onSubmit={event => {
         event.preventDefault();
-        submitForm(false);
+        void persist(false);
       }}
     >
       <div className={SETTINGS_SECTION_HEADER_CLASS}>
@@ -355,34 +313,29 @@ export function ApiKeyDetailPage({
 
       <SettingsCard
         action={<SettingsSwitch
-          checked={values.enabled}
+          checked={draft.enabled}
           disabled={saving}
           label={t('apiKeys.form.enabled')}
-          onChange={checked => setValue('enabled', checked)}
+          onChange={enabled => patchDraft({ enabled })}
         />}
         description={t('apiKeys.form.enabledHint')}
         header={t('apiKeys.form.enabled')}
-        icon={<KeyIcon enabled={values.enabled} />}
+        icon={<KeyIcon enabled={draft.enabled} />}
       />
 
       <SettingsCard
-        action={<Controller
-          control={control}
-          name="name"
-          render={({ field }) => (
-            <Field
-              validationMessage={errors.name?.message ? t(errors.name.message) : undefined}
-              validationState={errors.name ? 'error' : 'none'}
-            >
-              <Input
-                {...field}
-                aria-label={t('apiKeys.form.name')}
-                disabled={saving}
-                placeholder={t('apiKeys.form.namePlaceholder')}
-              />
-            </Field>
-          )}
-        />}
+        action={<Field
+          validationMessage={nameError}
+          validationState={nameError ? 'error' : 'none'}
+        >
+          <Input
+            aria-label={t('apiKeys.form.name')}
+            disabled={saving}
+            onChange={(_, data) => patchDraft({ name: data.value })}
+            placeholder={t('apiKeys.form.namePlaceholder')}
+            value={draft.name}
+          />
+        </Field>}
         description={t('apiKeys.form.nameHint')}
         header={t('apiKeys.form.name')}
         icon={<TextEditStyle24Regular />}
@@ -391,47 +344,36 @@ export function ApiKeyDetailPage({
       <UpstreamAccessControl
         available={upstreams}
         disabled={saving}
-        ids={values.upstreamIds}
-        override={values.upstreamOverride}
-        onChange={next => {
-          setValue('upstreamOverride', next.override);
-          setValue('upstreamIds', next.ids);
-        }}
+        ids={draft.upstreamIds}
+        override={draft.upstreamOverride}
+        onChange={next => patchDraft({ upstreamOverride: next.override, upstreamIds: next.ids })}
       />
 
-      <Controller
-        control={control}
-        name="dumpRetention"
-        render={({ field }) => (
-          <>
-            <RetentionField
-              description={t('apiKeys.form.retentionHint')}
-              disabled={saving}
-              icon={<History24Regular />}
-              label={t('apiKeys.form.retention')}
-              offLabel={t('apiKeys.retention.offCapture')}
-              offValue={null}
-              presets={DUMP_RETENTION_PRESETS}
-              value={field.value}
-              onChange={field.onChange}
-            />
-            {retentionWarning !== null && (
-              <OutcomeMessageBar intent="warning">{retentionWarning}</OutcomeMessageBar>
-            )}
-          </>
-        )}
+      <RetentionField
+        description={t('apiKeys.form.retentionHint')}
+        disabled={saving}
+        icon={<History24Regular />}
+        label={t('apiKeys.form.retention')}
+        offLabel={t('apiKeys.retention.offCapture')}
+        offValue={null}
+        onChange={dumpRetention => patchDraft({ dumpRetention })}
+        presets={DUMP_RETENTION_PRESETS}
+        value={draft.dumpRetention}
       />
+      {retentionWarning !== null && (
+        <OutcomeMessageBar intent="warning">{retentionWarning}</OutcomeMessageBar>
+      )}
 
       <ClientSettingsSectionHeader scope="key" />
 
       <ClientSettingsCards
         disabled={saving}
         modelsPreview={scopedModelsPreview}
-        onChange={setClientSettings}
+        onChange={clientSettings => patchDraft({ clientSettings })}
         parent={parentClientSettings}
         savedEffectiveOpenAIResponsesRetentionSeconds={savedEffectiveOpenAIResponsesRetentionSeconds}
         scope="key"
-        value={clientSettings}
+        value={draft.clientSettings}
       />
 
       {error && (
@@ -441,25 +383,24 @@ export function ApiKeyDetailPage({
       )}
 
       <div className="flex flex-wrap items-center justify-start gap-2 mt-3">
-        <Button disabled={saving} onClick={handleCancel}>
+        <Button disabled={saving} onClick={() => void navigate('/dashboard/services/api-keys', slideBackNavigation)}>
           {t('ui.cancel')}
         </Button>
-        <Button
-          appearance="secondary"
-          disabled={!isCreate && !hasUnsavedChanges}
-          disabledFocusable={saving || hasInvalidClientSettings}
-          type="submit"
-        >
-          {isCreate ? t('apiKeys.actions.create') : t('ui.save')}
-        </Button>
-        <Button
-          appearance="primary"
-          disabled={!isCreate && !hasUnsavedChanges}
-          disabledFocusable={saving || hasInvalidClientSettings}
-          onClick={() => submitForm(true)}
-        >
-          {isCreate ? t('apiKeys.actions.createAndReturn') : t('apiKeys.actions.saveAndReturn')}
-        </Button>
+        {([
+          { primary: false, labelKey: isCreate ? 'apiKeys.actions.create' : 'ui.save' },
+          { primary: true, labelKey: isCreate ? 'apiKeys.actions.createAndReturn' : 'apiKeys.actions.saveAndReturn' },
+        ] as const).map(button => (
+          <Button
+            appearance={button.primary ? 'primary' : 'secondary'}
+            disabled={!isCreate && !hasUnsavedChanges}
+            disabledFocusable={saving || hasInvalidClientSettings}
+            key={button.labelKey}
+            onClick={button.primary ? () => void persist(true) : undefined}
+            type={button.primary ? 'button' : 'submit'}
+          >
+            {t(button.labelKey)}
+          </Button>
+        ))}
       </div>
     </form>
 
@@ -483,7 +424,7 @@ export function ApiKeyDetailPage({
               header={t('apiKeys.actions.viewCapturedRequests')}
               icon={<History24Regular />}
               navigationOptions={pageNavigation}
-              to={capturedRequestsPath(savedKey.id)}
+              to={`/dashboard/monitor/requests?key=${encodeURIComponent(savedKey.id)}`}
             />
           )}
 
@@ -523,12 +464,9 @@ export function ApiKeyDetailPage({
             key={rotateDialog.invocation.key}
             onOpenChange={open => { if (!open) rotateDialog.close(); }}
             onSaved={async rotated => {
-              const refreshed = await reloadApiKeys();
-              if (refreshed.error !== null) {
-                useApiKeysDataStore.getState().upsertKeyLocal(rotated);
-                setError(refreshed.error);
-              }
-              setSavedKey(refreshed.data?.find(item => item.id === rotated.id) ?? rotated);
+              const refreshed = await syncApiKeysAfterMutation(store => store.upsertKeyLocal(rotated));
+              if (refreshed.error !== null) setError(refreshed.error);
+              setSavedKey(refreshed.keys?.find(item => item.id === rotated.id) ?? rotated);
             }}
             open={rotateDialog.isOpen}
           />
@@ -550,14 +488,6 @@ export function ApiKeyDetailPage({
     />}
   </div>;
 }
-
-const keyFormDefaults = (apiKey: ApiKey | null): KeyFormValues => ({
-  enabled: apiKey?.enabled ?? true,
-  name: apiKey?.name ?? '',
-  upstreamOverride: apiKey?.upstream_ids !== null && apiKey?.upstream_ids !== undefined,
-  upstreamIds: apiKey?.upstream_ids ?? [],
-  dumpRetention: apiKey?.dump_retention_seconds ?? null,
-});
 
 const retentionWarningText = (
   previous: number | null,

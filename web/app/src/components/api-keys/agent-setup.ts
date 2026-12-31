@@ -1,42 +1,12 @@
 import type { InferResponseType } from 'hono/client';
 
 import type { api } from '../../api/client';
+import { defaultAgentSetupConfiguration } from '@floway-dev/gateway-agent-setup-shared';
 
 export type AgentSetupLease = Extract<InferResponseType<typeof api.api.setup.$put>, { status: 'ok' }>;
 export type AgentSetupConfiguration = AgentSetupLease['configuration'];
 
-// What the form is edited into before a lease answers. The gateway authors the
-// real first-use configuration and the dashboard never sees that code — types
-// cross this boundary, values do not — so the field set here is held to the
-// contract by the annotation: a field added or dropped server-side fails this
-// literal to compile. The values only decide what the fields render in the
-// seconds before a lease arrives, and they cannot reach a saved configuration,
-// because applyLocalAgentSetupChanges measures the draft against this same
-// object and copies nothing that was left alone.
-export const blankAgentSetupDraft = (): AgentSetupConfiguration => ({
-  apiKeyId: '',
-  claudeCode: {
-    model: null,
-    defaultFableModel: null,
-    defaultOpusModel: null,
-    defaultSonnetModel: null,
-    defaultHaikuModel: null,
-    effortLevel: null,
-    cleanupPeriodDays: null,
-    optOutAiAttribution: false,
-    disableAutoMemory: false,
-    disableAgentView: false,
-    disableArtifact: false,
-    modelDiscovery: true,
-  },
-  codex: { model: null, reasoningEffort: null },
-  pi: { provider: '', model: null, thinkingLevel: null, retry: { enabled: null, maxRetries: null } },
-  omp: { provider: '', model: null, retry: { enabled: null, maxRetries: null } },
-});
-
-export const cloneAgentSetupConfiguration = (
-  configuration: AgentSetupConfiguration,
-): AgentSetupConfiguration => structuredClone(configuration);
+export const blankAgentSetupDraft = (): AgentSetupConfiguration => defaultAgentSetupConfiguration('');
 
 export type AgentSetupPlatform = 'unix' | 'windows';
 
@@ -61,7 +31,7 @@ export const applyLocalAgentSetupChanges = (
   local: AgentSetupConfiguration,
   baseline: AgentSetupConfiguration,
 ): AgentSetupConfiguration => {
-  const merged = cloneAgentSetupConfiguration(server);
+  const merged = structuredClone(server);
   copyChangedFields(merged.claudeCode, local.claudeCode, baseline.claudeCode);
   copyChangedFields(merged.codex, local.codex, baseline.codex);
   copyChangedFields(merged.pi, local.pi, baseline.pi);

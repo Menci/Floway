@@ -106,7 +106,3 @@ export const buildAgentModelOptions = (
   }
   return options;
 };
-
-export const modelOptions = (models: ControlPlaneModel[], family: 'claude' | 'codex' | 'pi' | 'omp', picker: ClaudePicker) => {
-  return buildAgentModelOptions(models, family === 'claude' ? { family, picker } : { family });
-};

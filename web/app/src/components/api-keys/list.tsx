@@ -293,14 +293,15 @@ function ApiKeyMetaTooltip({
               {resolvedUpstreams.map(item => <Text key={item.id} size={200}>{item.name}</Text>)}
             </div>}
     </div>
-    <div className={styles.tooltipSection}>
-      <Text size={200} weight="semibold">{t('apiKeys.list.tooltipLastUsed')}</Text>
-      <Text size={200}>{apiKey.last_used_at ? dateTime(apiKey.last_used_at, locale) : t('apiKeys.list.neverUsed')}</Text>
-    </div>
-    <div className={styles.tooltipSection}>
-      <Text size={200} weight="semibold">{t('apiKeys.list.tooltipCreated')}</Text>
-      <Text size={200}>{dateTime(apiKey.created_at, locale)}</Text>
-    </div>
+    {([
+      [t('apiKeys.list.tooltipLastUsed'), apiKey.last_used_at ? dateTime(apiKey.last_used_at, locale) : t('apiKeys.list.neverUsed')],
+      [t('apiKeys.list.tooltipCreated'), dateTime(apiKey.created_at, locale)],
+    ] as const).map(([heading, value]) => (
+      <div className={styles.tooltipSection} key={heading}>
+        <Text size={200} weight="semibold">{heading}</Text>
+        <Text size={200}>{value}</Text>
+      </div>
+    ))}
   </div>;
 }
 
