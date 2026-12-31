@@ -1,5 +1,5 @@
 import { createIRCollector } from './collector.ts';
-import { irChoicePath, irItemPath, irPartPath, irPathKey, irRecordOwnerPaths } from './operation-paths.ts';
+import { irItemPath, irPartPath, irPathKey, irRecordOwnerPaths, irUnitPath } from './operation-paths.ts';
 import type { IREvent, IRPath, IRRecord, IRWrite } from './records.ts';
 import type { IROutputUsage, IROutputValue } from './types.ts';
 
@@ -29,13 +29,27 @@ export const createIRUnitIndexAllocator = () => {
   };
 };
 
+interface QueuedNode<T> {
+  readonly value: T;
+  next?: QueuedNode<T>;
+}
+
+// Linked nodes release opened units immediately instead of retaining them for the stream lifetime.
 export const createIRUnitQueue = <T>() => {
-  const items: T[] = [];
-  let cursor = 0;
+  let head: QueuedNode<T> | undefined;
+  let tail: QueuedNode<T> | undefined;
   return {
-    get head(): T | undefined { return items[cursor]; },
-    enqueue: (unit: T): void => { items.push(unit); },
-    dropHead: (): void => { cursor++; },
+    get head(): T | undefined { return head?.value; },
+    enqueue: (unit: T): void => {
+      const node: QueuedNode<T> = { value: unit };
+      if (tail === undefined) head = node;
+      else tail.next = node;
+      tail = node;
+    },
+    dropHead: (): void => {
+      head = head!.next;
+      if (head === undefined) tail = undefined;
+    },
   };
 };
 export type IRUnitQueue<T> = ReturnType<typeof createIRUnitQueue<T>>;
@@ -148,7 +162,7 @@ export const createIRBuilder = () => {
     if (!Number.isSafeInteger(index) || index < 0 || index > choices.size) throw new RangeError(`output IR choice index is out of sequence: ${index}`);
     while (choices.size <= index) {
       const choiceIndex = choices.size;
-      const path = irChoicePath(choiceIndex);
+      const path = irUnitPath('choice', choiceIndex);
       initialize(path, { items: [] });
       let open = true;
       const handle: IRChoiceHandle = {

@@ -30,7 +30,8 @@ const validateValue = (
   switch (node.kind) {
   case 'string':
     if (value === IRAbsent) {
-      if (kind === 'assign' || node.absent !== true) throw new TypeError(`IRAbsent is not allowed at ${irPathKey(path)}`);
+      if (kind === 'assign') throw new TypeError('IRAbsent must be assigned directly to call_id');
+      if (node.absent !== true) throw new TypeError(`IRAbsent is not allowed at ${irPathKey(path)}`);
     } else if (typeof value !== 'string') throw new TypeError(`output IR value must be a string: ${irPathKey(path)}`);
     return;
   case 'number':
@@ -109,9 +110,10 @@ export const createIRCollector = () => {
     closed.add(key);
     if (units.length > 1) {
       const parentKey = irPathKey(units[units.length - 2].path);
-      const count = (openChildren.get(parentKey) ?? 0) - 1;
-      if (count <= 0) openChildren.delete(parentKey);
-      else openChildren.set(parentKey, count);
+      const count = openChildren.get(parentKey);
+      if (count === undefined) throw new TypeError(`output IR lifecycle counter underflow: ${parentKey}`);
+      if (count === 1) openChildren.delete(parentKey);
+      else openChildren.set(parentKey, count - 1);
     }
   };
 

@@ -32,6 +32,48 @@ describe('output IR accumulator', () => {
     expect(() => collector.applyWrite({ type: 'write', kind: 'initialize', path: ['choices', 0, 'items', 1], value: { type: 'reasoning', summary: [IRAbsent] } })).toThrow();
   });
 
+  test('preserves sparse array skipping, rejects explicit undefined elements and invalid union variants, and resolves discriminant paths', () => {
+    const collector = createIRCollector();
+    collector.applyWrite({ type: 'write', kind: 'initialize', path: ['choices', 0], value: { items: [] } });
+    const sparseSummary: string[] = [];
+    sparseSummary[1] = '';
+    expect(collector.applyWrite({
+      type: 'write',
+      kind: 'initialize',
+      path: ['choices', 0, 'items', 0],
+      value: { type: 'reasoning', summary: sparseSummary } as any,
+    })).toBe(true);
+    collector.applyEvent({ type: 'item_end', choice: 0, item: 0 });
+
+    expect(() => collector.applyWrite({
+      type: 'write',
+      kind: 'initialize',
+      path: ['choices', 0, 'items', 1],
+      value: { type: 'reasoning', summary: [undefined] } as any,
+    })).toThrow('cannot contain undefined');
+
+    expect(() => collector.applyWrite({
+      type: 'write',
+      kind: 'initialize',
+      path: ['choices', 0, 'items', 1],
+      value: { type: 'not_an_item' } as any,
+    })).toThrow('unknown variant');
+
+    collector.applyWrite({ type: 'write', kind: 'initialize', path: ['choices', 0, 'items', 1], value: { type: 'message', content: [] } });
+    expect(collector.applyWrite({
+      type: 'write',
+      kind: 'assign',
+      path: ['choices', 0, 'items', 1, 'type'],
+      value: 'message',
+    })).toBe(false);
+    expect(() => collector.applyWrite({
+      type: 'write',
+      kind: 'assign',
+      path: ['choices', 0, 'items', 1, 'type'],
+      value: 123 as any,
+    })).toThrow('must be a string');
+  });
+
   test('rejects operations after part and item end', () => {
     const collector = createIRCollector();
     collector.applyWrite({ type: 'write', kind: 'initialize', path: ['choices', 0], value: { items: [] } });

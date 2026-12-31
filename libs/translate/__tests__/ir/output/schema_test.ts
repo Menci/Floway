@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
-import { irRecordOwnerPaths, resolveIRPath } from '../../../src/ir/output/operation-paths.ts';
+import { createIRUnitQueue } from '../../../src/ir/output/builder.ts';
+import { irEndedUnit, irItemPath, irPartPath, irRecordOwnerPaths, irUnitChain, irUnitPath, isIRItemPath, isIRPartPath, resolveIRPath } from '../../../src/ir/output/operation-paths.ts';
 
 const root = {
   choices: [{
@@ -30,5 +31,34 @@ describe('output IR schema queries', () => {
       .toEqual([item(0, 'content', 0), item(0), ['choices', 0]]);
     expect(irRecordOwnerPaths({ type: 'item_end', choice: 0, item: 1 }, root)).toEqual([item(1)]);
     expect(irRecordOwnerPaths({ type: 'ping' }, root)).toEqual([]);
+  });
+
+  test('unit paths and predicates are derived from the schema', () => {
+    expect(isIRItemPath(item(0), root)).toBe(true);
+    expect(isIRPartPath(item(0), root)).toBe(false);
+    expect(isIRPartPath(item(0, 'content', 1), root)).toBe(true);
+    expect(isIRPartPath(item(1, 'content', 0), root)).toBe(false);
+    expect(irUnitChain(item(0, 'content', 1, 'audio', 'data'), root).map(unit => unit.kind)).toEqual(['choice', 'item', 'part']);
+    expect(irItemPath(0, 3)).toEqual(item(3));
+    expect(irPartPath(0, 0, 1)).toEqual(item(0, 'content', 1));
+    expect(irUnitPath('choice', 2)).toEqual(['choices', 2]);
+    expect(irEndedUnit({ type: 'part_end', choice: 0, item: 0, part: 1 })?.path).toEqual(item(0, 'content', 1));
+    expect(() => irUnitPath('item', 0)).toThrow('take 2 indices');
+  });
+
+  test('unit queue dequeues in order without mutating payloads', () => {
+    const unit = Object.freeze({ name: 'shared' });
+    const first = createIRUnitQueue<{ readonly name: string }>();
+    const second = createIRUnitQueue<{ readonly name: string }>();
+    const next = { name: 'next' };
+    first.enqueue(unit);
+    first.enqueue(next);
+    second.enqueue(unit);
+    expect(first.head).toBe(unit);
+    first.dropHead();
+    expect(first.head).toBe(next);
+    expect(second.head).toBe(unit);
+    first.dropHead();
+    expect(first.head).toBeUndefined();
   });
 });
