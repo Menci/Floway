@@ -1,0 +1,74 @@
+import { expect, test } from 'vitest';
+
+import { createDeepSeekWebSearchBackend } from '../../src/backends/deepseek.ts';
+import { jsonResponse } from '@floway-dev/test-utils';
+
+test('DeepSeek sends text operators and maps summaries, dates and image sources', async () => {
+  const calls: Request[] = [];
+  const page = { title: 'Guide', url: 'https://example.com/guide', date: '2026-04-01T08:00:00+08:00' };
+  const backend = createDeepSeekWebSearchBackend('test', {
+    fetch: async (input, init) => {
+      calls.push(new Request(input, init));
+      return calls.length === 1
+        ? jsonResponse({ type: 'text', results: [{ ...page, summary: 'Details', snippet: 'Preview' }] })
+        : jsonResponse({
+            type: 'text_to_image',
+            results: [
+              { ...page, image: { originurl: 'https://example.com/a.jpg', image_alt: 'View' } },
+              { ...page, image: { url: null, thumbnail_url: 'https://images.example/temporary' } },
+            ],
+          });
+    },
+  });
+  const request = {
+    query: ' guide ', allowedDomains: ['example.com', 'example.org'], blockedDomains: ['news.example.org'],
+    language: 'zh-Hans', publishedAfter: '2026-04-01T00:00:00Z', maxResults: 80,
+  };
+  expect(await backend.search(request)).toEqual({
+    type: 'ok', results: [{ title: page.title, url: page.url, content: [{ type: 'text', text: 'Details' }], pageAge: page.date }],
+  });
+  expect(await backend.searchImages(request)).toEqual({
+    type: 'ok',
+    images: [
+      { imageUrl: 'https://example.com/a.jpg', sourceUrl: page.url, title: page.title, domain: 'example.com', description: 'View' },
+      { imageUrl: 'https://images.example/temporary', sourceUrl: page.url, title: page.title, domain: 'example.com', destinationHost: null },
+    ],
+  });
+  expect(calls[0].url).toBe('https://api.deepseek.com/v1/tools/search');
+  expect(calls[0].headers.get('authorization')).toBe('Bearer test');
+  expect(await calls[0].json()).toEqual({ type: 'text', query: 'guide site:example.com OR site:example.org -site:news.example.org lang:zh after:2026-04-01', count: 50 });
+  expect(await calls[1].json()).toEqual({ type: 'text_to_image', query: 'guide', count: 50 });
+});
+
+test('DeepSeek Fetch keeps per-URL errors and truncates Markdown on UTF-8 boundaries', async () => {
+  const urls = ['https://example.com/a', 'https://example.com/b'];
+  const backend = createDeepSeekWebSearchBackend('test', {
+    fetch: async (input, init) => {
+      const request = new Request(input, init);
+      expect(request.url).toBe('https://api.deepseek.com/v1/tools/fetch');
+      return (await request.json()).url === urls[0]
+        ? jsonResponse({ title: 'A', content: '一二' })
+        : jsonResponse({ error: { message: 'Missing' } }, 404);
+    },
+  });
+  expect(await backend.fetchPage({ urls, maxBytes: 4 })).toEqual({
+    type: 'ok',
+    pages: [{ url: urls[0], requestedUrl: urls[0], title: 'A', content: '一', truncated: true, fullContentBytes: 6 }],
+    failures: [{ url: urls[1], error: { code: 'unavailable', message: 'Missing' } }],
+  });
+});
+
+test('DeepSeek distinguishes a malformed search response from cancellation', async () => {
+  const controller = new AbortController();
+  const backend = createDeepSeekWebSearchBackend('test', {
+    fetch: async (_, init) => {
+      if (init?.signal) {
+        controller.abort(new Error('cancelled'));
+        init.signal.throwIfAborted();
+      }
+      return jsonResponse({ type: 'text_to_image', results: [] });
+    },
+  });
+  expect(await backend.search({ query: 'test' })).toMatchObject({ type: 'error', error: { code: 'unavailable' } });
+  await expect(backend.search({ query: 'test', signal: controller.signal })).rejects.toThrow('cancelled');
+});
