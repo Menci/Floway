@@ -7,14 +7,11 @@ import { testWebSearchConfigConnection, loadWebSearchConfig, parseWebSearchConfi
 export const getWebSearchConfigRoute = async (c: Context) => c.json(await loadWebSearchConfig());
 
 export const putWebSearchConfigRoute = async (c: CtxWithJson<typeof webSearchConfigSchema>) => {
-  const input = c.req.valid('json');
-  // A form loaded before the upgrade cannot supply the new credential.
-  const deepseek = input.deepseek ?? (await loadWebSearchConfig()).deepseek;
-  const config = await saveWebSearchConfig({ ...input, deepseek });
+  const config = await saveWebSearchConfig(c.req.valid('json'));
   return c.json(config);
 };
 
 export const testWebSearchConfigRoute = async (c: CtxWithJson<typeof webSearchConfigSchema>) => {
-  const result = await testWebSearchConfigConnection(parseWebSearchConfigStrict({ deepseek: { apiKey: '' }, ...c.req.valid('json') }));
+  const result = await testWebSearchConfigConnection(parseWebSearchConfigStrict(c.req.valid('json')));
   return c.json(result, result.ok ? 200 : 400);
 };

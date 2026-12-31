@@ -118,11 +118,14 @@ test('DeepSeek drops oversized domain hints and stops retrying when cancelled', 
   }
 });
 
-test('DeepSeek rejects mismatched result types and unusable images', async () => {
-  const backend = createDeepSeekWebSearchBackend('test', {
-    fetch: async () => jsonResponse({ type: 'text_to_image', results: [{ ...page, image: { url: 'file:///tmp/a' } }] }),
+test('DeepSeek distinguishes missing image links from malformed results', async () => {
+  const withImage = (image: object) => createDeepSeekWebSearchBackend('test', {
+    fetch: async () => jsonResponse({ type: 'text_to_image', results: [{ ...page, image }] }),
   });
-  for (const search of [backend.search, backend.searchImages]) {
-    expect(await search({ query: 'test' })).toMatchObject({ type: 'error', error: { code: 'unavailable' } });
-  }
+  const empty = withImage({ image_alt: '', url: null, thumbnail_url: null });
+  const invalid = withImage({ url: 'file:///tmp/a' });
+  const query = { query: 'test' };
+  expect(await empty.searchImages(query)).toEqual({ type: 'ok', images: [] });
+  expect(await empty.search(query)).toMatchObject({ type: 'error', error: { code: 'unavailable' } });
+  expect(await invalid.searchImages(query)).toMatchObject({ type: 'error', error: { code: 'unavailable' } });
 });

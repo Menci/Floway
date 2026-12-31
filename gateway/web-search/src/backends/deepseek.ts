@@ -166,7 +166,13 @@ export const createDeepSeekWebSearchBackend = (apiKey: string, deps?: { fetch?: 
           ...(original ? {} : { destinationHost: null }),
         }];
       });
-      if (response.results.length && !images.length) return failure('DeepSeek returned no usable images.');
+      if (response.results.length && !images.length) {
+        // The original URL is optional and both temporary links can be null.
+        // https://api-docs.deepseek.com/zh-cn/api/search/
+        const linksMissing = response.results.some(({ image }) => isJsonObject(image)
+          && (image.originurl == null || image.originurl === '') && image.url === null && image.thumbnail_url === null);
+        if (!linksMissing) return failure('DeepSeek returned no usable images.');
+      }
       return { type: 'ok', images: images.slice(0, response.count) };
     },
     async fetchPage({ urls, maxBytes, signal }) {

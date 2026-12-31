@@ -420,16 +420,13 @@ export const webSearchConfigSchema = z.object({
   tavily: z.object({ apiKey: z.string() }),
   microsoftWebIq: z.object({ apiKey: z.string() }),
   jina: z.object({ apiKey: z.string() }),
-  deepseek: z.object({ apiKey: z.string() }).exactOptional(),
+  deepseek: z.object({ apiKey: z.string() }),
   passthroughOpenAiSearch: z.object({
     enabled: z.boolean(),
     upstreamId: z.string(),
     model: z.string(),
   }),
 }).superRefine((config, ctx) => {
-  if (config.backend === 'deepseek' && !config.deepseek) {
-    ctx.addIssue({ code: 'custom', path: ['deepseek'], message: 'Missing DeepSeek configuration' });
-  }
   if (!config.passthroughOpenAiSearch.enabled) return;
   if (config.passthroughOpenAiSearch.upstreamId.trim() === '') {
     ctx.addIssue({ code: 'custom', path: ['passthroughOpenAiSearch', 'upstreamId'], message: 'Select an upstream' });
