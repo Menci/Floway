@@ -21,12 +21,14 @@ import {
   shapeOpenAIResponsesInputTokensRequestStage,
   shapeOpenAIResponsesRequestStage,
 } from './stages/shape-request.ts';
-import { shimOpenAIResponsesAgentMessageStage } from './stages/shim-agent-message.ts';
 import {
   shimOpenAIResponsesCustomToolStage,
   shimOpenAIResponsesInputTokensCustomToolStage,
 } from './stages/shim-custom-tool.ts';
-import { shimOpenAIResponsesStandaloneToolOutputStage } from './stages/shim-standalone-tool-output.ts';
+import {
+  shimOpenAIResponsesAgentMessageStage,
+  shimOpenAIResponsesStandaloneToolOutputStage,
+} from './stages/shim-input.ts';
 import { compose, required } from '@floway-dev/pipeline';
 import { OPENAI_RESPONSES_MISSING_TERMINAL_MESSAGE } from '@floway-dev/protocols/openai-responses';
 import { protocolOpSpaces, type OpenAIResponsesAction } from '@floway-dev/upstream';

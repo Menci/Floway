@@ -50,9 +50,7 @@ export const shimOpenAIResponsesCustomToolStage = defineStep({
     const rewritten = await lowerCustomToolsForTarget(req, scope.services.fileStore);
     if (rewritten.kind === 'unchanged') return await scope.next(req);
     if (rewritten.kind === 'error') {
-      return {
-        response: openaiResponsesInputError({ message: rewritten.message, param: rewritten.param }),
-      };
+      return { response: openaiResponsesInputError(rewritten) };
     }
 
     const res = await scope.next({
@@ -88,9 +86,7 @@ export const shimOpenAIResponsesInputTokensCustomToolStage = defineStep({
     const rewritten = await lowerCustomToolsForTarget(req, scope.services.fileStore);
     if (rewritten.kind === 'unchanged') return await scope.next(req);
     if (rewritten.kind === 'error') {
-      return {
-        response: openaiResponsesInputError({ message: rewritten.message, param: rewritten.param }),
-      };
+      return { response: openaiResponsesInputError(rewritten) };
     }
     return await scope.next({
       ...req,
