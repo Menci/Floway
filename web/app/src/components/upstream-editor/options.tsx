@@ -640,10 +640,13 @@ function BudgetToEffortExpander({
 
   const handleModeChange = (next: string | undefined) => {
     if (next === undefined) {
+      setDrafts(toDrafts(parentThresholds));
       onChange(undefined);
       return;
     }
-    onChange({ ...(value ?? parent?.value ?? DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS) });
+    const seeded = { ...(value ?? parentThresholds) };
+    setDrafts(toDrafts(seeded));
+    onChange(seeded);
   };
 
   const handleFieldChange = (field: ThresholdFieldKey, raw: string) => {
@@ -718,20 +721,34 @@ const VENDOR_PRESET_OPTION_IDS = [
 
 type VendorPresetOptionId = (typeof VENDOR_PRESET_OPTION_IDS)[number];
 type VendorPresetId = 'openai' | 'deepseek' | 'qwen' | 'mistral' | 'vllm';
+type VendorPresetValues = Pick<UpstreamOptionValues, VendorPresetOptionId>;
 
-const CHAT_COMPLETIONS_VENDOR_PRESETS: ReadonlyArray<{
-  readonly id: VendorPresetId;
-  readonly values: Pick<UpstreamOptionValues, VendorPresetOptionId>;
-}> = ([
-  ['openai', 'max_completion_tokens', 'effort-none', false, 'native', 'none'],
-  ['deepseek', 'max_tokens', 'deepseek-thinking-disabled', false, 'downgrade-json-object', 'none'],
-  ['qwen', 'max_tokens', 'qwen-enable-thinking-false', false, 'native', 'none'],
-  ['mistral', 'max_tokens', 'effort-none', false, 'native', 'mistral'],
-  ['vllm', 'max_tokens', 'effort-none', true, 'native', 'none'],
-] as const).map(([id, ...tuple]) => ({
+const BASE_CHAT_COMPLETIONS_PRESET: VendorPresetValues = {
+  openaiChatCompletionsMaxTokensParam: 'max_tokens',
+  openaiChatCompletionsDisableThinkingStyle: 'effort-none',
+  openaiChatCompletionsContinuousUsageStats: false,
+  openaiChatCompletionsJsonSchemaFallback: 'native',
+  openaiChatCompletionsStrictFieldWhitelist: 'none',
+};
+
+const vendorPreset = (
+  id: VendorPresetId,
+  overrides: Partial<VendorPresetValues>,
+): { readonly id: VendorPresetId; readonly values: VendorPresetValues } => ({
   id,
-  values: Object.fromEntries(VENDOR_PRESET_OPTION_IDS.map((key, index) => [key, tuple[index]])) as Pick<UpstreamOptionValues, VendorPresetOptionId>,
-}));
+  values: { ...BASE_CHAT_COMPLETIONS_PRESET, ...overrides },
+});
+
+const CHAT_COMPLETIONS_VENDOR_PRESETS = [
+  vendorPreset('openai', { openaiChatCompletionsMaxTokensParam: 'max_completion_tokens' }),
+  vendorPreset('deepseek', {
+    openaiChatCompletionsDisableThinkingStyle: 'deepseek-thinking-disabled',
+    openaiChatCompletionsJsonSchemaFallback: 'downgrade-json-object',
+  }),
+  vendorPreset('qwen', { openaiChatCompletionsDisableThinkingStyle: 'qwen-enable-thinking-false' }),
+  vendorPreset('mistral', { openaiChatCompletionsStrictFieldWhitelist: 'mistral' }),
+  vendorPreset('vllm', { openaiChatCompletionsContinuousUsageStats: true }),
+] as const;
 
 function ChatCompletionsPresetLink({
   onChange,

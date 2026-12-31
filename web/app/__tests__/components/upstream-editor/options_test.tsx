@@ -269,12 +269,17 @@ describe('UpstreamOptionsEditor', () => {
 
   it('applies and clears OpenAI Chat Completions vendor presets via the section header menu', () => {
     const onChangeSpy = vi.fn();
-    renderInApp(<StatefulOptionsEditor onChangeSpy={onChangeSpy} />);
+    renderInApp(
+      <StatefulOptionsEditor
+        inherited={{ openaiChatCompletionsStrictFieldWhitelist: 'mistral' }}
+        onChangeSpy={onChangeSpy}
+      />,
+    );
 
     const trigger = screen.getByRole('button', { name: 'Apply preset' });
     fireEvent.click(trigger);
 
-    expect(screen.getByRole('menuitemradio', { name: 'Standard OpenAI' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('menuitemradio', { name: 'Standard OpenAI' }).getAttribute('aria-checked')).toBe('false');
     expect(screen.queryByRole('menuitem', { name: 'Clear these 5 overrides' })).toBeNull();
 
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'DeepSeek' }));
@@ -288,8 +293,51 @@ describe('UpstreamOptionsEditor', () => {
 
     fireEvent.click(trigger);
     expect(screen.getByRole('menuitemradio', { name: 'DeepSeek' }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(screen.getByRole('menuitemradio', { name: i18n.t('upstreams.editor.options.presets.items.qwen') }));
+    expect(onChangeSpy).toHaveBeenLastCalledWith({
+      openaiChatCompletionsMaxTokensParam: 'max_tokens',
+      openaiChatCompletionsDisableThinkingStyle: 'qwen-enable-thinking-false',
+      openaiChatCompletionsContinuousUsageStats: false,
+      openaiChatCompletionsJsonSchemaFallback: 'native',
+      openaiChatCompletionsStrictFieldWhitelist: 'none',
+    });
+
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Mistral' }));
+    expect(onChangeSpy).toHaveBeenLastCalledWith({
+      openaiChatCompletionsMaxTokensParam: 'max_tokens',
+      openaiChatCompletionsDisableThinkingStyle: 'effort-none',
+      openaiChatCompletionsContinuousUsageStats: false,
+      openaiChatCompletionsJsonSchemaFallback: 'native',
+      openaiChatCompletionsStrictFieldWhitelist: 'mistral',
+    });
+
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('menuitemradio', { name: i18n.t('upstreams.editor.options.presets.items.vllm') }));
+    expect(onChangeSpy).toHaveBeenLastCalledWith({
+      openaiChatCompletionsMaxTokensParam: 'max_tokens',
+      openaiChatCompletionsDisableThinkingStyle: 'effort-none',
+      openaiChatCompletionsContinuousUsageStats: true,
+      openaiChatCompletionsJsonSchemaFallback: 'native',
+      openaiChatCompletionsStrictFieldWhitelist: 'none',
+    });
+
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Standard OpenAI' }));
+    expect(onChangeSpy).toHaveBeenLastCalledWith({
+      openaiChatCompletionsMaxTokensParam: 'max_completion_tokens',
+      openaiChatCompletionsDisableThinkingStyle: 'effort-none',
+      openaiChatCompletionsContinuousUsageStats: false,
+      openaiChatCompletionsJsonSchemaFallback: 'native',
+      openaiChatCompletionsStrictFieldWhitelist: 'none',
+    });
+
+    fireEvent.click(trigger);
     fireEvent.click(screen.getByRole('menuitem', { name: 'Clear these 5 overrides' }));
     expect(onChangeSpy).toHaveBeenLastCalledWith({});
+    expect(screen.getByRole('combobox', {
+      name: 'OpenAI Chat Completions: Strict field filter',
+    }).textContent).toContain('Mistral (Upstream)');
   });
 
   it('hides inapplicable sections on non-chat models such as embeddings', () => {
@@ -576,6 +624,15 @@ describe('UpstreamOptionControl input kinds', () => {
     fireEvent.click(selector);
     fireEvent.click(screen.getByRole('option', { name: 'Standard (Default)' }));
     expect(onChangeSpy).toHaveBeenLastCalledWith({});
+
+    // Reopening Custom after cancelling an invalid draft restores clean defaults with no lingering validation alert.
+    fireEvent.click(selector);
+    fireEvent.click(screen.getByRole('option', { name: 'Custom' }));
+    expect(onChangeSpy).toHaveBeenLastCalledWith({
+      budgetToEffortThresholds: { lowMax: 2048, mediumMax: 8192, highMax: 32768 },
+    });
+    expect((screen.getByRole('textbox', { name: 'Maximum budget for low effort' }) as HTMLInputElement).value).toBe('2048');
+    expect(screen.queryAllByRole('alert')).toEqual([]);
   });
 
   it('keeps inherited upstream custom thresholds read-only at model scope until switched to Custom', () => {
@@ -627,5 +684,18 @@ describe('UpstreamOptionControl input kinds', () => {
     fireEvent.change(combobox, { target: { value: '123abc' } });
     expect(screen.getByRole('alert')).toBeTruthy();
     expect(onChangeSpy).toHaveBeenLastCalledWith({ anthropicMessagesFallbackMaxTokens: { value: '16384' } });
+
+    // Cancelling back to inherited clears the invalid draft, and reopening a suggestion commits cleanly.
+    fireEvent.click(combobox);
+    fireEvent.click(screen.getByRole('option', { name: 'Model limit (Default)' }));
+    expect(onChangeSpy).toHaveBeenLastCalledWith({});
+    expect(combobox.value).toBe('');
+    expect(combobox.placeholder).toBe('Model limit (Default)');
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    fireEvent.click(combobox);
+    fireEvent.click(screen.getByRole('option', { name: '32768' }));
+    expect(onChangeSpy).toHaveBeenLastCalledWith({ anthropicMessagesFallbackMaxTokens: { value: '32768' } });
+    expect(combobox.value).toBe('32768');
   });
 });

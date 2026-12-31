@@ -53,36 +53,68 @@ interface ProfileVisibilityContext {
 }
 
 type NonRouteOptionId = Exclude<UpstreamOptionId, TargetProtocolOptionId>;
-type VisibilityPredicate = (ctx: ProfileVisibilityContext) => boolean;
+type VisibilityRule = 'always' | ((ctx: ProfileVisibilityContext) => boolean);
 
-const anyTextEndpoint = (...endpoints: ModelEndpointKey[]): VisibilityPredicate =>
+const anyTextEndpoint = (...endpoints: ModelEndpointKey[]): VisibilityRule =>
   ctx => ctx.supportsText && endpoints.some(ctx.isNative);
-const anyChat: VisibilityPredicate = ctx => ctx.hasActiveChat;
+const nativeEndpoint = (endpoint: ModelEndpointKey, requiresText = false): VisibilityRule =>
+  ctx => (!requiresText || ctx.supportsText) && ctx.isNative(endpoint);
+const anyChat: VisibilityRule = ctx => ctx.hasActiveChat;
 
-// Protocol-grouped options default to their native endpoint, and general or
-// messages-and-tools options default to active chat; only cross-cutting or
-// translation-activated options state a custom predicate here.
-const SPECIAL_VISIBILITY: Readonly<Partial<Record<NonRouteOptionId, VisibilityPredicate>>> = {
+const nativeChatCompletions = nativeEndpoint('openaiChatCompletions');
+const nativeResponses = nativeEndpoint('openaiResponses');
+const nativeAnthropicMessages = nativeEndpoint('anthropicMessages');
+const nativeGeminiGenerateContent = nativeEndpoint('geminiGenerateContent');
+const translatesBudgetToEffort: VisibilityRule = ctx =>
+  ctx.supportsText && (['anthropicMessages', 'geminiGenerateContent'] as const).some(source => {
+    const target = ctx.translationTargetBySource.get(source);
+    return target === 'openaiChatCompletions' || target === 'openaiResponses';
+  });
+const translatesToAnthropicMessages: VisibilityRule = ctx =>
+  ctx.activeTranslationTargets.has('anthropicMessages');
+
+const NON_ROUTE_VISIBILITY: Readonly<Record<NonRouteOptionId, VisibilityRule>> = {
   usageCachedTokensAccounting: anyTextEndpoint('openaiCompletions', 'openaiChatCompletions', 'openaiResponses'),
   usageReasoningTokensAccounting: anyTextEndpoint('openaiChatCompletions', 'openaiResponses'),
   stripPromptCacheKey: anyTextEndpoint('openaiChatCompletions', 'openaiResponses'),
-  inlineSystem: anyTextEndpoint('openaiChatCompletions', 'openaiResponses', 'anthropicMessages'),
-  budgetToEffortThresholds: ctx =>
-    ctx.supportsText && (['anthropicMessages', 'geminiGenerateContent'] as const).some(source => {
-      const target = ctx.translationTargetBySource.get(source);
-      return target === 'openaiChatCompletions' || target === 'openaiResponses';
-    }),
-  openaiResponsesPersistentEffort: anyChat,
-  anthropicMessagesStripBillingAttribution: anyChat,
-  anthropicMessagesFallbackMaxTokens: ctx => ctx.activeTranslationTargets.has('anthropicMessages'),
-  geminiGenerateContentMissingThoughtSignature: ctx => ctx.supportsText && ctx.isNative('geminiGenerateContent'),
-};
+  forceBreakPrefixCache: anyChat,
+  onClientDisconnect: 'always',
 
-const isNonRouteOptionVisible = (id: NonRouteOptionId, ctx: ProfileVisibilityContext): boolean => {
-  const special = SPECIAL_VISIBILITY[id];
-  if (special !== undefined) return special(ctx);
-  const { group } = UPSTREAM_OPTION_SPECS[id];
-  return group === 'general' || group === 'messagesAndTools' ? ctx.hasActiveChat : ctx.isNative(group);
+  instructionRole: anyChat,
+  inlineSystem: anyTextEndpoint('openaiChatCompletions', 'openaiResponses', 'anthropicMessages'),
+  mergeConsecutiveSameRole: anyChat,
+  emptyToolsToolChoiceNone: anyChat,
+  minMaxTokens: anyChat,
+  budgetToEffortThresholds: translatesBudgetToEffort,
+
+  openaiChatCompletionsMaxTokensParam: nativeChatCompletions,
+  openaiChatCompletionsDisableThinkingStyle: nativeChatCompletions,
+  openaiChatCompletionsContinuousUsageStats: nativeChatCompletions,
+  openaiChatCompletionsJsonSchemaFallback: nativeChatCompletions,
+  openaiChatCompletionsStrictFieldWhitelist: nativeChatCompletions,
+  openaiChatCompletionsToolResultMedia: nativeChatCompletions,
+  openaiChatCompletionsCustomTools: nativeChatCompletions,
+
+  openaiResponsesPersistentEffort: anyChat,
+  openaiResponsesStore: nativeResponses,
+  openaiResponsesDisableThinkingStyle: nativeResponses,
+  openaiResponsesCompaction: nativeResponses,
+  openaiResponsesWebSearch: nativeResponses,
+  openaiResponsesImageGeneration: nativeResponses,
+  openaiResponsesCollaboration: nativeResponses,
+  openaiResponsesCustomTools: nativeResponses,
+  openaiResponsesAgentMessages: nativeResponses,
+  openaiResponsesStandaloneToolOutput: nativeResponses,
+  openaiResponsesNullUnresolvedFunctionCallNamespace: nativeResponses,
+
+  anthropicMessagesWebSearch: nativeAnthropicMessages,
+  anthropicMessagesSafeguards: nativeAnthropicMessages,
+  anthropicMessagesStripBillingAttribution: anyChat,
+  anthropicMessagesFallbackMaxTokens: translatesToAnthropicMessages,
+
+  geminiGenerateContentWebSearch: nativeGeminiGenerateContent,
+  geminiGenerateContentUrlContext: nativeGeminiGenerateContent,
+  geminiGenerateContentMissingThoughtSignature: nativeEndpoint('geminiGenerateContent', true),
 };
 
 interface TargetProtocolRouteInfo {
@@ -107,7 +139,7 @@ export const computeOptionVisibility = (
   parentOverrides?: UpstreamOptionOverrides,
   localOverrides?: UpstreamOptionOverrides,
 ): UpstreamOptionVisibility => {
-  const visibleOptionIds = new Set<UpstreamOptionId>(['onClientDisconnect']);
+  const visibleOptionIds = new Set<UpstreamOptionId>();
   let showChatCompletionsPresets = false;
 
   const routeAccumulators = new Map<
@@ -118,6 +150,10 @@ export const computeOptionVisibility = (
       readonly sources: Set<'default' | 'upstream'>;
     }
   >();
+
+  for (const id of NON_ROUTE_OPTION_IDS) {
+    if (NON_ROUTE_VISIBILITY[id] === 'always') visibleOptionIds.add(id);
+  }
 
   for (const profile of profiles) {
     const supportsText = modelSupportsTextOutput(profile);
@@ -174,7 +210,9 @@ export const computeOptionVisibility = (
       activeTranslationTargets,
     };
     for (const id of NON_ROUTE_OPTION_IDS) {
-      if (!visibleOptionIds.has(id) && isNonRouteOptionVisible(id, ctx)) visibleOptionIds.add(id);
+      if (visibleOptionIds.has(id)) continue;
+      const rule = NON_ROUTE_VISIBILITY[id];
+      if (rule !== 'always' && rule(ctx)) visibleOptionIds.add(id);
     }
   }
 
