@@ -1,5 +1,5 @@
 import { InfoRegular } from '@fluentui/react-icons';
-import { useId, type ReactNode } from 'react';
+import { useId } from 'react';
 
 import { monitoringDimensionExcludedByGroup } from './filter-state';
 import { CONTROL_ROW_CLASS, Dropdown, MultiselectCombobox, type MultiselectOption } from '@floway-dev/web-ui';
@@ -18,7 +18,6 @@ export function MonitoringGroupByField<Key extends string>({
   disabled,
   dimensions,
   groupBy,
-  groupByAdornment,
   groupByLabel,
   onGroupByChange,
   scopeInfo,
@@ -26,7 +25,6 @@ export function MonitoringGroupByField<Key extends string>({
   disabled: boolean;
   dimensions: readonly Pick<MonitoringDimension<Key>, 'key' | 'groupLabel'>[];
   groupBy: Key;
-  groupByAdornment?: ReactNode | undefined;
   groupByLabel: string;
   onGroupByChange: (key: Key) => void;
   scopeInfo?: { info: string; label: string } | false | undefined;
@@ -52,7 +50,6 @@ export function MonitoringGroupByField<Key extends string>({
           <Button appearance="subtle" aria-label={scopeInfo.label} className={CONTROL_ROW_CLASS} icon={<InfoRegular />} />
         </Tooltip>
       )}
-      {groupByAdornment}
     </div>
   </Field>;
 }

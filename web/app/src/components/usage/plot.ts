@@ -1,98 +1,118 @@
 import type { ChartProps } from '@fluentui/react-charts';
 
 import type { ChartBucket } from '../monitoring/dashboard-time';
-import { metricConfig, summaryFieldForMetric } from './metrics';
+import { groupModelNames } from '../monitoring/model-grouping';
+import { summaryFieldForMetric } from './metrics';
 import type { DisplayUsageRecord, SearchChartModel, SearchUsageResponse, TokenChartModel, TokenCounters, TokenSummary, UsageMetric, UsageRange } from './types';
 import { compareApiKeysByName, parseMetricsHour } from '@floway-dev/gateway-contracts';
 import type { DecimalString } from '@floway-dev/pricing';
-import { areaSeries, foldChartSeries, hueForSeriesSlot, lineSeries, OTHER_SERIES_ID, withUniqueSeriesLegends, type ChartSeries } from '@floway-dev/web-charts';
+import { areaSeries, foldChartSeries, lineSeries, OTHER_SERIES_ID, type ChartSeries } from '@floway-dev/web-charts';
 import { decimalStringToPlottableNumber, sumDecimalStrings } from '@floway-dev/web-lib';
 import type { MultiselectOption } from '@floway-dev/web-ui';
 
 export const buildTokenChart = ({
-  records,
-  entries: prebuiltEntries,
-  dimensionOptions,
-  metric,
-  range,
-  buckets,
-  seriesWeights,
+  records, totals, dimensionOptions, metric, range, buckets, mergeModels, explicitHues, foldSmallSeries, hidden, otherLabel,
 }: {
   records: DisplayUsageRecord[];
-  entries?: ChartSeries[] | undefined;
-  dimensionOptions?: readonly MultiselectOption[] | undefined;
+  totals: DisplayUsageRecord[];
+  dimensionOptions: readonly MultiselectOption[];
   metric: UsageMetric;
   range: UsageRange;
   buckets: ChartBucket[];
-  seriesWeights?: ReadonlyMap<string, number> | undefined;
+  mergeModels: boolean;
+  explicitHues?: ReadonlyMap<string, number> | undefined;
+  foldSmallSeries: boolean;
+  hidden: ReadonlySet<string>;
+  otherLabel: string;
 }): TokenChartModel => {
-  const { values, details } = aggregateTokenRecords(records, metric, buckets);
-  const entries = prebuiltEntries ?? (() => {
-    const options = dimensionOptions ?? [];
-    const presentGroups = new Set(records.map(record => record.group));
-    const knownGroups = new Set(options.map(option => option.value));
-    const missingGroup = [...presentGroups].find(group => !knownGroups.has(group));
-    if (missingGroup !== undefined) {
-      throw new TypeError(`Usage overview series group is missing from dimension values: ${missingGroup}`);
-    }
-    return withUniqueSeriesLegends(options
-      .filter(option => presentGroups.has(option.value))
-      .map((option, slot) => ({
-        id: option.value,
-        label: option.label,
-        hue: hueForSeriesSlot(slot),
-      })));
-  })();
+  const present = new Set(records.map(record => record.group));
+  const options = dimensionOptions.filter(option => present.has(option.value));
+  const known = new Set(options.map(option => option.value));
+  for (const group of present) {
+    if (!known.has(group)) throw new TypeError(`Usage overview series group is missing from dimension values: ${group}`);
+  }
 
-  const isPercent = metricConfig[metric].kind === 'percent';
-  const series = entries
-    .map(entry => ({
-      entry,
-      data: buckets.map(bucket => {
-        const bucketValues = values.get(bucket.key)!;
-        return bucketValues.has(entry.id) ? bucketValues.get(entry.id)! : (isPercent ? null : 0);
-      }),
-    }))
-    .filter(({ data, entry }) =>
-      isPercent
-        ? data.some(value => value !== null)
-        : data.some(value => value !== null && value > 0) || hasRequests(details, entry.id));
+  const details = new Map(buckets.map(bucket => [bucket.key, new Map<string, TokenCounters>()]));
+  const rawWeights = new Map<string, number>();
+  const addWeight = (weights: Map<string, number>, id: string, value: number) =>
+    weights.set(id, (weights.get(id) ?? 0) + value);
+  const prepared: Array<{ record: DisplayUsageRecord; value: number | null }> = [];
+  for (const record of records) {
+    if (!details.has(record.bucket)) continue;
+    const counters = emptyCounters();
+    addRecordToCounters(counters, record);
+    const summary = summarizeCounters(counters);
+    addWeight(rawWeights, record.group, decimalStringToPlottableNumber(summary.total));
+    // Hit rates are weighted by prompt volume and divided after folding.
+    const value = metric === 'cachedRate' ? decimalStringToPlottableNumber(summary.prompt) : plottableMetricValue(summary, metric);
+    prepared.push({ record, value });
+  }
+
+  const models = mergeModels ? groupModelNames([...known], rawWeights) : undefined;
+  const groupOf = (group: string) => models ? models.keyOf.get(group)! : group;
+  const baseline = models ? new Map<string, number>() : rawWeights;
+  if (models) {
+    for (const [id, weight] of rawWeights) addWeight(baseline, groupOf(id), weight);
+  }
+  const active = metric === 'total' ? baseline : new Map<string, number>();
+  if (active !== baseline) {
+    for (const { record, value } of prepared) addWeight(active, groupOf(record.group), value ?? 0);
+  }
+  const { entries, other, otherIds } = foldChartSeries({
+    items: models?.groups ?? options.map(({ value, label }) => ({ id: value, label })),
+    baselineWeights: baseline,
+    activeWeights: active,
+    explicitHues,
+    foldSmallSeries,
+    hidden,
+    otherLabel,
+  });
+
+  const values = new Map(buckets.map(bucket => [bucket.key, new Map<string, number | null>()]));
+  const isPercent = metric === 'cachedRate';
+  for (const { record, value } of prepared) {
+    const id = groupOf(record.group);
+    const folded = otherIds.has(id);
+    if (folded && hidden.has(id)) continue;
+    const group = folded ? OTHER_SERIES_ID : id;
+    const bucket = details.get(record.bucket)!;
+    const counters = bucket.get(group) ?? emptyCounters();
+    addRecordToCounters(counters, record);
+    bucket.set(group, counters);
+    if (isPercent) continue;
+    const points = values.get(record.bucket)!;
+    if (value !== null) points.set(group, (points.get(group) ?? 0) + value);
+    else if (!points.has(group)) points.set(group, null);
+  }
+
+  const series = entries.map(entry => ({
+    entry,
+    data: buckets.map(({ key }) => {
+      if (isPercent) {
+        const counters = details.get(key)!.get(entry.id);
+        return counters ? summarizeCounters(counters).cachedRate : null;
+      }
+      const points = values.get(key)!;
+      return points.has(entry.id) ? points.get(entry.id)! : 0;
+    }),
+  })).filter(({ data, entry }) => isPercent
+    ? data.some(value => value !== null)
+    : data.some(value => value !== null && value > 0) || hasRequests(details, entry.id));
 
   return {
     entries,
-    weights: seriesWeights !== undefined
-      ? new Map(entries.map(entry => [entry.id, seriesWeights.get(entry.id) ?? 0]))
-      : tokenSeriesWeights(entries, buckets, values, details, isPercent),
+    other,
+    weights: new Map(entries.map(entry => [entry.id, active.get(entry.id) ?? 0])),
     buckets,
     details,
     kind: 'token',
     range,
+    summary: summarizeUsage(hidden.size ? records.filter(record => !hidden.has(groupOf(record.group))) : totals),
     plot: isPercent
       ? { form: 'line', data: lineChartData(buckets, series) }
       : { form: 'area', data: areaChartData(buckets, series) },
   };
 };
-
-// Cached rate is cacheRead / prompt, so prompt tokens weigh a percent metric
-// by its true denominator rather than by request count.
-export const usageRecordMetricWeight = (record: DisplayUsageRecord, metric: UsageMetric): number => {
-  if (metric === 'requests') return record.requests;
-  const counters = countersForRecord(record);
-  if (metricConfig[metric].kind === 'percent') return decimalStringToPlottableNumber(summarizeCounters(counters).prompt);
-  return plottableMetricValue(counters, metric) ?? 0;
-};
-
-const tokenSeriesWeights = (
-  entries: readonly ChartSeries[],
-  buckets: readonly ChartBucket[],
-  values: ReadonlyMap<string, ReadonlyMap<string, number | null>>,
-  details: ReadonlyMap<string, ReadonlyMap<string, TokenCounters>>,
-  isPercent: boolean,
-): Map<string, number> => new Map(entries.map(entry => [entry.id, buckets.reduce((sum, bucket) => {
-  if (!isPercent) return sum + (values.get(bucket.key)!.get(entry.id) ?? 0);
-  const detail = details.get(bucket.key)!.get(entry.id);
-  return sum + (detail === undefined ? 0 : decimalStringToPlottableNumber(summarizeCounters(detail).prompt));
-}, 0)]));
 
 type PlottedSeries = Array<{ entry: ChartSeries; data: Array<number | null> }>;
 
@@ -221,68 +241,25 @@ export const buildSearchChart = ({
   };
 };
 
-const aggregateTokenRecords = (
-  records: DisplayUsageRecord[],
-  metric: UsageMetric,
-  buckets: ChartBucket[],
-) => {
-  const values = new Map<string, Map<string, number | null>>();
-  const details = new Map<string, Map<string, TokenCounters>>();
-  for (const bucket of buckets) {
-    values.set(bucket.key, new Map());
-    details.set(bucket.key, new Map());
-  }
-
-  for (const record of records) {
-    const bucket = record.bucket;
-    const bucketValues = values.get(bucket);
-    const bucketDetails = details.get(bucket);
-    if (bucketValues === undefined || bucketDetails === undefined) continue;
-
-    const group = record.group;
-    const detail = bucketDetails.get(group) ?? emptyCounters();
-    addRecordToCounters(detail, record);
-    bucketDetails.set(group, detail);
-
-    if (metricConfig[metric].kind !== 'percent') {
-      const value = plottableMetricValue(countersForRecord(record), metric);
-      if (value !== null) {
-        bucketValues.set(group, (bucketValues.get(group) ?? 0) + value);
-      } else if (!bucketValues.has(group)) {
-        bucketValues.set(group, null);
-      }
-    }
-  }
-
-  if (metricConfig[metric].kind === 'percent') {
-    for (const [bucket, bucketDetails] of details) {
-      const bucketValues = values.get(bucket)!;
-      for (const [group, detail] of bucketDetails) {
-        bucketValues.set(group, plottableMetricValue(detail, metric));
-      }
-    }
-  }
-
-  return { values, details };
-};
-
-export const summarizeUsage = (records: DisplayUsageRecord[]): TokenSummary => {
+const summarizeUsage = (records: DisplayUsageRecord[]): TokenSummary => {
   const counters = emptyCounters();
   for (const record of records) addRecordToCounters(counters, record);
   return summarizeCounters(counters);
 };
 
 export const summarizeCounters = (counters: TokenCounters): TokenSummary => {
-  const prompt = sumDecimalStrings(counters.input, counters.cacheRead, counters.cacheCreation, counters.inputImage);
+  const prefill = sumDecimalStrings(counters.input, counters.cacheCreation, counters.inputImage);
+  const prompt = sumDecimalStrings(prefill, counters.cacheRead);
+  const output = sumDecimalStrings(counters.output, counters.outputImage);
   return {
     requests: counters.requests,
     cost: counters.cost,
     cacheRead: counters.cacheRead,
     cacheCreation: counters.cacheCreation,
     prompt,
-    output: sumDecimalStrings(counters.output, counters.outputImage),
-    total: sumDecimalStrings(counters.input, counters.output, counters.cacheRead, counters.cacheCreation, counters.inputImage, counters.outputImage),
-    prefill: sumDecimalStrings(counters.input, counters.cacheCreation, counters.inputImage),
+    output,
+    total: sumDecimalStrings(prompt, output),
+    prefill,
     cachedRate: percentOf(counters.cacheRead, prompt),
   };
 };
@@ -316,15 +293,9 @@ const emptyCounters = (): TokenCounters => ({
   outputImage: '0',
 });
 
-const countersForRecord = (record: DisplayUsageRecord): TokenCounters => {
-  const counters = emptyCounters();
-  addRecordToCounters(counters, record);
-  return counters;
-};
-
 // Plot values cross into floating point exactly here, at the axis boundary.
-const plottableMetricValue = (counters: TokenCounters, metric: UsageMetric): number | null => {
-  const value = summarizeCounters(counters)[summaryFieldForMetric[metric]];
+const plottableMetricValue = (summary: TokenSummary, metric: UsageMetric): number | null => {
+  const value = summary[summaryFieldForMetric(metric)];
   if (value === null) return null;
   return typeof value === 'number' ? value : decimalStringToPlottableNumber(value);
 };

@@ -26,22 +26,30 @@ const record = (metrics: DisplayUsageRecord['metrics'], group = 'key-1'): Displa
   cost: null,
 });
 
+const settings = {
+  totals: [],
+  mergeModels: false,
+  foldSmallSeries: false,
+  hidden: new Set<string>(),
+  otherLabel: 'Other',
+  range: 'today',
+  buckets: [bucket],
+} satisfies Partial<Parameters<typeof buildTokenChart>[0]>;
+
 const chart = (metrics: DisplayUsageRecord['metrics']) => buildTokenChart({
+  ...settings,
   records: [record(metrics)],
   dimensionOptions: [{ value: 'key-1', label: 'Key 1' }],
   metric: 'cachedRate',
-  range: 'today',
-  buckets: [bucket],
 });
 
 describe('cost chart series', () => {
   it('does not turn unavailable pricing into measured zero cost', () => {
     const model = buildTokenChart({
+      ...settings,
       records: [record({ input_tokens: '10' })],
       dimensionOptions: [{ value: 'key-1', label: 'Key 1' }],
       metric: 'cost',
-      range: 'today',
-      buckets: [bucket],
     });
     expect(areaPlot(model.plot).lineChartData![0]!.data).toEqual([]);
   });
@@ -50,11 +58,10 @@ describe('cost chart series', () => {
 describe('series identity', () => {
   it('rejects a series group missing from the overview dimension values', () => {
     expect(() => buildTokenChart({
+      ...settings,
       records: [record({ input_tokens: '1' }, 'missing')],
       dimensionOptions: [{ value: 'known', label: 'Known' }],
       metric: 'total',
-      range: 'today',
-      buckets: [bucket],
     })).toThrow(TypeError);
   });
 });
@@ -79,8 +86,28 @@ describe('bucket callout figures', () => {
     });
   });
 
+  it('aggregates hit rates across visible model variants while retaining exact summary totals', () => {
+    const model = buildTokenChart({
+      ...settings,
+      mergeModels: true,
+      hidden: new Set(['hidden']),
+      metric: 'cachedRate',
+      records: [
+        record({ input_tokens: '1', input_cache_read_tokens: '9' }, 'vendor/Test'),
+        record({ input_tokens: '500', input_cache_read_tokens: '500' }, 'test'),
+        record({ input_tokens: '123' }, 'hidden'),
+      ],
+      dimensionOptions: ['vendor/Test', 'test', 'hidden'].map(value => ({ value, label: value })),
+    });
+    expect(model.summary.prompt).toBe('1010');
+    expect(model.summary.cacheRead).toBe('509');
+    const series = model.plot.data.lineChartData?.find(item => item.legend === 'test');
+    expect(series?.data[0]?.y).toBe(509 / 1010 * 100);
+  });
+
   it('weighs cachedRate legend ranking by prompt tokens rather than hit ratio', () => {
     const model = buildTokenChart({
+      ...settings,
       records: [
         record({ input_tokens: '1', input_cache_read_tokens: '9' }, 'tiny-100pct'),
         record({ input_tokens: '500', input_cache_read_tokens: '500' }, 'large-50pct'),
@@ -90,8 +117,6 @@ describe('bucket callout figures', () => {
         { value: 'large-50pct', label: 'Large' },
       ],
       metric: 'cachedRate',
-      range: 'today',
-      buckets: [bucket],
     });
     expect(model.weights.get('large-50pct')).toBe(1000);
     expect(model.weights.get('tiny-100pct')).toBe(10);

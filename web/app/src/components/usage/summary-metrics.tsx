@@ -1,6 +1,6 @@
 import { useTranslation } from '../../i18n/translation';
-import { formatSummaryMetric, metricConfig, summaryMetrics } from './metrics';
-import type { TokenSummary, UsageMetric } from './types';
+import { formatSummaryMetric } from './metrics';
+import { summaryMetrics, type TokenSummary, type UsageMetric } from './types';
 import { useLocale } from '@floway-dev/web-i18n';
 import { Text, ToggleButton, makeStyles, mergeClasses } from '@floway-dev/web-winui';
 // A metric tile is one of a set, so it is styled as a WinUI ListViewItem
@@ -125,7 +125,7 @@ export function SummaryMetrics({ metric, onMetricChange, summary }: { metric: Us
   const locale = useLocale();
   return <div className="grid gap-3 grid-cols-5 max-[900px]:grid-cols-2 max-[520px]:grid-cols-1">
     {summaryMetrics.map(group => <div className="grid gap-2 content-start min-w-0" key={group.join('-')}>
-      {group.map(item => <SummaryMetricButton active={metric === item} key={item} label={t(metricConfig[item].labelKey)} onClick={() => onMetricChange(item)} value={formatSummaryMetric(summary, item, locale)} />)}
+      {group.map(item => <SummaryMetricButton active={metric === item} key={item} label={t(`monitoring.usage.metrics.${item}`)} onClick={() => onMetricChange(item)} value={formatSummaryMetric(summary, item, locale)} />)}
     </div>)}
   </div>;
 }

@@ -1,7 +1,7 @@
 import { parseDashboardRange, serializeDashboardRange } from '../monitoring/dashboard-time';
 import { clearGroupedMonitoringFilters } from '../monitoring/filter-state';
 import { parseHiddenSeries, serializeHiddenSeries } from '../monitoring/hidden-series-url';
-import type { UsageFilters, UsageGroupBy, UsageMetric, UsageRange } from './types';
+import { summaryMetrics, type UsageFilters, type UsageGroupBy, type UsageMetric, type UsageRange } from './types';
 import { oneOf, repeatedValues } from '@floway-dev/web-lib';
 
 export interface UsageUrlState {
@@ -13,7 +13,7 @@ export interface UsageUrlState {
   hiddenSearch: string[];
 }
 
-const usageMetricValues: UsageMetric[] = ['requests', 'cost', 'total', 'input', 'output', 'prefill', 'cached', 'cachedRate', 'cacheCreation'];
+const usageMetricValues = summaryMetrics.flat();
 const usageGroupByValues: UsageGroupBy[] = ['model', 'upstream', 'keyId', 'userId'];
 
 export const parseUsageUrlState = (search: URLSearchParams): UsageUrlState => {

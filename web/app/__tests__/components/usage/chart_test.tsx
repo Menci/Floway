@@ -22,6 +22,11 @@ it('answers the pointer up to the end of the plot, not just up to the last nice 
     end: base + (index + 1) * hour,
   }));
   const chart = buildTokenChart({
+    totals: [],
+    mergeModels: false,
+    foldSmallSeries: false,
+    hidden: new Set(),
+    otherLabel: 'Other',
     records: buckets.map(bucket => ({ bucket: bucket.key, group: 'key-1', requests: 1, metrics: { input_tokens: '100' }, cost: null })),
     dimensionOptions: [{ value: 'key-1', label: 'Key 1' }],
     metric: 'total',

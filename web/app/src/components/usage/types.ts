@@ -8,9 +8,14 @@ export type SearchUsageView = 'all-by-user' | 'self-by-key';
 export type UsageRange = DashboardRange;
 export type UsageGroupBy = 'keyId' | 'userId' | 'model' | 'upstream';
 export type UsageFilters = Record<UsageGroupBy, string[]>;
-export type UsageMetric =
-  | 'requests' | 'cost' | 'total' | 'input' | 'output' | 'prefill'
-  | 'cached' | 'cachedRate' | 'cacheCreation';
+export const summaryMetrics = [
+  ['requests', 'cost'],
+  ['total', 'output'],
+  ['input', 'prefill'],
+  ['cached', 'cachedRate'],
+  ['cacheCreation'],
+] as const;
+export type UsageMetric = typeof summaryMetrics[number][number];
 
 export interface DisplayUsageRecord {
   bucket: string;
@@ -93,7 +98,12 @@ interface ChartModelBase {
   buckets: ChartBucket[];
   range: UsageRange;
 }
-export type TokenChartModel = ChartModelBase & { kind: 'token'; details: Map<string, Map<string, TokenCounters>> };
+export type TokenChartModel = ChartModelBase & {
+  kind: 'token';
+  details: Map<string, Map<string, TokenCounters>>;
+  summary: TokenSummary;
+  other: ChartSectionOther | undefined;
+};
 // Backends present in the window's data, not the current filter selection.
 export type SearchChartModel = ChartModelBase & { kind: 'search'; backends: string[]; other?: ChartSectionOther | undefined };
 export type UsageChartModel = TokenChartModel | SearchChartModel;
