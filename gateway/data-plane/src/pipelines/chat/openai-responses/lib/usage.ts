@@ -1,11 +1,6 @@
-import {
-  foldsExclusiveCacheTokens,
-  foldsExclusiveReasoningTokens,
-  type BillableUsage,
-  type ReasoningTokensAccounting,
-} from '../../../../shared/metering/usage.ts';
+import type { BillableUsage } from '../../../../shared/metering/usage.ts';
 import type { MeteringUsageOptions } from '../../../common/index.ts';
-import { latestBillableUsage, type StreamCompletenessTracker } from '../../common/index.ts';
+import { inclusiveOpenAIUsage, latestBillableUsage, type OpenAIUsageAccounting, type StreamCompletenessTracker } from '../../common/index.ts';
 import { isJsonObject, readFiniteJsonNumber, requireNonNegativeSafeJsonInteger } from '@floway-dev/json-shared';
 import { billableServiceTier } from '@floway-dev/pricing';
 import { splitInclusiveInputTokens } from '@floway-dev/protocols/common';
@@ -177,15 +172,8 @@ export const createOpenAIResponsesStreamCompletenessTracker = (): StreamComplete
 // 3. Exclusive reasoning-token accounting -> OpenAI inclusive `output_tokens`
 const normalizeOpenAIResponsesUsageObject = (
   usage: OpenAIResponsesUsage,
-  options: {
-    readonly declaredExclusive: boolean;
-    readonly reasoningAccounting: ReasoningTokensAccounting;
-    readonly identity: string;
-  },
+  options: OpenAIUsageAccounting,
 ): OpenAIResponsesUsage => {
-  let next: OpenAIResponsesUsage | null = null;
-  const ensureMutable = (): OpenAIResponsesUsage => (next ??= { ...usage });
-
   const rawDetails = usage.input_tokens_details as RawInputTokensDetails | undefined;
   if (rawDetails?.cache_creation_input_tokens !== undefined) {
     const { cache_creation_input_tokens: aliasWrite, ...restDetails } = rawDetails;
@@ -196,61 +184,18 @@ const normalizeOpenAIResponsesUsageObject = (
         ? { cache_write_tokens: aliasCount }
         : {}),
     };
-    ensureMutable().input_tokens_details = nextDetails;
+    usage = { ...usage, input_tokens_details: nextDetails };
   }
 
-  const current = next ?? usage;
-  const inputTokens = readFiniteJsonNumber(current.input_tokens);
-  const outputTokens = readFiniteJsonNumber(current.output_tokens);
-  const totalTokens = readFiniteJsonNumber(current.total_tokens);
-  if (inputTokens !== undefined && outputTokens !== undefined) {
-    let effectiveInputTokens = inputTokens;
-    const details = current.input_tokens_details;
-    const cacheRead = readFiniteJsonNumber(details?.cached_tokens) ?? 0;
-    const cacheWrite = readFiniteJsonNumber(details?.cache_write_tokens) ?? 0;
-    if (cacheRead !== 0 || cacheWrite !== 0) {
-      const fold = foldsExclusiveCacheTokens(options.declaredExclusive, {
-        inputTokens,
-        outputTokens,
-        totalTokens,
-        cacheRead,
-        cacheWrite,
-      }, options.identity);
-      if (fold) {
-        effectiveInputTokens = inputTokens + cacheRead + cacheWrite;
-        ensureMutable().input_tokens = effectiveInputTokens;
-      }
-    }
-
-    const reasoningTokens = readFiniteJsonNumber(current.output_tokens_details?.reasoning_tokens) ?? 0;
-    if (reasoningTokens > 0) {
-      const foldReasoning = foldsExclusiveReasoningTokens(options.reasoningAccounting, {
-        inputTokens: effectiveInputTokens,
-        outputTokens,
-        totalTokens,
-        reasoningTokens,
-      }, options.identity);
-      if (foldReasoning) {
-        const target = ensureMutable();
-        const foldedOutput = outputTokens + reasoningTokens;
-        target.output_tokens = foldedOutput;
-        if (totalTokens !== undefined && totalTokens === effectiveInputTokens + outputTokens) {
-          target.total_tokens = effectiveInputTokens + foldedOutput;
-        }
-      }
-    }
-  }
-
-  return next ?? usage;
+  return inclusiveOpenAIUsage(
+    usage, options, 'input_tokens', 'output_tokens',
+    usage.input_tokens_details, usage.output_tokens_details?.reasoning_tokens,
+  );
 };
 
 export const rewriteOpenAIResponsesInboundUsageEvent = (
   event: OpenAIResponsesStreamEventEx,
-  options: {
-    readonly declaredExclusive: boolean;
-    readonly reasoningAccounting: ReasoningTokensAccounting;
-    readonly identity: string;
-  },
+  options: OpenAIUsageAccounting,
 ): OpenAIResponsesStreamEventEx => {
   if (!('response' in event) || event.response.usage == null) return event;
   const usage = event.response.usage;

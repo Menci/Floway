@@ -1,11 +1,6 @@
-import {
-  foldsExclusiveCacheTokens,
-  foldsExclusiveReasoningTokens,
-  type BillableUsage,
-  type ReasoningTokensAccounting,
-} from '../../../../shared/metering/usage.ts';
+import type { BillableUsage } from '../../../../shared/metering/usage.ts';
 import type { MeteringUsageOptions } from '../../../common/index.ts';
-import { latestBillableUsage } from '../../common/index.ts';
+import { inclusiveOpenAIUsage, latestBillableUsage, type OpenAIUsageAccounting } from '../../common/index.ts';
 import { readFiniteJsonNumber, requireFiniteJsonNumber } from '@floway-dev/json-shared';
 import { billableServiceTier } from '@floway-dev/pricing';
 import {
@@ -42,11 +37,7 @@ export const isZeroTotalOpenAIChatUsage = (
 
 export const normalizeOpenAIChatUsageObject = (
   usage: OpenAIChatCompletionsUsage,
-  options: {
-    readonly declaredExclusive: boolean;
-    readonly reasoningAccounting: ReasoningTokensAccounting;
-    readonly identity: string;
-  },
+  options: OpenAIUsageAccounting,
 ): OpenAIChatCompletionsUsage => {
   const raw: RawOpenAIChatCompletionsUsage = usage;
   let next: RawOpenAIChatCompletionsUsage | null = null;
@@ -86,61 +77,11 @@ export const normalizeOpenAIChatUsageObject = (
     }
   }
 
-  // 3. Exclusive cached-token fold (fail-loud RangeError via foldsExclusiveCacheTokens).
   const current = next ?? raw;
-  const inputTokens = readFiniteJsonNumber(current.prompt_tokens);
-  const outputTokens = readFiniteJsonNumber(current.completion_tokens);
-  const totalTokens = readFiniteJsonNumber(current.total_tokens);
-  if (inputTokens !== undefined && outputTokens !== undefined) {
-    let effectiveInputTokens = inputTokens;
-    const details = current.prompt_tokens_details;
-    const cacheRead = readFiniteJsonNumber(details?.cached_tokens) ?? 0;
-    const cacheWrite = readFiniteJsonNumber(details?.cache_creation_input_tokens)
-      ?? readFiniteJsonNumber(details?.cache_write_tokens)
-      ?? 0;
-    if (cacheRead !== 0 || cacheWrite !== 0) {
-      const fold = foldsExclusiveCacheTokens(
-        options.declaredExclusive,
-        {
-          inputTokens,
-          outputTokens,
-          totalTokens,
-          cacheRead,
-          cacheWrite,
-        },
-        options.identity,
-      );
-      if (fold) {
-        effectiveInputTokens = inputTokens + cacheRead + cacheWrite;
-        ensureMutable().prompt_tokens = effectiveInputTokens;
-      }
-    }
-
-    // 4. Exclusive reasoning-token fold (fail-loud RangeError via foldsExclusiveReasoningTokens).
-    const reasoningTokens = readFiniteJsonNumber(current.completion_tokens_details?.reasoning_tokens) ?? 0;
-    if (reasoningTokens > 0) {
-      const foldReasoning = foldsExclusiveReasoningTokens(
-        options.reasoningAccounting,
-        {
-          inputTokens: effectiveInputTokens,
-          outputTokens,
-          totalTokens,
-          reasoningTokens,
-        },
-        options.identity,
-      );
-      if (foldReasoning) {
-        const target = ensureMutable();
-        const foldedOutput = outputTokens + reasoningTokens;
-        target.completion_tokens = foldedOutput;
-        if (totalTokens !== undefined && totalTokens === effectiveInputTokens + outputTokens) {
-          target.total_tokens = effectiveInputTokens + foldedOutput;
-        }
-      }
-    }
-  }
-
-  return next ?? usage;
+  return inclusiveOpenAIUsage(
+    current, options, 'prompt_tokens', 'completion_tokens',
+    current.prompt_tokens_details, current.completion_tokens_details?.reasoning_tokens,
+  );
 };
 
 const billableUsageFromOpenAIChatCompletionsUsage = (
