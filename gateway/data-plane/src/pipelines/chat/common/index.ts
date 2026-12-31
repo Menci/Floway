@@ -55,6 +55,7 @@ export {
 } from './stages/enforce-stream-completeness.ts';
 export { createProjectAffinityIngressStage } from './stages/project-affinity-ingress.ts';
 export { createSerializeStreamItemsStage } from './stages/serialize-stream-items.ts';
+export { createStampAffinityEgressStage } from './stages/stamp-affinity-egress.ts';
 export { createUnwrapAffinityStage } from './stages/unwrap-affinity.ts';
 export {
   CHAT_ANTHROPIC_TARGET_REQUEST,

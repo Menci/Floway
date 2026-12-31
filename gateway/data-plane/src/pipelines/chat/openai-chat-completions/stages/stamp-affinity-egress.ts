@@ -1,7 +1,5 @@
-import type { GatewayServices } from '../../../common/index.ts';
 import {
-  affinityCodecFor,
-  affinityIdentity,
+  createStampAffinityEgressStage,
   type AffinityEgressOptions,
 } from '../../common/index.ts';
 import {
@@ -9,15 +7,11 @@ import {
   OPENAI_CHAT_COMPLETIONS_ARRAY_AFFINITY_CARRIERS,
   type OpenAIChatCompletionsArrayAffinityCarrier,
 } from '../lib/affinity.ts';
-import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
 import type { OpenAIChatCompletionsRoundTripSidecar } from '@floway-dev/gateway-contracts';
 import { requireNonNegativeSafeJsonInteger } from '@floway-dev/json-shared';
 import {
   createStream,
-  defineStep,
   ok,
-  required,
-  service,
   type Result,
   type StageScope,
   type Stream,
@@ -29,13 +23,7 @@ import {
   type OpenAIChatCompletionsStreamEvent,
   type OpenAIChatCompletionsStreamEventEx,
 } from '@floway-dev/protocols/openai-chat-completions';
-import {
-  operationOk,
-  type OperationStreamError,
-  type ProtocolOperationResult,
-  type UpstreamModel,
-  type UpstreamSnapshot,
-} from '@floway-dev/upstream';
+import type { OperationStreamError } from '@floway-dev/upstream';
 
 interface ChoiceState {
   opaque?: string;
@@ -216,40 +204,11 @@ const wrapOpenAIChatCompletionsAffinityEgress = <S>(
     }
   })(), { moveResources: [source] });
 
-export const stampOpenAIChatCompletionsAffinityEgressStage = defineStep({
-  name: 'gateway:openai-chat-completions:stamp-affinity-egress',
-  services: service<GatewayServices>(),
-  request: {
-    needs: {
-      candidate: required<GatewayModelCandidate>(),
-      upstream: required<UpstreamSnapshot>(),
-      model: required<UpstreamModel>(),
-    },
+export const stampOpenAIChatCompletionsAffinityEgressStage = createStampAffinityEgressStage(
+  'openaiChatCompletions',
+  services => {
+    const sidecarMode = services.auth.clientSettings.openaiChatCompletionsRoundTripSidecar.value;
+    if (sidecarMode === 'off') return undefined;
+    return (scope, body, options) => wrapOpenAIChatCompletionsAffinityEgress(scope, body, { ...options, sidecarMode });
   },
-  response: {
-    needs: {
-      response: required<ProtocolOperationResult<'openaiChatCompletions'>>(),
-    },
-    provides: {
-      response: required<ProtocolOperationResult<'openaiChatCompletions'>>(),
-    },
-  },
-  execute: async (req, scope) => {
-    const res = await scope.next(req);
-    if (!res.response.ok) return res;
-
-    const sidecarMode = scope.services.auth.clientSettings.openaiChatCompletionsRoundTripSidecar.value;
-    if (sidecarMode === 'off') return res;
-
-    const { head, body } = res.response.value;
-    const wrapped = wrapOpenAIChatCompletionsAffinityEgress(scope, body, {
-      codec: affinityCodecFor(scope.services.auth),
-      affinity: affinityIdentity(req.upstream, req.model, req.candidate.rules),
-      sidecarMode,
-    });
-    return {
-      ...res,
-      response: operationOk(head, wrapped),
-    };
-  },
-});
+);

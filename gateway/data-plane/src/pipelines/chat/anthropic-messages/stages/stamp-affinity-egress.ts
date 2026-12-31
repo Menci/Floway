@@ -1,29 +1,17 @@
-import type { GatewayServices } from '../../../common/index.ts';
 import {
-  affinityCodecFor,
-  affinityIdentity,
+  createStampAffinityEgressStage,
   type AffinityEgressOptions,
 } from '../../common/index.ts';
-import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
 import { requireNonNegativeSafeJsonInteger } from '@floway-dev/json-shared';
 import {
   createStream,
-  defineStep,
   ok,
-  required,
-  service,
   type Result,
   type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
-import {
-  operationOk,
-  type OperationStreamError,
-  type ProtocolOperationResult,
-  type UpstreamModel,
-  type UpstreamSnapshot,
-} from '@floway-dev/upstream';
+import type { OperationStreamError } from '@floway-dev/upstream';
 
 interface OpenBlock {
   readonly type: string;
@@ -208,36 +196,7 @@ const wrapAnthropicMessagesAffinityEgress = <S>(
     }
   })(), { moveResources: [source] });
 
-export const stampAnthropicMessagesAffinityEgressStage = defineStep({
-  name: 'gateway:anthropic-messages:stamp-affinity-egress',
-  services: service<GatewayServices>(),
-  request: {
-    needs: {
-      candidate: required<GatewayModelCandidate>(),
-      upstream: required<UpstreamSnapshot>(),
-      model: required<UpstreamModel>(),
-    },
-  },
-  response: {
-    needs: {
-      response: required<ProtocolOperationResult<'anthropicMessages'>>(),
-    },
-    provides: {
-      response: required<ProtocolOperationResult<'anthropicMessages'>>(),
-    },
-  },
-  execute: async (req, scope) => {
-    const res = await scope.next(req);
-    if (!res.response.ok) return res;
-
-    const { head, body } = res.response.value;
-    const wrapped = wrapAnthropicMessagesAffinityEgress(scope, body, {
-      codec: affinityCodecFor(scope.services.auth),
-      affinity: affinityIdentity(req.upstream, req.model, req.candidate.rules),
-    });
-    return {
-      ...res,
-      response: operationOk(head, wrapped),
-    };
-  },
-});
+export const stampAnthropicMessagesAffinityEgressStage = createStampAffinityEgressStage(
+  'anthropicMessages',
+  () => wrapAnthropicMessagesAffinityEgress,
+);
