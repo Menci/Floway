@@ -77,8 +77,15 @@ const upstreamBody = (record: DumpRecord, index: number) => {
   const exchange = exchanges[index];
   const last = !exchange || index === exchanges.length - 1;
   const raw = exchange?.response ?? undefined;
-  const body = last && record.response.upstream ? record.response.upstream.body : bytes(raw);
-  return { exchange, last, raw, body };
+  const translated = last ? record.response.upstream : undefined;
+  return {
+    exchange,
+    raw,
+    last,
+    body: translated?.body ?? bytes(raw),
+    headers: raw?.headers ?? translated?.headers ?? [],
+    status: raw?.status ?? translated?.status ?? null,
+  };
 };
 
 const summarizeRecord = (
@@ -89,14 +96,13 @@ const summarizeRecord = (
   const { request, response, meta, capture } = record;
   const upstream = response.upstream;
   const summarizeExchange = (index: number) => {
-    const { exchange, raw, last, body } = upstreamBody(record, index);
+    const { exchange, raw, last, body, headers, status } = upstreamBody(record, index);
     return {
       method: exchange?.request.method ?? request.method,
       endpoint: exchange?.request.url ?? request.path,
       requestHeaders: exchange?.request.headers ?? [],
-      responseHeaders: exchange ? raw?.headers ?? [] : upstream?.headers ?? [],
-      status: raw?.status ?? upstream?.status ?? null,
-      responseStatus: raw?.status ?? null,
+      responseHeaders: headers,
+      status,
       error: exchange?.error,
       response: responseSummary(body, raw, last ? upstreamCollected : null),
     };
@@ -143,8 +149,8 @@ const resolveSelection = (
     return { body: bytes(attempt), headers: attempt?.headers ?? [] };
   }
   case 'upstreamResponse': {
-    const { body, raw, last } = upstreamBody(record, index);
-    return { body, headers: raw?.headers ?? response.upstream?.headers ?? [], raw, result: last ? upstreamCollected : null };
+    const { body, raw, last, headers } = upstreamBody(record, index);
+    return { body, headers, raw, result: last ? upstreamCollected : null };
   }
   }
 };

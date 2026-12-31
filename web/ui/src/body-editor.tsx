@@ -127,6 +127,7 @@ export function BodyEditor({
     previous?.dispose();
     editor.setScrollTop(0);
     editor.setScrollLeft(0);
+    editor.layout();
     editor.render(true);
   }, [text, json, large]);
 
@@ -152,7 +153,7 @@ export function BodyEditor({
       </div>
     </div>
     {!text && emptyText && <EmptyStateLine className="p-4">{emptyText}</EmptyStateLine>}
-    <div aria-busy={loading} className="relative flex-1 min-h-0 min-w-0" ref={containerRef} />
+    <div aria-busy={loading} className="relative flex-1 min-h-0 min-w-0" hidden={!text && Boolean(emptyText)} ref={containerRef} />
   </div>;
 }
 

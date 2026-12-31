@@ -85,6 +85,20 @@ it('switches upstream attempts without showing the last attempt’s payload', as
   expect((await screen.findByTestId('body-content')).textContent).toContain('first attempt');
 });
 
+it('keeps translated metadata off earlier attempts that failed before receiving headers', () => {
+  const attempt = { ...record.capture!.exchanges[0]!, response: null };
+  const upstream = { status: 429, headers: [['x-attempt', 'final']] as Array<[string, string]>, body: record.response.body };
+  const entry = createCachedRecordEntry({
+    ...record,
+    capture: { exchanges: [{ ...attempt, error: 'Failed' }, attempt] },
+    response: { ...record.response, upstream },
+  }, null, null);
+  expect(entry.summary.exchanges).toMatchObject([
+    { status: null, responseHeaders: [], response: { bodyType: 'none' } },
+    { status: 429, responseHeaders: upstream.headers, response: { bodyType: 'stream' } },
+  ]);
+});
+
 describe('request details dialog metadata and localized errors', () => {
   it('shows localized upstream type and monospace upstream ID when upstream metadata is present', () => {
     const withUpstream: DumpRecord = {

@@ -199,7 +199,7 @@ function RecordDetail({ editor: BodyEditor, client, initialView, summary }: {
   };
   const toolbar = <div className="flex items-center gap-2 min-w-0">
     {upstream && exchanges.length > 1 && <Dropdown size="small" aria-label={t('requests.upstreamCall')} selectedOptions={[String(index)]} value={`${index + 1} / ${exchanges.length}`} onOptionSelect={(_, data) => { select(source, Number(data.optionValue), 'collected'); }}>
-      {exchanges.map((item, i) => <Option key={i} value={String(i)} text={String(i + 1)}>{t('requests.callOption', { number: String(i + 1), count: String(exchanges.length), method: item.method, status: item.responseStatus === null ? '—' : String(item.responseStatus) })}</Option>)}
+      {exchanges.map((item, i) => <Option key={i} value={String(i)} text={String(i + 1)}>{t('requests.callOption', { number: String(i + 1), count: String(exchanges.length), method: item.method, status: item.status === null ? '—' : String(item.status) })}</Option>)}
     </Dropdown>}
     {(bodyType === 'stream' || raw) ? <Dropdown size="small" aria-label={t('requests.streamView')} selectedOptions={[view]} value={viewLabels[view]} onOptionSelect={(_, data) => { if (data.optionValue) select(source, index, data.optionValue as RecordDetailView); }}>
       <Option value="collected">{viewLabels.collected}</Option>
