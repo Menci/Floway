@@ -41,6 +41,9 @@ import {
   defineSpace,
   required,
   type HttpHeaders,
+  type Result,
+  type Space,
+  type SpaceStep,
 } from '@floway-dev/pipeline';
 import { serializeOpenAIImagesEditsJsonPayload } from '@floway-dev/protocols/openai-images';
 import {
@@ -59,7 +62,11 @@ import {
   UPSTREAM_REQUEST,
   upstreamSpace,
   type BuildHttpRequestInput,
+  type OperationError,
+  type OperationOk,
+  type UpstreamPipeline,
   type UpstreamPipelineMap,
+  type UpstreamServices,
   type UpstreamSnapshot,
   type WebSocketControlEventHandler,
 } from '@floway-dev/upstream';
@@ -130,23 +137,59 @@ const buildImageWireHeaders = (headers: HttpHeaders, turnId: string): HttpHeader
   ['x-codex-image-turn-id', turnId],
 ];
 
-const buildChatGPTImageHttpRequest = <Op extends 'openaiImagesGenerations' | 'openaiImagesEdits'>(
+type ChatGPTImageOp = 'openaiImagesGenerations' | 'openaiImagesEdits';
+
+type AnyOperationResult = Result<OperationOk<unknown>, OperationError<unknown>>;
+
+type ErasedOpSpace = Space<
+  { payload: unknown },
+  { response: AnyOperationResult }
+>;
+
+type AnyImageOpStep = SpaceStep<
+  { payload: unknown },
+  { response: AnyOperationResult },
+  UpstreamServices
+>;
+
+const imageOpStep = (step: unknown): AnyImageOpStep => step as AnyImageOpStep;
+
+const composeChatGPTImagePipeline = <Op extends ChatGPTImageOp>(
   op: Op,
   path: string,
   serializeBody: (input: BuildHttpRequestInput<Op>) => Record<string, unknown>,
-) =>
-  createBuildHttpRequestStage(op, {
-    name: `chatgpt:${PROTOCOL_OPS[op].slug}:build-http-request`,
-    build: input => {
-      const turnId = trimHeader(input.headers, 'x-codex-image-turn-id') ?? uuidV7();
-      return {
-        url: `${CHATGPT_BACKEND_BASE}${path}`,
-        method: 'POST',
-        headers: buildImageWireHeaders(input.headers, turnId),
-        body: { kind: 'json', value: serializeBody(input) },
-      };
-    },
-  });
+): UpstreamPipeline<Op> =>
+  compose({
+    name: `chatgpt:${PROTOCOL_OPS[op].slug}`,
+    spaces: [
+      upstreamSpace,
+      protocolOpSpaces[op] as unknown as ErasedOpSpace,
+      chatgptAccountSpace,
+    ],
+    request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
+    response: OPERATION_RESPONSE,
+    stages: [
+      createFilterInboundHeadersStage({
+        name: `chatgpt:${PROTOCOL_OPS[op].slug}:filter-inbound-headers`,
+        allow: CHATGPT_IMAGES_ALLOWED_INBOUND_HEADERS,
+      }),
+      chatgptLoadAccountStage,
+      imageOpStep(createBuildHttpRequestStage(op, {
+        name: `chatgpt:${PROTOCOL_OPS[op].slug}:build-http-request`,
+        build: input => ({
+          url: `${CHATGPT_BACKEND_BASE}${path}`,
+          method: 'POST',
+          headers: buildImageWireHeaders(input.headers, trimHeader(input.headers, 'x-codex-image-turn-id') ?? uuidV7()),
+          body: { kind: 'json', value: serializeBody(input) },
+        }),
+      })),
+      chatgptAuthenticateRequestStage,
+      chatgptCheckImagePlanStage,
+      chatgptCaptureQuotaStage,
+      imageOpStep(createDecodeProtocolResponseStage(op)),
+      sendHttpStage,
+    ],
+  }) as unknown as UpstreamPipeline<Op>;
 
 const CHATGPT_RESPONSES_TRANSPORT_SPACES = [
   upstreamSpace,
@@ -341,59 +384,15 @@ export const chatgptPipelines = {
     ],
   }),
 
-  openaiImagesGenerations: compose({
-    name: `chatgpt:${PROTOCOL_OPS.openaiImagesGenerations.slug}`,
-    spaces: [
-      upstreamSpace,
-      protocolOpSpaces.openaiImagesGenerations,
-      chatgptAccountSpace,
-    ],
-    request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: OPERATION_RESPONSE,
-    stages: [
-      createFilterInboundHeadersStage({
-        name: `chatgpt:${PROTOCOL_OPS.openaiImagesGenerations.slug}:filter-inbound-headers`,
-        allow: CHATGPT_IMAGES_ALLOWED_INBOUND_HEADERS,
-      }),
-      chatgptLoadAccountStage,
-      buildChatGPTImageHttpRequest(
-        'openaiImagesGenerations',
-        CHATGPT_OPENAI_IMAGES_GENERATIONS_PATH,
-        ({ model, payload }) => ({ ...payload, model: model.id }),
-      ),
-      chatgptAuthenticateRequestStage,
-      chatgptCheckImagePlanStage,
-      chatgptCaptureQuotaStage,
-      createDecodeProtocolResponseStage('openaiImagesGenerations'),
-      sendHttpStage,
-    ],
-  }),
+  openaiImagesGenerations: composeChatGPTImagePipeline(
+    'openaiImagesGenerations',
+    CHATGPT_OPENAI_IMAGES_GENERATIONS_PATH,
+    ({ model, payload }) => ({ ...payload, model: model.id }),
+  ),
 
-  openaiImagesEdits: compose({
-    name: `chatgpt:${PROTOCOL_OPS.openaiImagesEdits.slug}`,
-    spaces: [
-      upstreamSpace,
-      protocolOpSpaces.openaiImagesEdits,
-      chatgptAccountSpace,
-    ],
-    request: { ...UPSTREAM_REQUEST, 'inbound.http.headers': required },
-    response: OPERATION_RESPONSE,
-    stages: [
-      createFilterInboundHeadersStage({
-        name: `chatgpt:${PROTOCOL_OPS.openaiImagesEdits.slug}:filter-inbound-headers`,
-        allow: CHATGPT_IMAGES_ALLOWED_INBOUND_HEADERS,
-      }),
-      chatgptLoadAccountStage,
-      buildChatGPTImageHttpRequest(
-        'openaiImagesEdits',
-        CHATGPT_OPENAI_IMAGES_EDITS_PATH,
-        ({ model, payload }) => serializeOpenAIImagesEditsJsonPayload(payload, model.id),
-      ),
-      chatgptAuthenticateRequestStage,
-      chatgptCheckImagePlanStage,
-      chatgptCaptureQuotaStage,
-      createDecodeProtocolResponseStage('openaiImagesEdits'),
-      sendHttpStage,
-    ],
-  }),
+  openaiImagesEdits: composeChatGPTImagePipeline(
+    'openaiImagesEdits',
+    CHATGPT_OPENAI_IMAGES_EDITS_PATH,
+    ({ model, payload }) => serializeOpenAIImagesEditsJsonPayload(payload, model.id),
+  ),
 } satisfies UpstreamPipelineMap;

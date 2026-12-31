@@ -23,6 +23,12 @@ export interface ClaudeCodeIdentity {
   rateLimitTier: string | null;
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const optionalNonEmptyString = (value: unknown): string | null =>
+  typeof value === 'string' && value !== '' ? value : null;
+
 // Cross-checked third-party gateways:
 // https://github.com/Wei-Shaw/claude-relay-service/blob/7dc21cf2820a6784831f289442a38d58fe827f34/src/services/account/claudeAccountService.js#L2241
 // https://github.com/ghboke/claude-code-reverse/blob/570324dac73ef43bdcd36660188f3cb66524e572/THIRD_PARTY_CLIENT_GUIDE.md
@@ -58,13 +64,7 @@ export const fetchClaudeCodeIdentity = async (
   // `permission_error` shape is `{ "error": { "type": "permission_error",
   // ... } }`; we don't strict-match the message because it drifts over time,
   // only the type discriminator.
-  let parsedError: Record<string, unknown> | null = null;
-  if (typeof parsed === 'object' && parsed !== null) {
-    const errorField = (parsed as Record<string, unknown>).error;
-    if (typeof errorField === 'object' && errorField !== null) {
-      parsedError = errorField as Record<string, unknown>;
-    }
-  }
+  const parsedError = isRecord(parsed) && isRecord(parsed.error) ? parsed.error : null;
   if (response.status === 403 && parsedError?.type === 'permission_error') {
     const accountUuid = deriveDegradedAccountUuid(accessToken);
     logWarn('claude_code_identity_degraded_fallback', {
@@ -83,43 +83,27 @@ export const fetchClaudeCodeIdentity = async (
     throw new Error('Claude Code /api/oauth/profile response is not an object');
   }
   const root = parsed as Record<string, unknown>;
-  const account = root.account;
-  if (typeof account !== 'object' || account === null) {
+  if (!isRecord(root.account)) {
     throw new Error('Claude Code /api/oauth/profile response missing `account`');
   }
-  const accountObj = account as Record<string, unknown>;
-  const accountUuid = accountObj.uuid;
-  const email = accountObj.email;
-  if (typeof accountUuid !== 'string' || accountUuid === '') {
+  const accountUuid = optionalNonEmptyString(root.account.uuid);
+  const email = optionalNonEmptyString(root.account.email);
+  if (accountUuid === null) {
     throw new Error('Claude Code /api/oauth/profile response missing `account.uuid`');
   }
-  if (typeof email !== 'string' || email === '') {
+  if (email === null) {
     throw new Error('Claude Code /api/oauth/profile response missing `account.email`');
   }
 
-  let organizationUuid: string | null = null;
-  let organizationType: string | null = null;
-  let rateLimitTier: string | null = null;
-  const organization = root.organization;
-  if (typeof organization === 'object' && organization !== null) {
-    const orgObj = organization as Record<string, unknown>;
-    if (typeof orgObj.uuid === 'string' && orgObj.uuid !== '') {
-      organizationUuid = orgObj.uuid;
-    }
-    if (typeof orgObj.organization_type === 'string' && orgObj.organization_type !== '') {
-      organizationType = orgObj.organization_type;
-    }
-    if (typeof orgObj.rate_limit_tier === 'string' && orgObj.rate_limit_tier !== '') {
-      rateLimitTier = orgObj.rate_limit_tier;
-    }
-  }
+  const org = isRecord(root.organization) ? root.organization : null;
+  const organizationType = org === null ? null : optionalNonEmptyString(org.organization_type);
 
   return {
     email,
     accountUuid,
-    organizationUuid,
+    organizationUuid: org === null ? null : optionalNonEmptyString(org.uuid),
     subscriptionType: deriveSubscriptionType(organizationType),
-    rateLimitTier,
+    rateLimitTier: org === null ? null : optionalNonEmptyString(org.rate_limit_tier),
   };
 };
 
@@ -150,10 +134,13 @@ const deriveSubscriptionType = (
   organizationType: string | null,
 ): 'pro' | 'max' | 'team' | 'enterprise' | null => {
   if (organizationType === null) return null;
-  if (organizationType === 'claude_max') return 'max';
-  if (organizationType === 'claude_pro') return 'pro';
-  if (organizationType === 'claude_enterprise') return 'enterprise';
-  if (organizationType === 'claude_team') return 'team';
+  const mapped = ({
+    claude_max: 'max',
+    claude_pro: 'pro',
+    claude_enterprise: 'enterprise',
+    claude_team: 'team',
+  } as const)[organizationType as 'claude_max' | 'claude_pro' | 'claude_enterprise' | 'claude_team'];
+  if (mapped !== undefined) return mapped;
   logWarn('claude_code_unknown_organization_type', {
     organization_type: organizationType,
   });

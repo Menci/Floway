@@ -1,3 +1,4 @@
+import { flipClaudeCodeAccountToRefreshFailed } from '../../access-token.ts';
 import { logWarn } from '../../log.ts';
 import { detectClaudeCodeTerminalSentinel } from '../../terminal-sentinel.ts';
 import {
@@ -13,13 +14,7 @@ import {
   type OperationError,
   type UpstreamServices,
   type UpstreamSnapshot,
-  type UpstreamStateRepo,
 } from '@floway-dev/upstream';
-import {
-  readClaudeCodeUpstreamState,
-  replaceSoleAccount,
-  type ClaudeCodeAccountCredential,
-} from '@floway-dev/upstream-claude-code-shared';
 
 const extractErrorBodyText = (error: OperationError<AnthropicErrorBodyEx>): string | null => {
   if (error.kind === 'protocol') return JSON.stringify(error.error);
@@ -28,41 +23,6 @@ const extractErrorBodyText = (error: OperationError<AnthropicErrorBodyEx>): stri
     return formatBufferedBodySnippet(error.body);
   }
   return null;
-};
-
-// Flips active accounts to `refresh_failed` upon 400/403 terminal sentinel
-// observation while preserving any earlier non-active diagnostic state.
-const persistClaudeCodeTerminalAccountState = async (
-  repo: UpstreamStateRepo,
-  upstreamId: string,
-  terminalMessage: string,
-  reason: string,
-  upstreamStatus: number,
-): Promise<void> => {
-  const flippedAt = new Date().toISOString();
-  let previousAccount!: ClaudeCodeAccountCredential;
-  await repo.saveState(upstreamId, current => {
-    const state = readClaudeCodeUpstreamState(current);
-    previousAccount = state.accounts[0];
-    if (previousAccount.state !== 'active') return state;
-    return replaceSoleAccount(state, account => ({
-      ...account,
-      state: 'refresh_failed',
-      stateMessage: terminalMessage,
-      stateUpdatedAt: flippedAt,
-      accessToken: null,
-    }));
-  });
-  if (previousAccount.state !== 'active') return;
-  logWarn('claude_code_account_state_flip', {
-    upstream_id: upstreamId,
-    account_uuid: previousAccount.accountUuid,
-    from_state: previousAccount.state,
-    to_state: 'refresh_failed',
-    reason,
-    upstream_status: upstreamStatus,
-    message: terminalMessage,
-  });
 };
 
 // Detects credential-class 400/403 terminal sentinels from upstream error
@@ -99,12 +59,12 @@ export const claudeCodeObserveTerminalSentinelStage = defineStep({
         });
         scope.detach(async (services, log) => {
           try {
-            await persistClaudeCodeTerminalAccountState(
+            await flipClaudeCodeAccountToRefreshFailed(
               services.repo.upstreams,
               req.upstream.id,
               sentinel.message,
-              sentinel.reason,
-              status,
+              { reason: sentinel.reason, upstream_status: status },
+              true,
             );
           } catch (error) {
             log.warn('Claude Code terminal sentinel state flip failed', {

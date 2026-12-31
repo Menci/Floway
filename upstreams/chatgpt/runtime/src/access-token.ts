@@ -2,6 +2,8 @@ import { parseChatGPTIdTokenPlanType } from './auth/jwt.ts';
 import { ChatGPTOAuthSessionTerminatedError, chatgptTokenExpiresAt, refreshChatGPTAccessToken } from './auth/oauth.ts';
 import {
   findChatGPTAccountIndex,
+  persistChatGPTRefreshTokenRotation,
+  persistChatGPTTerminalState,
   readChatGPTUpstreamState,
   replaceChatGPTAccount,
   type ChatGPTAccessTokenEntry,
@@ -233,16 +235,14 @@ const resolveChatGPTAccessToken = async (
       }
       const fresh = await repo.getById(upstreamId);
       if (!fresh) throw new Error(`ChatGPT upstream ${upstreamId} not found`);
-      const state = readChatGPTUpstreamState(fresh.state);
-      const account = state.accounts.find(a => a.chatgptAccountId === accountId);
+      const account = readChatGPTUpstreamState(fresh.state).accounts.find(a => a.chatgptAccountId === accountId);
       if (!account) throw new Error(`ChatGPT account ${accountId} not found in upstream ${upstreamId}`);
       return toOAuthAccountState(account);
     },
     loadForRecovery: async () => {
       const reread = await repo.getById(upstreamId);
       if (!reread) return null;
-      const rereadState = readChatGPTUpstreamState(reread.state);
-      const rereadAccount = rereadState.accounts.find(a => a.chatgptAccountId === accountId);
+      const rereadAccount = readChatGPTUpstreamState(reread.state).accounts.find(a => a.chatgptAccountId === accountId);
       if (!rereadAccount) return null;
       return toOAuthAccountState(rereadAccount);
     },
@@ -337,4 +337,33 @@ export const mintChatGPTAccessToken = async (
     refreshedAt,
     ...(planType === undefined ? {} : { planType, planObservedAt: refreshedAt }),
   };
+};
+
+// Resolves a fresh bearer for background catalog/usage tasks, rotating refresh
+// tokens strictly and flipping the stored account to `refresh_failed` before
+// rethrowing when the upstream reports terminal session death.
+export const ensureChatGPTBackgroundAccessToken = async (
+  repo: UpstreamStateRepo,
+  upstreamId: string,
+  accountId: string | null,
+  fetcher: Fetcher,
+): Promise<ChatGPTAccessTokenEntry> => {
+  try {
+    return await ensureChatGPTAccessToken(
+      repo,
+      upstreamId,
+      accountId,
+      (refreshToken, signal) => mintChatGPTAccessToken(
+        refreshToken,
+        fetcher,
+        newRefreshToken => persistChatGPTRefreshTokenRotation(repo, upstreamId, accountId, newRefreshToken, { onMissing: 'throw' }),
+        signal,
+      ),
+    );
+  } catch (error) {
+    if (error instanceof ChatGPTOAuthSessionTerminatedError) {
+      await persistChatGPTTerminalState(repo, upstreamId, accountId, 'refresh_failed', error.upstreamMessage, { onMissing: 'throw' });
+    }
+    throw error;
+  }
 };

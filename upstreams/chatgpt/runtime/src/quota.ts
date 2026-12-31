@@ -97,18 +97,15 @@ export const parseChatGPTQuotaHeaders = (headers: Headers, options: ParseChatGPT
   if (activeLimit !== undefined) snapshot.active_limit = activeLimit;
   const planType = readString('x-codex-plan-type');
   if (planType !== undefined) snapshot.plan_type = planType;
-  const primaryUsedPercent = readNumber('x-codex-primary-used-percent');
-  if (primaryUsedPercent !== undefined) snapshot.primary_used_percent = primaryUsedPercent;
-  const primaryWindowMinutes = readNumber('x-codex-primary-window-minutes');
-  if (primaryWindowMinutes !== undefined) snapshot.primary_window_minutes = primaryWindowMinutes;
-  const primaryResetAfterAt = resetInstant('x-codex-primary');
-  if (primaryResetAfterAt !== undefined) snapshot.primary_reset_after_at = primaryResetAfterAt;
-  const secondaryUsedPercent = readNumber('x-codex-secondary-used-percent');
-  if (secondaryUsedPercent !== undefined) snapshot.secondary_used_percent = secondaryUsedPercent;
-  const secondaryWindowMinutes = readNumber('x-codex-secondary-window-minutes');
-  if (secondaryWindowMinutes !== undefined) snapshot.secondary_window_minutes = secondaryWindowMinutes;
-  const secondaryResetAfterAt = resetInstant('x-codex-secondary');
-  if (secondaryResetAfterAt !== undefined) snapshot.secondary_reset_after_at = secondaryResetAfterAt;
+  for (const key of ['primary', 'secondary'] as const) {
+    const prefix = `x-codex-${key}`;
+    const usedPercent = readNumber(`${prefix}-used-percent`);
+    if (usedPercent !== undefined) snapshot[`${key}_used_percent`] = usedPercent;
+    const windowMinutes = readNumber(`${prefix}-window-minutes`);
+    if (windowMinutes !== undefined) snapshot[`${key}_window_minutes`] = windowMinutes;
+    const resetAfterAt = resetInstant(prefix);
+    if (resetAfterAt !== undefined) snapshot[`${key}_reset_after_at`] = resetAfterAt;
+  }
   const creditsHasCredits = readBool('x-codex-credits-has-credits');
   if (creditsHasCredits !== undefined) snapshot.credits_has_credits = creditsHasCredits;
   const creditsBalance = readNumber('x-codex-credits-balance');
@@ -168,11 +165,11 @@ export const parseChatGPTQuotaEvent = (
     if (typeof event.credits.has_credits === 'boolean') {
       snapshot.credits_has_credits = event.credits.has_credits;
     }
-    if (typeof event.credits.balance === 'string' && event.credits.balance.trim() !== '') {
-      const balance = Number(event.credits.balance);
-      if (Number.isFinite(balance)) snapshot.credits_balance = balance;
-    } else if (typeof event.credits.balance === 'number' && Number.isFinite(event.credits.balance)) {
-      snapshot.credits_balance = event.credits.balance;
+    const rawBalance = typeof event.credits.balance === 'string' && event.credits.balance.trim() !== ''
+      ? Number(event.credits.balance)
+      : event.credits.balance;
+    if (typeof rawBalance === 'number' && Number.isFinite(rawBalance)) {
+      snapshot.credits_balance = rawBalance;
     }
   }
 

@@ -5,6 +5,7 @@ import {
   CHATGPT_USER_AGENT,
 } from './constants.ts';
 import type { Fetcher } from '@floway-dev/http';
+import { isObject } from '@floway-dev/upstream-chatgpt-shared';
 
 // Keep the backend's open-string values intact. The official app-server maps
 // unknown reset types and statuses onto `unknown`, but Floway is already the
@@ -41,9 +42,6 @@ export class ChatGPTRateLimitResetRequestError extends Error {
   }
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
 const requiredString = (record: Record<string, unknown>, key: string, where: string): string => {
   const value = record[key];
   if (typeof value !== 'string' || value.trim() === '') {
@@ -68,14 +66,14 @@ const instantString = (record: Record<string, unknown>, key: string, where: stri
 };
 
 export const parseChatGPTRateLimitResetCredits = (value: unknown): ChatGPTRateLimitResetCredits => {
-  if (!isRecord(value)) throw new TypeError('ChatGPT reset-credit response must be an object');
+  if (!isObject(value)) throw new TypeError('ChatGPT reset-credit response must be an object');
   if (!Number.isSafeInteger(value.available_count) || (value.available_count as number) < 0) {
     throw new TypeError('ChatGPT reset-credit response.available_count must be a non-negative integer');
   }
   if (!Array.isArray(value.credits)) throw new TypeError('ChatGPT reset-credit response.credits must be an array');
   const credits = value.credits.map((entry, index): ChatGPTRateLimitResetCredit => {
     const where = `ChatGPT reset-credit response.credits[${index}]`;
-    if (!isRecord(entry)) throw new TypeError(`${where} must be an object`);
+    if (!isObject(entry)) throw new TypeError(`${where} must be an object`);
     return {
       id: requiredString(entry, 'id', where),
       reset_type: requiredString(entry, 'reset_type', where),
@@ -90,7 +88,7 @@ export const parseChatGPTRateLimitResetCredits = (value: unknown): ChatGPTRateLi
 };
 
 export const parseChatGPTRateLimitResetOutcome = (value: unknown): ChatGPTRateLimitResetOutcome => {
-  if (!isRecord(value)) throw new TypeError('ChatGPT reset-credit consume response must be an object');
+  if (!isObject(value)) throw new TypeError('ChatGPT reset-credit consume response must be an object');
   return { code: requiredString(value, 'code', 'ChatGPT reset-credit consume response') };
 };
 

@@ -1,5 +1,4 @@
-import { ensureChatGPTAccessToken, mintChatGPTAccessToken } from './access-token.ts';
-import { ChatGPTOAuthSessionTerminatedError } from './auth/oauth.ts';
+import { ensureChatGPTBackgroundAccessToken } from './access-token.ts';
 import { assertChatGPTUpstreamRecord } from './config.ts';
 import {
   CHATGPT_BACKEND_BASE,
@@ -11,11 +10,7 @@ import {
 } from './constants.ts';
 import { CHATGPT_DEFAULT_OPTIONS } from './defaults.ts';
 import { GPT_IMAGE_2_PRICING, pricingForChatGPTPublicModelId } from './pricing.ts';
-import {
-  assertChatGPTUpstreamState,
-  persistChatGPTRefreshTokenRotation,
-  persistChatGPTTerminalState,
-} from './state.ts';
+import { assertChatGPTUpstreamState } from './state.ts';
 import type { Fetcher } from '@floway-dev/http';
 import {
   resolveEffectiveOptions,
@@ -26,6 +21,7 @@ import {
   type UpstreamOptionValues,
   type UpstreamRecord,
 } from '@floway-dev/upstream';
+import { isObject } from '@floway-dev/upstream-chatgpt-shared';
 
 interface ChatGPTUpstreamData {
   useResponsesLite: boolean;
@@ -75,9 +71,6 @@ export const fetchChatGPTCatalog = async (opts: { accessToken: string; accountId
   return parsed.models.map(assertRawModel);
 };
 
-const isPlainRecord = (v: unknown): v is Record<string, unknown> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v);
-
 const assertContextWindow = (value: unknown, id: string, field: string): number => {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) {
     throw new TypeError(`ChatGPT model entry ${id} ${field} must be a positive safe integer`);
@@ -85,10 +78,16 @@ const assertContextWindow = (value: unknown, id: string, field: string): number 
   return value;
 };
 
+const assertBooleanField = (value: unknown, slug: string, field: string): boolean | undefined => {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'boolean') throw new TypeError(`ChatGPT model entry ${slug} ${field} not a boolean`);
+  return value;
+};
+
 // Optional capabilities follow the upstream schema; malformed values expose
 // contract drift instead of silently changing the advertised model behavior.
 const assertRawModel = (value: unknown): ChatGPTRawModel => {
-  if (!isPlainRecord(value)) throw new TypeError('ChatGPT model entry is not an object');
+  if (!isObject(value)) throw new TypeError('ChatGPT model entry is not an object');
   const slug = value.slug;
   if (typeof slug !== 'string') throw new TypeError('ChatGPT model entry missing slug');
   const display_name = value.display_name;
@@ -102,32 +101,28 @@ const assertRawModel = (value: unknown): ChatGPTRawModel => {
 
   if (value.input_modalities !== undefined) {
     if (!Array.isArray(value.input_modalities)) throw new TypeError(`ChatGPT model entry ${slug} input_modalities not an array`);
-    const out: string[] = [];
+    const out = new Set<string>();
     for (const m of value.input_modalities) {
       if (typeof m !== 'string' || m.length === 0) throw new TypeError(`ChatGPT model entry ${slug} input_modalities entry must be a non-empty string`);
-      if (!out.includes(m)) out.push(m);
+      out.add(m);
     }
-    raw.input_modalities = out;
+    raw.input_modalities = [...out];
   }
 
   if (value.supported_reasoning_levels !== undefined) {
     if (!Array.isArray(value.supported_reasoning_levels)) throw new TypeError(`ChatGPT model entry ${slug} supported_reasoning_levels not an array`);
-    const efforts: string[] = [];
+    const efforts = new Set<string>();
     for (const entry of value.supported_reasoning_levels) {
-      if (!isPlainRecord(entry) || typeof entry.effort !== 'string' || entry.effort.length === 0) {
+      if (!isObject(entry) || typeof entry.effort !== 'string' || entry.effort.length === 0) {
         throw new TypeError(`ChatGPT model entry ${slug} reasoning level entry malformed`);
       }
-      if (!efforts.includes(entry.effort)) efforts.push(entry.effort);
+      efforts.add(entry.effort);
     }
-    raw.reasoning_efforts = efforts;
+    raw.reasoning_efforts = [...efforts];
   }
 
-  if (value.supports_image_detail_original !== undefined) {
-    if (typeof value.supports_image_detail_original !== 'boolean') {
-      throw new TypeError(`ChatGPT model entry ${slug} supports_image_detail_original not a boolean`);
-    }
-    raw.image_detail_original = value.supports_image_detail_original;
-  }
+  const imageDetailOriginal = assertBooleanField(value.supports_image_detail_original, slug, 'supports_image_detail_original');
+  if (imageDetailOriginal !== undefined) raw.image_detail_original = imageDetailOriginal;
 
   if (value.default_reasoning_level !== undefined) {
     if (typeof value.default_reasoning_level !== 'string' || value.default_reasoning_level.length === 0) {
@@ -136,12 +131,8 @@ const assertRawModel = (value: unknown): ChatGPTRawModel => {
     raw.default_reasoning_effort = value.default_reasoning_level;
   }
 
-  if (value.use_responses_lite !== undefined) {
-    if (typeof value.use_responses_lite !== 'boolean') {
-      throw new TypeError(`ChatGPT model entry ${slug} use_responses_lite not a boolean`);
-    }
-    raw.use_responses_lite = value.use_responses_lite;
-  }
+  const useResponsesLite = assertBooleanField(value.use_responses_lite, slug, 'use_responses_lite');
+  if (useResponsesLite !== undefined) raw.use_responses_lite = useResponsesLite;
 
   return raw;
 };
@@ -149,7 +140,7 @@ const assertRawModel = (value: unknown): ChatGPTRawModel => {
 export const chatgptModelUsesResponsesLite = (model: UpstreamModel): boolean => {
   const upstreamData = model.upstreamData;
   if (upstreamData === undefined) return false;
-  if (!isPlainRecord(upstreamData)) {
+  if (!isObject(upstreamData)) {
     throw new TypeError(`ChatGPT model ${model.id} upstreamData is not an object`);
   }
   const value = upstreamData.useResponsesLite;
@@ -177,9 +168,7 @@ export const chatgptRawToUpstreamModel = (raw: ChatGPTRawModel, options: Upstrea
   if (maxContextWindow !== undefined && contextWindow > maxContextWindow) {
     throw new RangeError(`ChatGPT model ${raw.id} context_window exceeds max_context_window`);
   }
-  if (raw.use_responses_lite !== undefined && typeof raw.use_responses_lite !== 'boolean') {
-    throw new TypeError(`ChatGPT model entry ${raw.id} use_responses_lite not a boolean`);
-  }
+  const useResponsesLite = assertBooleanField(raw.use_responses_lite, raw.id, 'use_responses_lite') ?? false;
   const pricing = pricingForChatGPTPublicModelId(raw.id);
   const generation: GenerationModelInfo = {};
   const input = raw.input_modalities?.filter(modality => modality === 'text' || modality === 'image' || modality === 'audio');
@@ -222,7 +211,7 @@ export const chatgptRawToUpstreamModel = (raw: ChatGPTRawModel, options: Upstrea
     },
     endpoints: { openaiResponses: {} },
     upstreamData: {
-      useResponsesLite: raw.use_responses_lite ?? false,
+      useResponsesLite,
       // Persistent resolves to "disabled". An Ultra-only or none-only list
       // explicitly declares no wire efforts, unlike a missing list.
       // https://github.com/openai/codex/blob/rust-v0.177.0/codex-rs/protocol/src/openai_models/reasoning_effort.rs#L36-L37
@@ -280,38 +269,12 @@ export const getChatGPTModels = async (
   // If the refresh_token has been revoked upstream, flip the row to
   // `refresh_failed` so the dashboard stops claiming the credential is active,
   // then rethrow so the caller's models-cache records the failure.
-  let access;
-  try {
-    access = await ensureChatGPTAccessToken(
-      repo.upstreams,
-      record.id,
-      accountIdentity.chatgptAccountId,
-      (refreshToken, signal) => mintChatGPTAccessToken(
-        refreshToken,
-        fetcher,
-        newRefreshToken => persistChatGPTRefreshTokenRotation(
-          repo.upstreams,
-          record.id,
-          accountIdentity.chatgptAccountId,
-          newRefreshToken,
-          { onMissing: 'throw' },
-        ),
-        signal,
-      ),
-    );
-  } catch (err) {
-    if (err instanceof ChatGPTOAuthSessionTerminatedError) {
-      await persistChatGPTTerminalState(
-        repo.upstreams,
-        record.id,
-        accountIdentity.chatgptAccountId,
-        'refresh_failed',
-        err.upstreamMessage,
-        { onMissing: 'throw' },
-      );
-    }
-    throw err;
-  }
+  const access = await ensureChatGPTBackgroundAccessToken(
+    repo.upstreams,
+    record.id,
+    accountIdentity.chatgptAccountId,
+    fetcher,
+  );
 
   const raw = await fetchChatGPTCatalog({
     accessToken: access.token,

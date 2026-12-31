@@ -22,7 +22,12 @@
 import { CLAUDE_CODE_OAUTH_USER_AGENT, CLAUDE_CODE_USAGE_PROBE_URL } from './constants.ts';
 import type { Fetcher } from '@floway-dev/http';
 import { recordUpstreamMetrics, type UpstreamRuntimeRepo } from '@floway-dev/upstream';
-import { readClaudeCodeUpstreamState, type ClaudeCodeUpstreamState, claudeCodeProbeMetrics } from '@floway-dev/upstream-claude-code-shared';
+import {
+  claudeCodeProbeMetrics,
+  readClaudeCodeUpstreamState,
+  replaceSoleAccount,
+  type ClaudeCodeUpstreamState,
+} from '@floway-dev/upstream-claude-code-shared';
 
 export interface ClaudeCodeUsageProbeResult {
   // Stamped by the caller onto its persisted slot so the dashboard can show staleness.
@@ -75,12 +80,10 @@ export const mergeClaudeCodeUsageProbe = (state: ClaudeCodeUpstreamState, probe:
   const fetchedAt = Date.parse(probe.fetched_at);
   const previous = state.accounts[0].usageProbeSnapshot;
   if (previous !== null && previous.fetchedAt > fetchedAt) return state;
-  return {
-    ...state,
-    accounts: state.accounts.map((account, index) => index === 0
-      ? { ...account, usageProbeSnapshot: { fetchedAt, data: probe.body } }
-      : account),
-  };
+  return replaceSoleAccount(state, account => ({
+    ...account,
+    usageProbeSnapshot: { fetchedAt, data: probe.body },
+  }));
 };
 
 export const persistClaudeCodeUsageProbe = async (

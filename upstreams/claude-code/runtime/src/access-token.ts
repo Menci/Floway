@@ -105,15 +105,12 @@ export const acquireClaudeCodeAccessTokenLease = async (
     ...(args.detach === undefined ? {} : { detach: args.detach }),
     ...(args.timeoutMs === undefined ? {} : { timeoutMs: args.timeoutMs }),
     loadAccount: async () => {
-      let account: ClaudeCodeAccountCredential;
-      if (preloadedAccount !== undefined) {
-        account = preloadedAccount;
-        preloadedAccount = undefined;
-      } else {
+      const account = preloadedAccount ?? await (async () => {
         const fresh = await args.repo.getById(args.upstreamId);
         if (!fresh) throw new Error(`Claude Code upstream ${args.upstreamId} not found`);
-        account = readClaudeCodeUpstreamState(fresh.state).accounts[0];
-      }
+        return readClaudeCodeUpstreamState(fresh.state).accounts[0];
+      })();
+      preloadedAccount = undefined;
       if (account.state !== 'active') {
         // Surface the stored health state as `code` so callers distinguish the
         // persisted reason rather than a synthetic OAuth code.
@@ -124,8 +121,7 @@ export const acquireClaudeCodeAccessTokenLease = async (
     loadForRecovery: async () => {
       const reread = await args.repo.getById(args.upstreamId);
       if (!reread) return null;
-      const rereadState = readClaudeCodeUpstreamState(reread.state);
-      const rereadAccount = rereadState.accounts[0];
+      const rereadAccount = readClaudeCodeUpstreamState(reread.state).accounts[0];
       if (rereadAccount.state !== 'active') return null;
       // Setup-token credentials cannot participate in refresh-race recovery;
       // if a concurrent re-import flipped the credential class, let the
@@ -142,10 +138,9 @@ export const acquireClaudeCodeAccessTokenLease = async (
         return { entry: state.accessToken, freshlyMinted: false };
       }
       const message = 'Setup token expired or absent; re-import to recover';
-      await persistTerminalState(args.repo, args.upstreamId, state.account, {
+      await flipClaudeCodeAccountToRefreshFailed(args.repo, args.upstreamId, message, {
         reason: 'setup_token_expired',
-        message,
-        oauthCode: null,
+        oauth_code: null,
       });
       throw new ClaudeCodeOAuthSessionTerminatedError({ code: 'setup_token_expired', message });
     },
@@ -195,10 +190,10 @@ export const acquireClaudeCodeAccessTokenLease = async (
     },
     onRefreshError: async (error, state) => {
       if (error instanceof ClaudeCodeOAuthSessionTerminatedError) {
-        await persistTerminalState(args.repo, args.upstreamId, state.account, {
+        void state;
+        await flipClaudeCodeAccountToRefreshFailed(args.repo, args.upstreamId, error.upstreamMessage, {
           reason: 'oauth_refresh_failed',
-          message: error.upstreamMessage,
-          oauthCode: error.code,
+          oauth_code: error.code,
         });
       }
     },
@@ -228,38 +223,40 @@ export const ensureClaudeCodeAccessToken = async (
   return { entry: lease.entry, freshlyMinted: lease.freshlyMinted };
 };
 
-// Terminal flip from the oauth-error path. The caller already read the active
-// account and supplies the triggering OAuth protocol code (or `null` for
-// internal flips such as setup-token expiry).
-const persistTerminalState = async (
+// Flips the sole account to `refresh_failed`, clearing any cached access token
+// and logging the transition. When `onlyIfActive` is true, preserves any prior
+// non-active diagnostic state and suppresses the duplicate flip log.
+export const flipClaudeCodeAccountToRefreshFailed = async (
   repo: UpstreamStateRepo,
   upstreamId: string,
-  previousAccount: ClaudeCodeAccountCredential,
-  fields: {
-    reason: string;
-    message: string;
-    oauthCode: string | null;
-  },
+  message: string,
+  logFields: Record<string, string | number | boolean | null | undefined>,
+  onlyIfActive = false,
 ): Promise<void> => {
   // Stamped before the write: the mutator is replayed on a lost race and must
   // return the same document each time.
   const flippedAt = new Date().toISOString();
-  await repo.saveState(upstreamId, current =>
-    replaceSoleAccount(readClaudeCodeUpstreamState(current), account => ({
+  let previousAccount!: ClaudeCodeAccountCredential;
+  await repo.saveState(upstreamId, current => {
+    const state = readClaudeCodeUpstreamState(current);
+    previousAccount = state.accounts[0];
+    if (onlyIfActive && previousAccount.state !== 'active') return state;
+    return replaceSoleAccount(state, account => ({
       ...account,
       state: 'refresh_failed',
-      stateMessage: fields.message,
+      stateMessage: message,
       stateUpdatedAt: flippedAt,
       accessToken: null,
-    })));
+    }));
+  });
+  if (onlyIfActive && previousAccount.state !== 'active') return;
   logWarn('claude_code_account_state_flip', {
     upstream_id: upstreamId,
     account_uuid: previousAccount.accountUuid,
     from_state: previousAccount.state,
     to_state: 'refresh_failed',
-    reason: fields.reason,
-    oauth_code: fields.oauthCode,
-    message: fields.message,
+    ...logFields,
+    message,
   });
 };
 

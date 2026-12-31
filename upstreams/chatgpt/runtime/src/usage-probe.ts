@@ -1,17 +1,17 @@
-import { ensureChatGPTAccessToken, mintChatGPTAccessToken } from './access-token.ts';
-import { ChatGPTOAuthSessionTerminatedError } from './auth/oauth.ts';
+import { ensureChatGPTBackgroundAccessToken } from './access-token.ts';
 import { assertChatGPTUpstreamRecord } from './config.ts';
 import { CHATGPT_BACKEND_BASE, CHATGPT_USER_AGENT } from './constants.ts';
 import { putChatGPTQuota } from './quota.ts';
-import { readChatGPTUpstreamState, persistChatGPTRefreshTokenRotation, persistChatGPTTerminalState, type ChatGPTQuotaSnapshot } from './state.ts';
+import { readChatGPTUpstreamState, type ChatGPTQuotaSnapshot } from './state.ts';
 import { runScheduledUsageRefresh, type UpstreamScheduledOptions, type UpstreamRecord } from '@floway-dev/upstream';
+import { isObject } from '@floway-dev/upstream-chatgpt-shared';
 
 // https://github.com/openai/codex/blob/1badea29abf49e56530a778ac3bb2d3da3bc4d5e/codex-rs/backend-client/src/client/rate_limit_resets.rs#L148-L153
 const CHATGPT_USAGE_PATH = '/wham/usage';
 
 const responseObject = (value: unknown): Record<string, unknown> => {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new TypeError('ChatGPT usage response must contain an object');
-  return value as Record<string, unknown>;
+  if (!isObject(value)) throw new TypeError('ChatGPT usage response must contain an object');
+  return value;
 };
 
 const finiteNumber = (value: unknown): number => {
@@ -72,14 +72,7 @@ export const runChatGPTScheduledTask = async (record: UpstreamRecord, options: U
   await runScheduledUsageRefresh(record, options, observations.length === 0 ? null : Math.min(...observations), async (fetcher, repo) => {
     assertChatGPTUpstreamRecord(record);
     const accountId = record.config.accounts[0].chatgptAccountId;
-    let access;
-    try {
-      access = await ensureChatGPTAccessToken(repo.upstreams, record.id, accountId, (refreshToken, signal) => mintChatGPTAccessToken(refreshToken, fetcher,
-        token => persistChatGPTRefreshTokenRotation(repo.upstreams, record.id, accountId, token), signal));
-    } catch (error) {
-      if (error instanceof ChatGPTOAuthSessionTerminatedError) await persistChatGPTTerminalState(repo.upstreams, record.id, accountId, 'refresh_failed', error.upstreamMessage, { onMissing: 'throw' });
-      throw error;
-    }
+    const access = await ensureChatGPTBackgroundAccessToken(repo.upstreams, record.id, accountId, fetcher);
     const response = await fetcher(`${CHATGPT_BACKEND_BASE}${CHATGPT_USAGE_PATH}`, {
       method: 'GET',
       headers: {

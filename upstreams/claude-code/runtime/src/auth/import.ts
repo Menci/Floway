@@ -47,38 +47,50 @@ const buildClaudeCodeImportResult = (params: BuildImportResultParams): ClaudeCod
   };
 };
 
+interface ClaudeCodeCallbackImportOptions {
+  code: string;
+  pkceVerifier: string;
+  state: string;
+  fetcher: Fetcher;
+}
+
 // Both calls (OAuth token exchange + /api/oauth/profile) run through the
 // caller-supplied `fetcher`. The import flow runs before the upstream
 // record exists, so the fetcher cannot be resolved from a persisted
 // proxy_fallback_list — the control-plane import route builds it from the
 // operator's in-flight form override and threads it in here. Pass
 // `directFetcher` for direct egress.
-export const importClaudeCodeFromCallback = async (opts: {
-  code: string;
-  pkceVerifier: string;
-  state: string;
-  fetcher: Fetcher;
-}): Promise<ClaudeCodeImportResult> => {
+const importClaudeCodeFromPkceCallback = async (
+  opts: ClaudeCodeCallbackImportOptions,
+  kind: 'oauth' | 'setup-token',
+): Promise<ClaudeCodeImportResult> => {
   const tokens = await exchangeClaudeCodeAuthorizationCode({
     code: opts.code,
     codeVerifier: opts.pkceVerifier,
     state: opts.state,
-    kind: 'oauth',
+    kind,
     fetcher: opts.fetcher,
   });
-  if (typeof tokens.refresh_token !== 'string' || tokens.refresh_token === '') {
+  if (kind === 'oauth' && (typeof tokens.refresh_token !== 'string' || tokens.refresh_token === '')) {
     throw new Error('Claude Code OAuth /token response missing refresh_token on full-scope exchange');
   }
   const identity = await fetchClaudeCodeIdentity(tokens.access_token, opts.fetcher);
-  return buildClaudeCodeImportResult({
+  const base = {
     identity,
-    tokenKind: 'oauth',
     accessToken: tokens.access_token,
-    refreshToken: tokens.refresh_token,
     expiresAt: Date.now() + tokens.expires_in * 1000,
     now: new Date().toISOString(),
-  });
+  };
+  return buildClaudeCodeImportResult(
+    kind === 'setup-token'
+      ? { ...base, tokenKind: 'setup-token' }
+      : { ...base, tokenKind: 'oauth', refreshToken: tokens.refresh_token! },
+  );
 };
+
+export const importClaudeCodeFromCallback = (
+  opts: ClaudeCodeCallbackImportOptions,
+): Promise<ClaudeCodeImportResult> => importClaudeCodeFromPkceCallback(opts, 'oauth');
 
 // Setup-Token PKCE flow. Same callback shape as the regular OAuth flow, but
 // the authorize URL carried only `user:inference` scope and the exchange
@@ -87,28 +99,9 @@ export const importClaudeCodeFromCallback = async (opts: {
 // The profile endpoint requires `user:profile`; since the bearer lacks
 // that scope, `fetchClaudeCodeIdentity` falls back to a degraded identity
 // (deterministic accountUuid + nulls for email / org / subscription).
-export const importClaudeCodeFromSetupTokenCallback = async (opts: {
-  code: string;
-  pkceVerifier: string;
-  state: string;
-  fetcher: Fetcher;
-}): Promise<ClaudeCodeImportResult> => {
-  const tokens = await exchangeClaudeCodeAuthorizationCode({
-    code: opts.code,
-    codeVerifier: opts.pkceVerifier,
-    state: opts.state,
-    kind: 'setup-token',
-    fetcher: opts.fetcher,
-  });
-  const identity = await fetchClaudeCodeIdentity(tokens.access_token, opts.fetcher);
-  return buildClaudeCodeImportResult({
-    identity,
-    tokenKind: 'setup-token',
-    accessToken: tokens.access_token,
-    expiresAt: Date.now() + tokens.expires_in * 1000,
-    now: new Date().toISOString(),
-  });
-};
+export const importClaudeCodeFromSetupTokenCallback = (
+  opts: ClaudeCodeCallbackImportOptions,
+): Promise<ClaudeCodeImportResult> => importClaudeCodeFromPkceCallback(opts, 'setup-token');
 
 const pickNonEmptyString = (record: Record<string, unknown>, key: string, prefix: string): string => {
   const value = record[key];

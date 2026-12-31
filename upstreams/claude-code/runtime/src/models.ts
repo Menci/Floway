@@ -89,9 +89,12 @@ export const fetchClaudeCodeModelsList = async (
   return parsed.data.map(assertApiModel);
 };
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null;
+
 const assertApiModel = (value: unknown): ClaudeCodeApiModel => {
-  if (typeof value !== 'object' || value === null) throw new TypeError('Claude Code /v1/models entry is not an object');
-  const { id, display_name, max_input_tokens, capabilities: rawCapabilities } = value as Record<string, unknown>;
+  if (!isRecord(value)) throw new TypeError('Claude Code /v1/models entry is not an object');
+  const { id, display_name, max_input_tokens, capabilities: rawCapabilities } = value;
   if (typeof id !== 'string') throw new TypeError('Claude Code /v1/models entry missing id');
   if (typeof display_name !== 'string') throw new TypeError(`Claude Code /v1/models entry ${id} missing display_name`);
   if (typeof max_input_tokens !== 'number') throw new TypeError(`Claude Code /v1/models entry ${id} missing max_input_tokens`);
@@ -104,56 +107,37 @@ const assertApiModel = (value: unknown): ClaudeCodeApiModel => {
   };
 };
 
+const readSupported = (value: unknown): { supported: boolean } | undefined =>
+  isRecord(value) && typeof value.supported === 'boolean' ? { supported: value.supported } : undefined;
+
 // Parses the `capabilities` block from the Anthropic /v1/models response.
 // Unknown sub-fields are silently skipped — Anthropic adds capabilities
 // forward-compatibly, and we'd rather miss a future field than fail the catalog refresh.
 const parseCapabilities = (raw: unknown): ClaudeCodeApiModel['capabilities'] => {
-  if (typeof raw !== 'object' || raw === null) return undefined;
-  const cap = raw as Record<string, unknown>;
+  if (!isRecord(raw)) return undefined;
   const out: NonNullable<ClaudeCodeApiModel['capabilities']> = {};
 
-  if (typeof cap.image_input === 'object' && cap.image_input !== null) {
-    const ii = cap.image_input as Record<string, unknown>;
-    if (typeof ii.supported === 'boolean') out.image_input = { supported: ii.supported };
-  }
+  const imageInput = readSupported(raw.image_input);
+  if (imageInput !== undefined) out.image_input = imageInput;
 
-  if (typeof cap.thinking === 'object' && cap.thinking !== null) {
-    const th = cap.thinking as Record<string, unknown>;
-    const thinking: NonNullable<ClaudeCodeApiModel['capabilities']>['thinking'] = {};
-    if (typeof th.types === 'object' && th.types !== null) {
-      const types = th.types as Record<string, unknown>;
-      const parsedTypes: NonNullable<typeof thinking.types> = {};
-      if (typeof types.enabled === 'object' && types.enabled !== null) {
-        const en = types.enabled as Record<string, unknown>;
-        if (typeof en.supported === 'boolean') parsedTypes.enabled = { supported: en.supported };
-      }
-      if (typeof types.adaptive === 'object' && types.adaptive !== null) {
-        const ad = types.adaptive as Record<string, unknown>;
-        if (typeof ad.supported === 'boolean') parsedTypes.adaptive = { supported: ad.supported };
-      }
-      if (typeof types.disabled === 'object' && types.disabled !== null) {
-        const dis = types.disabled as Record<string, unknown>;
-        if (typeof dis.supported === 'boolean') parsedTypes.disabled = { supported: dis.supported };
-      }
-      if (parsedTypes.enabled !== undefined || parsedTypes.adaptive !== undefined || parsedTypes.disabled !== undefined) thinking.types = parsedTypes;
+  if (isRecord(raw.thinking) && isRecord(raw.thinking.types)) {
+    const parsedTypes: NonNullable<NonNullable<NonNullable<ClaudeCodeApiModel['capabilities']>['thinking']>['types']> = {};
+    for (const key of ['enabled', 'adaptive', 'disabled'] as const) {
+      const parsed = readSupported(raw.thinking.types[key]);
+      if (parsed !== undefined) parsedTypes[key] = parsed;
     }
-    if (thinking.types !== undefined) out.thinking = thinking;
+    if (Object.keys(parsedTypes).length > 0) out.thinking = { types: parsedTypes };
   }
 
   // `effort.supported` is required to interpret the block; skip otherwise.
-  if (typeof cap.effort === 'object' && cap.effort !== null) {
-    const eff = cap.effort as Record<string, unknown>;
-    if (typeof eff.supported === 'boolean') {
-      const effort: NonNullable<ClaudeCodeApiModel['capabilities']>['effort'] = { supported: eff.supported };
-      for (const [level, levelVal] of Object.entries(eff)) {
-        if (level === 'supported') continue;
-        if (typeof levelVal === 'object' && levelVal !== null) {
-          const lv = levelVal as Record<string, unknown>;
-          if (typeof lv.supported === 'boolean') effort[level] = { supported: lv.supported };
-        }
-      }
-      out.effort = effort;
+  if (isRecord(raw.effort) && typeof raw.effort.supported === 'boolean') {
+    const effort: NonNullable<ClaudeCodeApiModel['capabilities']>['effort'] = { supported: raw.effort.supported };
+    for (const [level, levelVal] of Object.entries(raw.effort)) {
+      if (level === 'supported') continue;
+      const parsed = readSupported(levelVal);
+      if (parsed !== undefined) effort[level] = parsed;
     }
+    out.effort = effort;
   }
 
   return Object.keys(out).length > 0 ? out : undefined;
