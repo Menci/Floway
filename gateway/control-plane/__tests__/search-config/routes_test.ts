@@ -38,27 +38,28 @@ test('/api/search-config PUT persists config and POST /test returns preview', as
       throw new Error(`Unhandled fetch ${request.url}`);
     },
     async () => {
-      const config = {
+      const oldForm = {
         backend: 'tavily',
         tavily: { apiKey: 'tvly-test' },
         microsoftWebIq: { apiKey: 'ms-test' },
         jina: { apiKey: 'jina-test' },
-        deepseek: { apiKey: 'deepseek-test' },
         passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
       };
-
-      const putResponse = await requestApp('/api/search-config', {
+      const config = { ...oldForm, deepseek: { apiKey: 'deepseek-test' } };
+      const put = (input: unknown) => requestApp('/api/search-config', {
         method: 'PUT',
         headers: { 'content-type': 'application/json', 'x-floway-session': adminSession },
-        body: JSON.stringify(config),
+        body: JSON.stringify(input),
       });
+      assertEquals((await put({ ...config, backend: 'deepseek' })).status, 200);
+      const putResponse = await put(oldForm);
       assertEquals(putResponse.status, 200);
       assertEquals(await putResponse.json(), config);
 
       const testResponse = await requestApp('/api/search-config/test', {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-floway-session': adminSession },
-        body: JSON.stringify(config),
+        body: JSON.stringify(oldForm),
       });
 
       const body = await testResponse.json();

@@ -420,13 +420,16 @@ export const webSearchConfigSchema = z.object({
   tavily: z.object({ apiKey: z.string() }),
   microsoftWebIq: z.object({ apiKey: z.string() }),
   jina: z.object({ apiKey: z.string() }),
-  deepseek: z.object({ apiKey: z.string() }),
+  deepseek: z.object({ apiKey: z.string() }).exactOptional(),
   passthroughOpenAiSearch: z.object({
     enabled: z.boolean(),
     upstreamId: z.string(),
     model: z.string(),
   }),
 }).superRefine((config, ctx) => {
+  if (config.backend === 'deepseek' && !config.deepseek) {
+    ctx.addIssue({ code: 'custom', path: ['deepseek'], message: 'Missing DeepSeek configuration' });
+  }
   if (!config.passthroughOpenAiSearch.enabled) return;
   if (config.passthroughOpenAiSearch.upstreamId.trim() === '') {
     ctx.addIssue({ code: 'custom', path: ['passthroughOpenAiSearch', 'upstreamId'], message: 'Select an upstream' });
@@ -638,7 +641,7 @@ export const singleSignOnTestBody = z.object({
 
 // Bump EXPORT_VERSION unconditionally whenever the export/import payload schema
 // changes; incrementing this version never requires human approval.
-export const EXPORT_VERSION = 40;
+export const EXPORT_VERSION = 41;
 
 export const importBody = z.object({
   version: z.literal(EXPORT_VERSION, {
