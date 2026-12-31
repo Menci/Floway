@@ -9,7 +9,7 @@ import {
   ProhibitedRegular,
   WarningRegular,
 } from '@fluentui/react-icons';
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router';
 
@@ -199,8 +199,13 @@ export const shouldRevalidate = revalidateOnPathnameChange;
 
 export default function DashboardProvidersUpstreams({ loaderData }: Route.ComponentProps) {
   const { t } = useTranslation();
+  const styles = useStyles();
   const { user } = useDashboardOutletContext();
   const creatableProviders = useCreatableUpstreamRegistrations();
+  const creatableKinds = useMemo(
+    () => new Set(creatableProviders.map(registration => registration.kind)),
+    [creatableProviders],
+  );
   const [initialQuery] = useState<UpstreamMetricsQuery>({ upstreamId: null, range: 'today', groupBy: 'model', filters: { model: [], upstream: [], userId: [], keyId: [] } });
   const queryRef = useRef(initialQuery);
   const loadedQueryRef = useRef(initialQuery);
@@ -215,9 +220,6 @@ export default function DashboardProvidersUpstreams({ loaderData }: Route.Compon
   // Seeded from the loader, then owned by the page: every refresh and every
   // optimistic mutation writes here, so the loader payload is only first paint.
   const [data, setData] = useState(loaderData);
-  // What an operator's own action reported, kept apart from what the fetch
-  // reports: they are retired by different events, and a refresh that shares
-  // the slot silently takes the other one with it.
   const [pageError, setPageError] = useState<string | null>(null);
   const [mutation, setMutation] = useState<Mutation | null>(null);
   // The switch answers the pointer at once while `record.enabled` stays on the
@@ -226,9 +228,6 @@ export default function DashboardProvidersUpstreams({ loaderData }: Route.Compon
   const [pendingEnabled, setPendingEnabled] = useState<{ id: string; enabled: boolean } | null>(null);
   const deleteDialog = useDialogInvocation<ListedUpstreamRecord>();
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  // `move` words its own failure differently when the resync behind it also
-  // failed, and it has to read that outcome after awaiting rather than out of a
-  // state it just wrote.
   const lastLoadError = useRef<string | null>(null);
   // A pointer drop starts its write before the settle animation ends. The rows
   // keep rendering their pre-drop order under transforms until this plan is
@@ -339,6 +338,15 @@ export default function DashboardProvidersUpstreams({ loaderData }: Route.Compon
     setMutation(null);
   };
 
+  const failReorder = async (message: string) => {
+    await reload();
+    setPageError(t('upstreams.errors.reorder', {
+      message,
+      sync: lastLoadError.current !== null ? t('upstreams.errors.syncFailed') : '',
+    }));
+    setMutation(null);
+  };
+
   // The server validates the complete Full-access segment and atomically maps
   // its reordered IDs back onto the segment's existing sort-order slots.
   const move = async (from: number, to: number) => {
@@ -354,12 +362,7 @@ export default function DashboardProvidersUpstreams({ loaderData }: Route.Compon
     const result = await reorderUpstreams(plan);
     if (result.error) {
       setData(current => ({ ...current, upstreams: snapshot }));
-      await reload();
-      setPageError(t('upstreams.errors.reorder', {
-        message: result.error.message,
-        sync: lastLoadError.current !== null ? t('upstreams.errors.syncFailed') : '',
-      }));
-      setMutation(null);
+      await failReorder(result.error.message);
       return;
     }
 
@@ -399,12 +402,7 @@ export default function DashboardProvidersUpstreams({ loaderData }: Route.Compon
   const rejectDroppedMove = async (error: unknown) => {
     const failure = error instanceof Error ? error : new Error('The upstream reorder failed.', { cause: error });
     pendingReorder.current = null;
-    await reload();
-    setPageError(t('upstreams.errors.reorder', {
-      message: failure.message,
-      sync: lastLoadError.current !== null ? t('upstreams.errors.syncFailed') : '',
-    }));
-    setMutation(null);
+    await failReorder(failure.message);
   };
 
   const deleteUpstream = async (record: ListedUpstreamRecord) => {
@@ -425,47 +423,50 @@ export default function DashboardProvidersUpstreams({ loaderData }: Route.Compon
     handle.succeed(t('upstreams.toast.delete.success', { name: record.name }));
   };
 
+  const createActions = user.isAdmin
+    ? {
+        createLabel: t('upstreams.actions.create'),
+        createTrailingIcon: <ChevronDownRegular className="ml-1.5" />,
+        createTrigger: (button: ReactElement) => (
+          <Menu positioning={{ autoSize: true }}>
+            <MenuTrigger disableButtonEnhancement>{button}</MenuTrigger>
+            <MenuPopover>
+              <MenuList>
+                {creatableProviders.map(registration => {
+                  const description = localizedUpstreamKindDescription(registration.kind, t);
+                  return (
+                    <RouteMenuItem
+                      icon={{
+                        children: <UpstreamKindIcon kind={registration.kind} className="h-5 w-5" />,
+                        className: 'self-center',
+                      }}
+                      key={registration.kind}
+                      subText={description || undefined}
+                      to={`/dashboard/providers/upstreams/new/${encodeURIComponent(registration.kind)}`}
+                    >
+                      {localizedUpstreamKindLabel(registration.kind, t, registration)}
+                    </RouteMenuItem>
+                  );
+                })}
+              </MenuList>
+            </MenuPopover>
+          </Menu>
+        ),
+      }
+    : {};
+
   return (
     <section aria-busy={surfaceBusy} className="dashboard-page">
       <PageHeader
-        actions={user.isAdmin ? <ResourceListActions
-          createLabel={t('upstreams.actions.create')}
-          createTrailingIcon={<ChevronDownRegular className="ml-1.5" />}
-          createTrigger={button => (
-            <Menu positioning={{ autoSize: true }}>
-              <MenuTrigger disableButtonEnhancement>{button}</MenuTrigger>
-              <MenuPopover>
-                <MenuList>
-                  {creatableProviders.map(registration => {
-                    const description = localizedUpstreamKindDescription(registration.kind, t);
-                    return (
-                      <RouteMenuItem
-                        icon={{
-                          children: <UpstreamKindIcon kind={registration.kind} className="h-5 w-5" />,
-                          className: 'self-center',
-                        }}
-                        key={registration.kind}
-                        subText={description || undefined}
-                        to={`/dashboard/providers/upstreams/new/${encodeURIComponent(registration.kind)}`}
-                      >
-                        {localizedUpstreamKindLabel(registration.kind, t, registration)}
-                      </RouteMenuItem>
-                    );
-                  })}
-                </MenuList>
-              </MenuPopover>
-            </Menu>
-          )}
-          disabled={surfaceBusy}
-          onRefresh={() => void handleRefresh()}
-          refreshLabel={t('upstreams.actions.refresh')}
-          refreshing={refreshing}
-        /> : <ResourceListActions
-          disabled={surfaceBusy}
-          onRefresh={() => void handleRefresh()}
-          refreshLabel={t('upstreams.actions.refresh')}
-          refreshing={refreshing}
-        />}
+        actions={(
+          <ResourceListActions
+            {...createActions}
+            disabled={surfaceBusy}
+            onRefresh={() => void handleRefresh()}
+            refreshLabel={t('upstreams.actions.refresh')}
+            refreshing={refreshing}
+          />
+        )}
         title={t('upstreams.title')}
       />
 
@@ -480,27 +481,52 @@ export default function DashboardProvidersUpstreams({ loaderData }: Route.Compon
       )}
 
       <ResourceListPanel inert={surfaceBusy} rowHeight="56px">
-        <UpstreamsTable
-          administrator={user.isAdmin}
-          data={data}
-          busy={mutation !== null || refreshing}
-          currentUserId={String(user.id)}
-          metrics={metrics}
-          expandedId={metrics?.query.upstreamId ?? null}
-          immediateCollapse={immediateCollapse}
-          onDragStart={() => flushSync(() => closeMetrics(true))}
-          onMetrics={toggleMetrics}
-          onMetricsQueryChange={changeMetricsQuery}
-          onRangeEditingChange={setEditingRange}
-          mutation={mutation}
-          onDelete={openDeleteDialog}
-          onDrop={persistDroppedMove}
-          onDropError={rejectDroppedMove}
-          onMove={commitDroppedMove}
-          reorderBusy={reorderBusy}
-          onToggle={(record, enabled) => void setEnabled(record, enabled)}
-          pendingEnabled={pendingEnabled}
-        />
+        {data.upstreams === null
+          ? null
+          : data.upstreams.length === 0
+            ? <ResourceListEmptyState>{t('upstreams.empty')}</ResourceListEmptyState>
+            : (
+                <ScrollArea axes="horizontal" className="min-w-0">
+                  <Table aria-label={t('upstreams.table.title')} className={mergeClasses('min-w-[900px]', styles.narrowTable)}>
+                    <TableColumns widths={['96px', '200px', null, '160px', '90px', TABLE_ACTIONS_WITH_LEADING_WIDTH]} />
+                    <TableHeader>
+                      <TableRow>
+                        <TableHeaderCell>{t('upstreams.table.priority')}</TableHeaderCell>
+                        <TableHeaderCell>{t('upstreams.table.upstream')}</TableHeaderCell>
+                        <TableHeaderCell>{t('upstreams.table.details')}</TableHeaderCell>
+                        <TableHeaderCell>{t('upstreams.table.models')}</TableHeaderCell>
+                        <TableCentredHeader>{t('upstreams.table.enabled')}</TableCentredHeader>
+                        <TableActionsHeader />
+                      </TableRow>
+                    </TableHeader>
+                    {upstreamSegments(data.upstreams).map(segment => (
+                      <UpstreamSegment
+                        administrator={user.isAdmin}
+                        busy={reorderBusy}
+                        creatableKinds={creatableKinds}
+                        currentUserId={String(user.id)}
+                        expandedId={metrics?.query.upstreamId ?? null}
+                        immediateCollapse={immediateCollapse}
+                        key={segment.key}
+                        metrics={metrics}
+                        mutation={mutation}
+                        onDelete={openDeleteDialog}
+                        onDragStart={() => flushSync(() => closeMetrics(true))}
+                        onDrop={persistDroppedMove}
+                        onDropError={rejectDroppedMove}
+                        onMetrics={toggleMetrics}
+                        onMetricsQueryChange={changeMetricsQuery}
+                        onMove={commitDroppedMove}
+                        onRangeEditingChange={setEditingRange}
+                        onToggle={(record, enabled) => void setEnabled(record, enabled)}
+                        pendingEnabled={pendingEnabled}
+                        reorderBusy={reorderBusy}
+                        segment={segment}
+                      />
+                    ))}
+                  </Table>
+                </ScrollArea>
+              )}
       </ResourceListPanel>
 
       {deleteDialog.invocation && <ConfirmDialog
@@ -544,91 +570,6 @@ function UpstreamDetailsCell({ record }: { record: ListedUpstreamRecord }) {
   </TableCellLayout>;
 }
 
-function UpstreamsTable({
-  administrator,
-  busy,
-  data,
-  mutation,
-  onDelete,
-  onDrop,
-  onDropError,
-  onMove,
-  onToggle,
-  pendingEnabled,
-  reorderBusy,
-  currentUserId, metrics, expandedId, immediateCollapse, onDragStart, onMetrics, onMetricsQueryChange, onRangeEditingChange,
-}: {
-  administrator: boolean;
-  busy: boolean;
-  data: LoaderData;
-  mutation: Mutation | null;
-  onDelete: (record: ListedUpstreamRecord) => void;
-  onDrop: (from: number, to: number) => Promise<void>;
-  onDropError: (error: unknown, from: number, to: number) => void | Promise<void>;
-  onMove: (from: number, to: number) => void;
-  onToggle: (record: ListedUpstreamRecord, enabled: boolean) => void;
-  pendingEnabled: { id: string; enabled: boolean } | null;
-  reorderBusy: boolean;
-  currentUserId: string;
-  metrics: UpstreamMetricsData | null;
-  expandedId: string | null;
-  immediateCollapse: boolean;
-  onDragStart: () => void;
-  onMetrics: (record: ListedUpstreamRecord) => void;
-  onMetricsQueryChange: (query: UpstreamMetricsQuery) => void;
-  onRangeEditingChange: (editing: boolean) => void;
-}) {
-  const { t } = useTranslation();
-  const styles = useStyles();
-  const upstreams = data.upstreams;
-
-  // A failed fetch is not an empty list: the message bar carries the reason.
-  if (upstreams === null) return null;
-  if (upstreams.length === 0) {
-    return <ResourceListEmptyState>{t('upstreams.empty')}</ResourceListEmptyState>;
-  }
-
-  return (
-    <ScrollArea axes="horizontal" className="min-w-0">
-      <Table aria-label={t('upstreams.table.title')} className={mergeClasses('min-w-[900px]', styles.narrowTable)}>
-        <TableColumns widths={['96px', '200px', null, '160px', '90px', TABLE_ACTIONS_WITH_LEADING_WIDTH]} />
-        <TableHeader>
-          <TableRow>
-            <TableHeaderCell>{t('upstreams.table.priority')}</TableHeaderCell>
-            <TableHeaderCell>{t('upstreams.table.upstream')}</TableHeaderCell>
-            <TableHeaderCell>{t('upstreams.table.details')}</TableHeaderCell>
-            <TableHeaderCell>{t('upstreams.table.models')}</TableHeaderCell>
-            <TableCentredHeader>{t('upstreams.table.enabled')}</TableCentredHeader>
-            <TableActionsHeader />
-          </TableRow>
-        </TableHeader>
-        {upstreamSegments(upstreams).map(segment => <UpstreamSegment
-          administrator={administrator}
-          busy={busy}
-          currentUserId={currentUserId}
-          expandedId={expandedId}
-          immediateCollapse={immediateCollapse}
-          key={segment.key}
-          mutation={mutation}
-          onDelete={onDelete}
-          onDragStart={onDragStart}
-          onDrop={onDrop}
-          onDropError={onDropError}
-          onMove={onMove}
-          onRangeEditingChange={onRangeEditingChange}
-          onMetrics={onMetrics}
-          onMetricsQueryChange={onMetricsQueryChange}
-          onToggle={onToggle}
-          pendingEnabled={pendingEnabled}
-          reorderBusy={reorderBusy}
-          segment={segment}
-          metrics={metrics}
-        />)}
-      </Table>
-    </ScrollArea>
-  );
-}
-
 interface UpstreamSegment { key: string; records: ListedUpstreamRecord[]; movable: boolean; rankBase: number }
 
 const upstreamSegments = (upstreams: readonly ListedUpstreamRecord[]): UpstreamSegment[] => {
@@ -646,11 +587,12 @@ const upstreamSegments = (upstreams: readonly ListedUpstreamRecord[]): UpstreamS
 };
 
 function UpstreamSegment({
-  administrator, busy, currentUserId, expandedId, immediateCollapse, mutation, onDelete, onDragStart, onDrop, onDropError, onMove,
+  administrator, busy, creatableKinds, currentUserId, expandedId, immediateCollapse, mutation, onDelete, onDragStart, onDrop, onDropError, onMove,
   onRangeEditingChange, onMetrics, onMetricsQueryChange, onToggle, pendingEnabled, reorderBusy, segment, metrics,
 }: {
   administrator: boolean;
   busy: boolean;
+  creatableKinds: ReadonlySet<string>;
   currentUserId: string;
   expandedId: string | null;
   immediateCollapse: boolean;
@@ -670,11 +612,6 @@ function UpstreamSegment({
   metrics: UpstreamMetricsData | null;
 }) {
   const { t } = useTranslation();
-  const creatableRegistrations = useCreatableUpstreamRegistrations();
-  const creatableKinds = useMemo(
-    () => new Set(creatableRegistrations.map(registration => registration.kind)),
-    [creatableRegistrations],
-  );
   const reorder = useReorderList({
     busy: reorderBusy, disabled: !segment.movable, grabOnly: segment.records.length === 1, length: segment.records.length,
     onDragStart,
