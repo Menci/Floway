@@ -7,4 +7,5 @@ export const SEARCH_BACKEND_LABEL_KEYS: Record<string, string> = {
   'tavily': 'search.backend.tavily',
   'microsoft-web-iq': 'search.backend.microsoftWebIq',
   'jina': 'search.backend.jina',
+  'deepseek': 'search.backend.deepseek',
 } satisfies Record<SearchConfig['backend'], string>;

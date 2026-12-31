@@ -4,6 +4,7 @@ import { useCallback, useMemo, useState } from 'react';
 
 import { api, callApi } from '../api/client';
 import type { ControlPlaneModel, SearchConfig, UpstreamRecord } from '../api/types';
+import deepseekIconUrl from '../assets/deepseek-color.svg';
 import jinaIconUrl from '../assets/jina-color.svg';
 import microsoftIconUrl from '../assets/microsoft-color.svg';
 import tavilyIconUrl from '../assets/tavily-color.svg';
@@ -86,6 +87,13 @@ const BACKEND_OPTIONS: BackendOption[] = [
     url: 'https://jina.ai/',
     getApiKey: c => c.jina.apiKey,
     setApiKey: (c, k) => ({ ...c, jina: { apiKey: k } }),
+  },
+  {
+    value: 'deepseek',
+    iconUrl: deepseekIconUrl,
+    url: 'https://platform.deepseek.com/api_keys',
+    getApiKey: c => c.deepseek.apiKey,
+    setApiKey: (c, k) => ({ ...c, deepseek: { apiKey: k } }),
   },
 ];
 

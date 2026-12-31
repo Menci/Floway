@@ -1199,6 +1199,7 @@ const zhHansCN = {
         tavily: 'Tavily',
         microsoftWebIq: 'Microsoft Web IQ',
         jina: 'Jina',
+        deepseek: 'DeepSeek',
       },
       passthrough: {
         title: '透传 OpenAI 搜索',
