@@ -14,11 +14,6 @@ export interface FlatToolTargetContext extends ToolNameContext {
   readonly envelopedFunctionToolNames: ReadonlySet<string>;
 }
 
-/**
- * Shared flat-tool target request preparation: assigns missing call IDs, flattens
- * grouped/colliding callable names, and envelopes root combinator schemas while
- * keeping the reader's restoration context synchronized with the wire request.
- */
 export const prepareFlatToolTarget = <Restored, Call extends PendingCall = PendingCall>(
   request: IRInputRequestHeader,
   turns: readonly (IRInputTurn | RestoredAssistantTurn<Restored>)[],

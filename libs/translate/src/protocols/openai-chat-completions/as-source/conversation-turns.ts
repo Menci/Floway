@@ -1,4 +1,3 @@
-import { partitionConversationTurns } from '../../../composition/reading.ts';
 import type { TextValue } from '@floway-dev/json-shared';
 import type { OpenAIChatCompletionsAssistantMessage, OpenAIChatCompletionsAssistantMessageEx, OpenAIChatCompletionsMessage, OpenAIChatCompletionsMessageEx } from '@floway-dev/protocols/openai-chat-completions';
 
@@ -9,10 +8,16 @@ export type OpenAIChatCompletionsConversationTurn =
 
 export const partitionOpenAIChatCompletionsTurns = (
   messages: readonly OpenAIChatCompletionsConversationMessage[],
-): OpenAIChatCompletionsConversationTurn[] =>
-  partitionConversationTurns(
-    messages,
-    (message): message is OpenAIChatCompletionsAssistantMessage<TextValue> | OpenAIChatCompletionsAssistantMessageEx<TextValue> =>
-      message.role === 'assistant',
-    false,
-  ) as OpenAIChatCompletionsConversationTurn[];
+): OpenAIChatCompletionsConversationTurn[] => {
+  const turns: OpenAIChatCompletionsConversationTurn[] = [];
+  for (const message of messages) {
+    if (message.role === 'assistant') {
+      turns.push({ role: 'assistant', items: [message] });
+      continue;
+    }
+    const previous = turns.at(-1);
+    if (previous?.role === 'client') previous.items.push(message);
+    else turns.push({ role: 'client', items: [message] });
+  }
+  return turns;
+};

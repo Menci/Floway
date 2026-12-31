@@ -1,4 +1,4 @@
-import { partitionConversationTurns } from '../../../composition/reading.ts';
+import { partitionByRole } from '../../../composition/reading.ts';
 import type { TextValue } from '@floway-dev/json-shared';
 import type { AnthropicMessagesAssistantMessage, AnthropicMessagesMessage } from '@floway-dev/protocols/anthropic-messages';
 
@@ -9,7 +9,4 @@ export type AnthropicMessagesConversationTurn =
 export const partitionAnthropicMessagesTurns = (
   messages: readonly AnthropicMessagesMessage<TextValue>[],
 ): AnthropicMessagesConversationTurn[] =>
-  partitionConversationTurns(
-    messages,
-    (message): message is AnthropicMessagesAssistantMessage<TextValue> => message.role === 'assistant',
-  );
+  partitionByRole(messages, (message): message is AnthropicMessagesAssistantMessage<TextValue> => message.role === 'assistant');

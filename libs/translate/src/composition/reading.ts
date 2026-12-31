@@ -61,27 +61,24 @@ export const resolveReading = async <AssistantTurn, Resolved>(
   return turns;
 };
 
-/**
- * Groups conversation items into contiguous client and assistant runs.
- * When `mergeAdjacentAssistant` is false (Chat Completions), each assistant item
- * forms its own single-item assistant turn while consecutive client items still coalesce.
- */
-export const partitionConversationTurns = <Item, Assistant extends Item = Item>(
+export function partitionByRole<Item, Assistant extends Item>(
   items: readonly Item[],
-  isAssistant: ((item: Item) => item is Assistant) | ((item: Item) => boolean),
-  mergeAdjacentAssistant = true,
-): Array<{ role: 'assistant'; items: Assistant[] } | { role: 'client'; items: Exclude<Item, Assistant>[] }> => {
+  isAssistant: (item: Item) => item is Assistant,
+): Array<{ role: 'assistant'; items: Assistant[] } | { role: 'client'; items: Exclude<Item, Assistant>[] }>;
+export function partitionByRole<Item>(
+  items: readonly Item[],
+  isAssistant: (item: Item) => boolean,
+): Array<{ role: 'assistant' | 'client'; items: Item[] }>;
+export function partitionByRole<Item>(
+  items: readonly Item[],
+  isAssistant: (item: Item) => boolean,
+): Array<{ role: 'assistant' | 'client'; items: Item[] }> {
   const turns: Array<{ role: 'assistant' | 'client'; items: Item[] }> = [];
   for (const item of items) {
-    if (isAssistant(item)) {
-      const previous = turns.at(-1);
-      if (mergeAdjacentAssistant && previous?.role === 'assistant') previous.items.push(item);
-      else turns.push({ role: 'assistant', items: [item] });
-      continue;
-    }
+    const role = isAssistant(item) ? 'assistant' : 'client';
     const previous = turns.at(-1);
-    if (previous?.role === 'client') previous.items.push(item);
-    else turns.push({ role: 'client', items: [item] });
+    if (previous?.role === role) previous.items.push(item);
+    else turns.push({ role, items: [item] });
   }
-  return turns as Array<{ role: 'assistant'; items: Assistant[] } | { role: 'client'; items: Exclude<Item, Assistant>[] }>;
-};
+  return turns;
+}

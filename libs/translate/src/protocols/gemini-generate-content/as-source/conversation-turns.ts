@@ -1,4 +1,4 @@
-import { partitionConversationTurns } from '../../../composition/reading.ts';
+import { partitionByRole } from '../../../composition/reading.ts';
 import type { TextValue } from '@floway-dev/json-shared';
 import {
   geminiGenerateContentPartKind,
@@ -29,7 +29,4 @@ export const isGeminiFunctionResponseContent = (content: GeminiGenerateContentCo
 export const partitionGeminiGenerateContentTurns = (
   contents: readonly GeminiGenerateContentContent<TextValue>[],
 ): GeminiGenerateContentConversationTurn[] =>
-  partitionConversationTurns(
-    contents,
-    content => content.role === 'model' && !isGeminiFunctionResponseContent(content),
-  );
+  partitionByRole(contents, content => content.role === 'model' && !isGeminiFunctionResponseContent(content));
