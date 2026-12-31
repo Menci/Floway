@@ -5,7 +5,7 @@ import { requireKnownCustomToolFormat } from '../../../shared/custom-tool.ts';
 import { inlineDataUrlOf } from '../../../shared/data-url.ts';
 import { frameDocument } from '../../../shared/document.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
-import { openAIOutputControls, openAIToolParameters, writeCacheAndIdentity, writePersistence } from '../../../shared/openai-settings.ts';
+import { openAIOutputControls, openAIToolParameters, writeCommonOpenAISettings } from '../../../shared/openai-settings.ts';
 import type { BudgetToEffortThresholds } from '../../../shared/reasoning-budget.ts';
 import {
   concatTextValues,
@@ -257,11 +257,7 @@ export const openaiResponsesSettingsFromIR = (
   const format = settings.output_format;
   const target: Partial<CanonicalOpenAIResponsesPayload> = {};
   if (ceiling !== undefined) target.max_output_tokens = ceiling;
-  if (settings.temperature !== undefined) target.temperature = settings.temperature;
-  if (settings.top_p !== undefined) target.top_p = settings.top_p;
-  if (settings.presence_penalty !== undefined) target.presence_penalty = settings.presence_penalty;
-  if (settings.frequency_penalty !== undefined) target.frequency_penalty = settings.frequency_penalty;
-  writePersistence(target, settings);
+  writeCommonOpenAISettings(target, settings);
   if (settings.parallel_tool_calls !== undefined) target.parallel_tool_calls = settings.parallel_tool_calls;
   if (effort !== undefined || settings.reasoning_summary !== undefined) {
     target.reasoning = {
@@ -269,13 +265,11 @@ export const openaiResponsesSettingsFromIR = (
       ...(settings.reasoning_summary === undefined ? {} : { summary: settings.reasoning_summary }),
     };
   }
-  writeCacheAndIdentity(target, settings);
   // Responses requests token probabilities through its includable output data.
   // https://github.com/openai/openai-node/blob/7423ac3e9351c46300cd094479cded5551a72eb4/src/resources/responses/responses.ts
   if (settings.logprobs !== undefined) {
     target.include = settings.logprobs === null ? null : settings.logprobs ? ['message.output_text.logprobs'] : [];
   }
-  if (settings.top_logprobs !== undefined) target.top_logprobs = settings.top_logprobs;
   if (format !== undefined || settings.verbosity !== undefined) {
     target.text = {
       ...(settings.verbosity === undefined ? {} : { verbosity: settings.verbosity }),

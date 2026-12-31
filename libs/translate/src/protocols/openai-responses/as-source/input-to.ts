@@ -19,6 +19,7 @@ import type {
 import { lowerOpenAIResponsesAgentMessageContent } from '../../../lowering/openai-responses/agent-message.ts';
 import { lowerOpenAIResponsesStandaloneToolOutputContent } from '../../../lowering/openai-responses/standalone-tool-output.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
+import { readCommonOpenAISettings, requireOpenAIStringToolChoice } from '../../../shared/openai-settings.ts';
 import { isAllowedToolsMode } from '../../../shared/tool-choice.ts';
 import { requireCallableSelector } from './allowed-tools.ts';
 import { partitionOpenAIResponsesTurns, type OpenAIResponsesConversationTurn } from './conversation-turns.ts';
@@ -271,12 +272,9 @@ const toolChoiceToIR = (
   choice: NonNullable<CanonicalOpenAIResponsesPayload<TextValue>['tool_choice']>,
   declarations: readonly IRInputTool[],
 ): IRInputToolChoice => {
-  if (typeof choice === 'string') {
-    if (choice === 'auto' || choice === 'none' || choice === 'required') return choice;
-    // Any other bare string is a hosted selector, which names a callable this
-    // IR does not carry.
-    throw new TranslateInputException(`Cannot translate OpenAI Responses tool choice '${choice}'.`);
-  }
+  // Any other bare string is a hosted selector, which names a callable this
+  // IR does not carry.
+  if (typeof choice === 'string') return requireOpenAIStringToolChoice(choice, 'OpenAI Responses');
   if (choice.type === 'allowed_tools') {
     const mode = choice.mode;
     if (!isAllowedToolsMode(mode) || !Array.isArray(choice.tools)) {
@@ -368,31 +366,20 @@ const openaiResponsesSettingsToIR = (payload: CanonicalOpenAIResponsesPayload<Te
       : { type: format.type };
 
   return {
-    stream: payload.stream === true,
-    ...(payload.temperature === undefined ? {} : { temperature: payload.temperature }),
-    ...(payload.top_p === undefined ? {} : { top_p: payload.top_p }),
-    ...(payload.presence_penalty === undefined ? {} : { presence_penalty: payload.presence_penalty }),
-    ...(payload.frequency_penalty === undefined ? {} : { frequency_penalty: payload.frequency_penalty }),
+    ...readCommonOpenAISettings(payload),
     ...(payload.max_output_tokens === undefined ? {} : { max_output_tokens: payload.max_output_tokens }),
     ...(outputFormat === undefined ? {} : { output_format: outputFormat }),
     ...(payload.metadata === undefined ? {} : { metadata: payload.metadata }),
-    ...(payload.store === undefined ? {} : { store: payload.store }),
     ...(payload.service_tier === undefined ? {} : { service_tier: payload.service_tier }),
-    ...(payload.parallel_tool_calls === undefined ? {} : { parallel_tool_calls: payload.parallel_tool_calls }),
     ...(payload.reasoning?.effort == null ? {} : { reasoning_effort: payload.reasoning.effort }),
     ...(payload.reasoning?.summary == null ? {} : { reasoning_summary: payload.reasoning.summary }),
-    ...(payload.prompt_cache_key === undefined ? {} : { prompt_cache_key: payload.prompt_cache_key }),
-    ...(payload.prompt_cache_retention === undefined ? {} : { prompt_cache_retention: payload.prompt_cache_retention }),
     ...(payload.prompt_cache_options === undefined ? {} : {
       prompt_cache_options: {
         ...(payload.prompt_cache_options.mode === undefined ? {} : { mode: payload.prompt_cache_options.mode }),
         ...(payload.prompt_cache_options.ttl === undefined ? {} : { ttl: payload.prompt_cache_options.ttl }),
       },
     }),
-    ...(payload.safety_identifier === undefined ? {} : { safety_identifier: payload.safety_identifier }),
-    ...(payload.user === undefined ? {} : { user: payload.user }),
     ...(payload.include === undefined ? {} : { logprobs: payload.include === null ? null : payload.include.includes('message.output_text.logprobs') }),
-    ...(payload.top_logprobs === undefined ? {} : { top_logprobs: payload.top_logprobs }),
     ...(payload.text?.verbosity == null ? {} : { verbosity: payload.text.verbosity }),
   };
 };

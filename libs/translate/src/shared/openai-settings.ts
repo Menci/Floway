@@ -1,7 +1,8 @@
-import type { IRInputSettings } from '../ir/input/types.ts';
+import type { IRInputSettings, IRInputToolChoice } from '../ir/input/types.ts';
 import type { IROutputUsage } from '../ir/output/types.ts';
+import { TranslateInputException } from './input-error.ts';
 import { reasoningEffortForBudget, type BudgetToEffortThresholds } from './reasoning-budget.ts';
-import { requireNonNegativeSafeJsonInteger, type MaybeRaw } from '@floway-dev/json-shared';
+import { requireNonNegativeSafeJsonInteger, type MaybeRaw, type TextValue } from '@floway-dev/json-shared';
 import { splitInclusiveInputTokens } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
@@ -27,6 +28,51 @@ export const writeCacheAndIdentity = (target: Target, settings: IRInputSettings)
   if (settings.prompt_cache_options !== undefined) target.prompt_cache_options = { ...settings.prompt_cache_options };
   if (settings.safety_identifier !== undefined) target.safety_identifier = settings.safety_identifier;
   if (settings.user !== undefined) target.user = settings.user;
+};
+
+export const writeCommonOpenAISettings = (target: Target, settings: IRInputSettings): void => {
+  if (settings.temperature !== undefined) target.temperature = settings.temperature;
+  if (settings.top_p !== undefined) target.top_p = settings.top_p;
+  if (settings.presence_penalty !== undefined) target.presence_penalty = settings.presence_penalty;
+  if (settings.frequency_penalty !== undefined) target.frequency_penalty = settings.frequency_penalty;
+  writePersistence(target, settings);
+  writeCacheAndIdentity(target, settings);
+  if (settings.top_logprobs !== undefined) target.top_logprobs = settings.top_logprobs;
+};
+
+type OpenAISourceSettingsSource = Pick<
+  CanonicalOpenAIResponsesPayload<TextValue>,
+  | 'stream'
+  | 'temperature'
+  | 'top_p'
+  | 'presence_penalty'
+  | 'frequency_penalty'
+  | 'store'
+  | 'parallel_tool_calls'
+  | 'prompt_cache_key'
+  | 'prompt_cache_retention'
+  | 'safety_identifier'
+  | 'top_logprobs'
+> & { readonly user?: string | null };
+
+export const readCommonOpenAISettings = (payload: OpenAISourceSettingsSource): IRInputSettings => ({
+  stream: payload.stream === true,
+  ...(payload.temperature === undefined ? {} : { temperature: payload.temperature }),
+  ...(payload.top_p === undefined ? {} : { top_p: payload.top_p }),
+  ...(payload.presence_penalty === undefined ? {} : { presence_penalty: payload.presence_penalty }),
+  ...(payload.frequency_penalty === undefined ? {} : { frequency_penalty: payload.frequency_penalty }),
+  ...(payload.store === undefined ? {} : { store: payload.store }),
+  ...(payload.parallel_tool_calls === undefined ? {} : { parallel_tool_calls: payload.parallel_tool_calls }),
+  ...(payload.prompt_cache_key === undefined ? {} : { prompt_cache_key: payload.prompt_cache_key }),
+  ...(payload.prompt_cache_retention === undefined ? {} : { prompt_cache_retention: payload.prompt_cache_retention }),
+  ...(payload.safety_identifier === undefined ? {} : { safety_identifier: payload.safety_identifier }),
+  ...(payload.user == null ? {} : { user: payload.user }),
+  ...(payload.top_logprobs === undefined ? {} : { top_logprobs: payload.top_logprobs }),
+});
+
+export const requireOpenAIStringToolChoice = (choice: string, protocolLabel: string): Extract<IRInputToolChoice, string> => {
+  if (choice === 'auto' || choice === 'none' || choice === 'required') return choice;
+  throw new TranslateInputException(`Cannot translate ${protocolLabel} tool choice '${choice}'.`);
 };
 
 // Strict object schemas need a properties map on both OpenAI targets.

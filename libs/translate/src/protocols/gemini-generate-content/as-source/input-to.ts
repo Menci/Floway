@@ -54,28 +54,20 @@ const geminiGenerateContentReasoningEffortToIR = (thinkingConfig?: GeminiGenerat
   }
 };
 
-const inlinePart = (part: GeminiGenerateContentPart<TextValue>): IRInputUserContentPart => {
-  const inlineData = geminiGenerateContentInlineData(part);
-  if (inlineData === null) throw new TranslateInputException('Expected inline data.');
+const inlineMediaContentPart = (
+  inlineData: NonNullable<GeminiGenerateContentPart<TextValue>['inlineData']>,
+): IRInputUserContentPart & IRInputToolResultContentPart => {
   const media = { source_kind: 'base64' as const, media_type: inlineData.mimeType, data: inlineData.data };
-  switch (inlineData.kind) {
-  case 'image': return { type: 'image', image: media };
-  case 'pdf': return { type: 'file', file: media };
-  case 'audio': return { type: 'audio', audio: media };
+  if (isSupportedGeminiImageMimeType(inlineData.mimeType)) return { type: 'image', image: media };
+  if (isAudioMimeType(inlineData.mimeType)) return { type: 'audio', audio: media };
   // Inline data outside known image/audio kinds becomes a file with its original MIME type.
   // The selected upstream owns acceptance.
-  case 'other': return { type: 'file', file: media };
-  }
+  return { type: 'file', file: media };
 };
 
-const functionResponsePart = (
-  part: NonNullable<NonNullable<GeminiGenerateContentPart<TextValue>['functionResponse']>['parts']>[number],
-): IRInputToolResultContentPart => {
-  const media = { source_kind: 'base64' as const, media_type: part.inlineData.mimeType, data: part.inlineData.data };
-  const kind = geminiGenerateContentInlineData({ inlineData: part.inlineData })?.kind;
-  if (kind === 'image') return { type: 'image', image: media };
-  if (kind === 'audio') return { type: 'audio', audio: media };
-  return { type: 'file', file: media };
+const inlinePart = (part: GeminiGenerateContentPart<TextValue>): IRInputUserContentPart => {
+  if (!part.inlineData) throw new TranslateInputException('Expected inline data.');
+  return inlineMediaContentPart(part.inlineData);
 };
 
 const userParts = (content: GeminiGenerateContentContent<TextValue>): IRInputClientItem[] => {
@@ -101,7 +93,7 @@ const userParts = (content: GeminiGenerateContentContent<TextValue>): IRInputCli
         ...(response.id === undefined ? {} : { call_id: response.id }),
         output: response.parts === undefined
           ? JSON.stringify(response.response)
-          : [{ type: 'text', text: JSON.stringify(response.response) }, ...response.parts.map(functionResponsePart)],
+          : [{ type: 'text', text: JSON.stringify(response.response) }, ...response.parts.map(entry => inlineMediaContentPart(entry.inlineData))],
       });
       return;
     }
@@ -335,12 +327,8 @@ const isAudioMimeType = (value: string): boolean => value.toLowerCase().startsWi
 
 type GeminiGenerateContentSupportedImageMimeType = (typeof GEMINI_GENERATE_CONTENT_SUPPORTED_IMAGE_MIME_TYPES)[number];
 
-type GeminiGenerateContentInlineData =
-  | { kind: 'image'; mimeType: GeminiGenerateContentSupportedImageMimeType; data: TextValue }
-  | { kind: 'pdf'; mimeType: 'application/pdf'; data: TextValue }
-  | { kind: 'audio'; mimeType: string; data: TextValue }
-  // Any other MIME type: carried as a file and left for the target to judge.
-  | { kind: 'other'; mimeType: string; data: TextValue };
+const isSupportedGeminiImageMimeType = (value: string): value is GeminiGenerateContentSupportedImageMimeType =>
+  (GEMINI_GENERATE_CONTENT_SUPPORTED_IMAGE_MIME_TYPES as readonly string[]).includes(value);
 
 const geminiGenerateContentPartText = (part: GeminiGenerateContentPart<TextValue>): TextValue | null => (isTextValue(part.text) ? part.text : null);
 
@@ -352,31 +340,4 @@ const geminiGenerateContentText = (content?: GeminiGenerateContentContent<TextVa
   const texts = content?.parts?.map(geminiGenerateContentPartText).filter((text): text is TextValue => text !== null);
 
   return texts?.length ? concatTextValues(...texts) : null;
-};
-
-const geminiGenerateContentInlineData = (part: GeminiGenerateContentPart<TextValue>): GeminiGenerateContentInlineData | null => {
-  const inlineData = part.inlineData;
-  if (!inlineData) return null;
-
-  if (GEMINI_GENERATE_CONTENT_SUPPORTED_IMAGE_MIME_TYPES.includes(inlineData.mimeType as GeminiGenerateContentSupportedImageMimeType)) {
-    return {
-      kind: 'image',
-      mimeType: inlineData.mimeType as GeminiGenerateContentSupportedImageMimeType,
-      data: inlineData.data,
-    };
-  }
-
-  if (inlineData.mimeType === 'application/pdf') {
-    return { kind: 'pdf', mimeType: inlineData.mimeType, data: inlineData.data };
-  }
-
-  if (isAudioMimeType(inlineData.mimeType)) {
-    return { kind: 'audio', mimeType: inlineData.mimeType, data: inlineData.data };
-  }
-
-  return {
-    kind: 'other',
-    mimeType: inlineData.mimeType,
-    data: inlineData.data,
-  };
 };

@@ -5,7 +5,7 @@ import { requireKnownCustomToolFormat } from '../../../shared/custom-tool.ts';
 import { inlineDataUrlOf, isDataURL, parseDataURL } from '../../../shared/data-url.ts';
 import { frameDocument, liftedAttachmentNoun } from '../../../shared/document.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
-import { openAIOutputControls, openAIToolParameters, writeCacheAndIdentity, writePersistence } from '../../../shared/openai-settings.ts';
+import { openAIOutputControls, openAIToolParameters, writeCommonOpenAISettings } from '../../../shared/openai-settings.ts';
 import type { BudgetToEffortThresholds } from '../../../shared/reasoning-budget.ts';
 import type { TranslateOptions } from '../../../types.ts';
 import {
@@ -305,20 +305,14 @@ export const openaiChatCompletionsSettingsFromIR = (
   // provider boundary.
   // https://github.com/openai/openai-node/blob/61539248cbe04665de68a71e6fd878127ae4db87/src/resources/chat/completions/completions.ts
   if (ceiling !== undefined) target.max_completion_tokens = ceiling;
-  if (settings.temperature !== undefined) target.temperature = settings.temperature;
-  if (settings.top_p !== undefined) target.top_p = settings.top_p;
+  writeCommonOpenAISettings(target, settings);
   if (settings.stop !== undefined) target.stop = [...settings.stop];
   if (settings.seed !== undefined) target.seed = settings.seed;
-  writePersistence(target, settings);
   if (settings.parallel_tool_calls != null) target.parallel_tool_calls = settings.parallel_tool_calls;
   if (effort !== undefined) target.reasoning_effort = effort;
-  writeCacheAndIdentity(target, settings);
   if (settings.logprobs !== undefined) target.logprobs = settings.logprobs;
-  if (settings.top_logprobs !== undefined) target.top_logprobs = settings.top_logprobs;
   if (settings.verbosity !== undefined) target.verbosity = settings.verbosity;
   if (settings.choice_count !== undefined) target.n = settings.choice_count;
-  if (settings.presence_penalty !== undefined) target.presence_penalty = settings.presence_penalty;
-  if (settings.frequency_penalty !== undefined) target.frequency_penalty = settings.frequency_penalty;
   if (format !== undefined) {
     target.response_format = format.type === 'json_schema'
       ? {
