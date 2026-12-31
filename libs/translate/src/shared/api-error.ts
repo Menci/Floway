@@ -141,3 +141,21 @@ export const mergeErrorExtensions = (
 /** Each source writer lists fields represented in its envelope; all remaining values stay in diagnostic extensions. */
 export const errorDetailsOf = (error: IRErrorPayload, representedFields: readonly string[]): Readonly<Record<string, unknown>> | undefined =>
   mergeErrorExtensions(error, new Set(representedFields));
+
+export const readStandardIRErrorBody = (
+  body: unknown,
+  transportFields?: (envelope: Readonly<Record<string, unknown>>) => readonly string[],
+): IRErrorPayload | undefined => {
+  if (!isPlainJSONObject(body)) return undefined;
+  const { source, envelopeDetails } = unwrapErrorEnvelope(body, transportFields?.(body));
+  return extractStandardIRError(source, envelopeDetails, { requireMessage: true });
+};
+
+export const readStandardIRErrorEvent = (
+  event: unknown,
+  transportFields?: (envelope: Readonly<Record<string, unknown>>) => readonly string[],
+): IRErrorPayload => {
+  const record = isPlainJSONObject(event) ? event : {};
+  const { source, envelopeDetails } = unwrapErrorEnvelope(record, transportFields?.(record));
+  return irErrorFromStandardWire(source, envelopeDetails);
+};

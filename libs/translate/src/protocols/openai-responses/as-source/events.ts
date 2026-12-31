@@ -99,73 +99,39 @@ const textPartLogprobMetadata = (value: unknown): TextPartLogprobMetadata | unde
 const isIRTokenLogprob = (value: unknown): value is IROutputTokenLogprob =>
   isJsonObject(value) && typeof value.token === 'string' && isJsonNumber(value.logprob);
 
-const reasoningPartAdded = (field: ReasoningField, itemId: string, outputIndex: number, index: number): OpenAIResponsesStreamEventEx =>
+const reasoningPartFrame = (
+  phase: 'added' | 'done',
+  field: ReasoningField,
+  itemId: string,
+  outputIndex: number,
+  index: number,
+  text = '',
+): OpenAIResponsesStreamEventEx =>
   field === 'summary'
     ? {
-        type: 'response.reasoning_summary_part.added',
-        item_id: itemId,
-        output_index: outputIndex,
-        summary_index: index,
-        part: { type: 'summary_text', text: '' },
-      }
-    : {
-        type: 'response.content_part.added',
-        item_id: itemId,
-        output_index: outputIndex,
-        content_index: index,
-        part: { type: 'reasoning_text', text: '' },
-      };
-
-const reasoningTextDelta = (field: ReasoningField, itemId: string, outputIndex: number, index: number, delta: string): OpenAIResponsesStreamEventEx =>
-  field === 'summary'
-    ? {
-        type: 'response.reasoning_summary_text.delta',
-        item_id: itemId,
-        output_index: outputIndex,
-        summary_index: index,
-        delta,
-      }
-    : {
-        type: 'response.reasoning_text.delta',
-        item_id: itemId,
-        output_index: outputIndex,
-        content_index: index,
-        delta,
-      };
-
-const reasoningTextDone = (field: ReasoningField, itemId: string, outputIndex: number, index: number, text: string): OpenAIResponsesStreamEventEx =>
-  field === 'summary'
-    ? {
-        type: 'response.reasoning_summary_text.done',
-        item_id: itemId,
-        output_index: outputIndex,
-        summary_index: index,
-        text,
-      }
-    : {
-        type: 'response.reasoning_text.done',
-        item_id: itemId,
-        output_index: outputIndex,
-        content_index: index,
-        text,
-      };
-
-const reasoningPartDone = (field: ReasoningField, itemId: string, outputIndex: number, index: number, text: string): OpenAIResponsesStreamEventEx =>
-  field === 'summary'
-    ? {
-        type: 'response.reasoning_summary_part.done',
+        type: `response.reasoning_summary_part.${phase}`,
         item_id: itemId,
         output_index: outputIndex,
         summary_index: index,
         part: { type: 'summary_text', text },
       }
     : {
-        type: 'response.content_part.done',
+        type: `response.content_part.${phase}`,
         item_id: itemId,
         output_index: outputIndex,
         content_index: index,
         part: { type: 'reasoning_text', text },
       };
+
+const reasoningTextDelta = (field: ReasoningField, itemId: string, outputIndex: number, index: number, delta: string): OpenAIResponsesStreamEventEx =>
+  field === 'summary'
+    ? { type: 'response.reasoning_summary_text.delta', item_id: itemId, output_index: outputIndex, summary_index: index, delta }
+    : { type: 'response.reasoning_text.delta', item_id: itemId, output_index: outputIndex, content_index: index, delta };
+
+const reasoningTextDone = (field: ReasoningField, itemId: string, outputIndex: number, index: number, text: string): OpenAIResponsesStreamEventEx =>
+  field === 'summary'
+    ? { type: 'response.reasoning_summary_text.done', item_id: itemId, output_index: outputIndex, summary_index: index, text }
+    : { type: 'response.reasoning_text.done', item_id: itemId, output_index: outputIndex, content_index: index, text };
 
 const emptyContentPart = (type: 'text' | 'refusal'): OpenAIResponsesOutputContentBlock => type === 'text'
   ? { type: 'output_text', text: '', annotations: [], logprobs: [] }
@@ -488,7 +454,7 @@ export const writeOpenAIResponsesEvents = async function* (
     const followUps: OpenAIResponsesStreamEventEx[] = [];
     for (const field of ['summary', 'content'] as const) (reasoning?.[field] ?? []).forEach((text, part) => {
       appendPendingText(unit, [...unit.path, field, part], text);
-      followUps.push(reasoningPartAdded(field, id, outputIndex, part));
+      followUps.push(reasoningPartFrame('added', field, id, outputIndex, part));
       if (text !== '') followUps.push(reasoningTextDelta(field, id, outputIndex, part, text));
     });
     return { added: { type: 'reasoning', id, status: 'in_progress', summary: [], ...(reasoning?.content === undefined ? {} : { content: [] }) }, followUps };
@@ -606,8 +572,8 @@ export const writeOpenAIResponsesEvents = async function* (
     const field = record.path[4];
     const contentIndex = record.path[5];
     if ((field !== 'summary' && field !== 'content') || typeof contentIndex !== 'number') return [];
-    if (record.kind === 'initialize' && record.path.length === 6 && (field === 'summary' || field === 'content')) {
-      return [reasoningPartAdded(field, requireId(unit), outputIndex, contentIndex)];
+    if (record.kind === 'initialize' && record.path.length === 6) {
+      return [reasoningPartFrame('added', field, requireId(unit), outputIndex, contentIndex)];
     }
     if (record.kind === 'append') {
       return [reasoningTextDelta(field, requireId(unit), outputIndex, contentIndex, record.value)];
@@ -774,10 +740,9 @@ export const writeOpenAIResponsesEvents = async function* (
         if (current.kind === 'reasoning') {
           if (item.type !== 'reasoning') throw new TypeError('Responses reasoning unit requires a reasoning item');
           for (const field of ['summary', 'content'] as const) for (let part = 0; part < (item[field]?.length ?? 0); part++) {
-            const contentIndex = part;
-            const text = item[field]![contentIndex];
-            yield emit(reasoningTextDone(field, requireId(current), outputIndex, contentIndex, text));
-            yield emit(reasoningPartDone(field, requireId(current), outputIndex, contentIndex, text));
+            const text = item[field]![part];
+            yield emit(reasoningTextDone(field, requireId(current), outputIndex, part, text));
+            yield emit(reasoningPartFrame('done', field, requireId(current), outputIndex, part, text));
           }
         } else if (current.kind === 'custom_tool_call') {
           if (item.type !== 'custom_tool_call') throw new TypeError('Responses tool unit has the wrong IR item');

@@ -3,11 +3,12 @@ import type { IRRecord } from '../../../ir/output/records.ts';
 import type { IROutputSourceCitation } from '../../../ir/output/types.ts';
 import type { RoundTripReader } from '../../../round-trip/reader.ts';
 import { appendReadField, createReadFieldState, invalidateReadField, type ReadFieldStates } from '../../../round-trip/reference/reference-builder.ts';
+import { sameJSONValue } from '../../../shared/json/object.ts';
 import { TextCoordinateIndex } from '../../../shared/text-coordinate-index.ts';
 import { toOpenAIResponsesInputAssistantTurn, type OpenAIResponsesItemState, type OpenAIResponsesOutputAssistantTurnState } from './assistant-turn.ts';
 import { openaiResponsesErrorFromEvent, openaiResponsesErrorFromFailed } from './error.ts';
 import { usageToIR } from './usage.ts';
-import { isRawNumber, readSafeJsonInteger, requireNonNegativeSafeJsonInteger } from '@floway-dev/json-shared';
+import { readSafeJsonInteger, requireNonNegativeSafeJsonInteger } from '@floway-dev/json-shared';
 import type { ProtocolFrame } from '@floway-dev/protocols/common';
 import {
   createOpenAIResponsesEventAccumulator,
@@ -76,26 +77,14 @@ type ResponsesItemState = ResponsesItemStateBase & (
       | { readonly type: Exclude<OpenAIResponsesOutputItemEx['type'], 'message' | 'reasoning' | 'function_call' | 'custom_tool_call'>; fieldState?: never }
     );
 
-const deepEqual = (left: unknown, right: unknown): boolean => {
-  if (Object.is(left, right)) return true;
-  if (isRawNumber(left) || isRawNumber(right)) return isRawNumber(left) && isRawNumber(right) && left.rawJSON === right.rawJSON;
-  if (left === null || right === null || typeof left !== 'object' || typeof right !== 'object') return false;
-  if (Array.isArray(left) || Array.isArray(right)) {
-    return Array.isArray(left) && Array.isArray(right) && left.length === right.length && left.every((value, index) => deepEqual(value, right[index]));
-  }
-  const leftEntries = Object.entries(left);
-  return leftEntries.length === Object.keys(right).length
-    && leftEntries.every(([key, value]) => Object.hasOwn(right, key) && deepEqual(value, Reflect.get(right, key)));
-};
-
 const closedSnapshotEqual = (left: OpenAIResponsesOutputItemEx, right: OpenAIResponsesOutputItemEx): boolean => {
-  if (left.type !== 'reasoning' || right.type !== 'reasoning') return deepEqual(left, right);
+  if (left.type !== 'reasoning' || right.type !== 'reasoning') return sameJSONValue(left, right);
   // Replay state is owned by the completed output_item.done snapshot. A later
   // terminal envelope may carry a differently encrypted copy of the same item.
   // https://github.com/openai/openai-node/blob/7423ac3e9351c46300cd094479cded5551a72eb4/src/resources/responses/responses.ts#L7292-L7298
   const { encrypted_content: _leftEncryptedContent, ...leftSnapshot } = left;
   const { encrypted_content: _rightEncryptedContent, ...rightSnapshot } = right;
-  return deepEqual(leftSnapshot, rightSnapshot);
+  return sameJSONValue(leftSnapshot, rightSnapshot);
 };
 
 const requireNonNegativeIndex = (label: string, value: unknown): number =>
@@ -291,7 +280,7 @@ export const readOpenAIResponsesEvents = async function* (
     if (snapshot === undefined) return;
     const current = handle.current(path);
     if (current === undefined) handle.assign(path, snapshot);
-    else if (!deepEqual(current, snapshot)) {
+    else if (!sameJSONValue(current, snapshot)) {
       throw new TypeError(`Responses snapshot conflicts with streamed value at ${JSON.stringify(handle.absolutePath(path))}`);
     }
   };
@@ -414,17 +403,19 @@ export const readOpenAIResponsesEvents = async function* (
     group.length = Math.max(group.length, tokens.length);
   };
 
+  const coordinateIndexOf = (part: ResponsesOutputTextPartState, text: string): (() => TextCoordinateIndex) => () => {
+    part.coordinateIndex ??= TextCoordinateIndex.codePointsToUTF16(text);
+    part.coordinateIndex.assertUTF16Length(text.length);
+    return part.coordinateIndex;
+  };
+
   const reconcileAnnotation = (
     part: ResponsesOutputTextPartState,
     text: string,
     nativeIndex: number,
     annotation: OpenAIResponsesAnnotation | null,
   ): void => {
-    const converted = annotation === null ? undefined : annotationToIR(() => {
-      part.coordinateIndex ??= TextCoordinateIndex.codePointsToUTF16(text);
-      part.coordinateIndex.assertUTF16Length(text.length);
-      return part.coordinateIndex;
-    }, annotation);
+    const converted = annotation === null ? undefined : annotationToIR(coordinateIndexOf(part, text), annotation);
     let ordinal: number | undefined;
     if (part.annotationOrdinals.has(nativeIndex)) {
       ordinal = part.annotationOrdinals.get(nativeIndex);
@@ -452,13 +443,10 @@ export const readOpenAIResponsesEvents = async function* (
       part.handle.assign('annotations', []);
       part.annotationsInitialized = true;
     }
+    const coordinateIndex = coordinateIndexOf(part, text);
     const converted = annotations.flatMap(annotation => {
       if (annotation === null) return [];
-      const value = annotationToIR(() => {
-        part.coordinateIndex ??= TextCoordinateIndex.codePointsToUTF16(text);
-        part.coordinateIndex.assertUTF16Length(text.length);
-        return part.coordinateIndex;
-      }, annotation);
+      const value = annotationToIR(coordinateIndex, annotation);
       return value === undefined ? [] : [value];
     });
     converted.forEach((annotation, index) => reconcileAssign({ handle: part.handle, path: ['annotations', index] }, annotation));

@@ -103,12 +103,7 @@ const assistantContent = (message: Extract<OpenAIResponsesInputMessage<TextValue
 
 const toolResultContent = (output: TextValue | readonly OpenAIResponsesInputContent<TextValue>[]): TextValue | readonly IRInputToolResultContentPart[] => isTextValue(output)
   ? output
-  : output.map(part => {
-      if (part.type === 'input_audio') return { type: 'audio' as const, audio: audioMedia(part) };
-      if (part.type === 'input_image') return { type: 'image' as const, image: imageMedia(part), ...(part.detail == null ? {} : { detail: part.detail }) };
-      if (part.type === 'input_file') return { type: 'file' as const, file: fileMedia(part), ...(typeof part.filename === 'string' ? { filename: part.filename } : {}) };
-      return { type: 'text' as const, text: part.text };
-    });
+  : output.map(userContentPart);
 
 const redactLazyTextForDisplay = (value: unknown): unknown => {
   if (isLazyText(value)) return '<lazy-text>';
