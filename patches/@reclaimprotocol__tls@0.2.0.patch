@@ -1,8 +1,30 @@
 diff --git a/lib/crypto/webcrypto.js b/lib/crypto/webcrypto.js
-index a1e9916..997dab2 100644
+index a1e9916..0a4aa63 100644
 --- a/lib/crypto/webcrypto.js
 +++ b/lib/crypto/webcrypto.js
-@@ -260,7 +260,7 @@ export const webcryptoCrypto = {
+@@ -89,6 +89,11 @@ export const webcryptoCrypto = {
+                     ]);
+                 }
+                 break;
++            case 'Ed25519':
++                keyType = 'spki';
++                keyUsages = ['verify'];
++                subtleArgs = { name: 'Ed25519' };
++                break;
+             case 'RSA-PSS-SHA256':
+                 keyType = 'spki';
+                 keyUsages = ['verify'];
+@@ -247,6 +252,9 @@ export const webcryptoCrypto = {
+     async verify(alg, { data, signature, publicKey }) {
+         let verifyArgs;
+         switch (alg) {
++            case 'Ed25519':
++                verifyArgs = { name: 'Ed25519' };
++                break;
+             case 'RSA-PSS-SHA256':
+                 verifyArgs = { name: 'RSA-PSS', saltLength: 32 };
+                 break;
+@@ -260,7 +268,7 @@ export const webcryptoCrypto = {
              case 'ECDSA-SECP256R1-SHA384':
              case 'ECDSA-SECP384R1-SHA256':
              case 'ECDSA-SECP384R1-SHA384':
@@ -11,7 +33,7 @@ index a1e9916..997dab2 100644
                  verifyArgs = { name: 'ECDSA', hash: getHashAlgorithm(alg) };
                  break;
              default:
-@@ -288,24 +288,35 @@ export const webcryptoCrypto = {
+@@ -288,24 +296,35 @@ export const webcryptoCrypto = {
  function toUint8Array(buffer) {
      return new Uint8Array(buffer);
  }
@@ -61,7 +83,7 @@ index a1e9916..997dab2 100644
  function getHashAlgorithm(sig) {
      if (sig.endsWith('SHA256')) {
 diff --git a/lib/make-tls-client.js b/lib/make-tls-client.js
-index 239be1e..a759671 100644
+index 239be1e..9c1babc 100644
 --- a/lib/make-tls-client.js
 +++ b/lib/make-tls-client.js
 @@ -16,13 +16,14 @@ import { parseServerHello } from "./utils/parse-server-hello.js";
@@ -127,7 +149,17 @@ index 239be1e..a759671 100644
      async function processRecord({ content: record, contentType, header, }) {
          contentType ??= header[0];
          if (contentType === CONTENT_TYPE_MAP.HANDSHAKE) {
-@@ -176,8 +185,15 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
+@@ -145,6 +154,9 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
+                         if (!hello.supportsPsk && earlySecret) {
+                             throw new Error('Server does not support PSK');
+                         }
++                        if (supportedProtocolVersions && !supportedProtocolVersions.includes(hello.serverTlsVersion)) {
++                            throw new Error('Server selected an unsupported TLS version');
++                        }
+                         cipherSuite = hello.cipherSuite;
+                         connTlsVersion = hello.serverTlsVersion;
+                         serverRandom = hello.serverRandom;
+@@ -176,8 +188,15 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
                          const result = parseCertificates(content, { version: connTlsVersion });
                          certificates = result.certificates;
                          logger.debug({ len: certificates.length }, 'parsed certificates');
@@ -144,42 +176,25 @@ index 239be1e..a759671 100644
                              logger.debug('verified certificate chain');
                              certificatesVerified = true;
                          }
-@@ -191,11 +207,29 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
+@@ -191,11 +210,17 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
                              throw new Error('No certificates received');
                          }
                          const signatureData = await getSignatureDataTls13(handshakeMsgs.slice(0, -1), cipherSuite);
--                        await verifyCertificateSignature({
--                            ...signature,
--                            publicKey: certificates[0].getPublicKey(),
--                            signatureData,
--                        });
-+                        // REALITY hook: surfaces the parsed CertificateVerify
-+                        // info so the caller can perform a custom signature
-+                        // check (e.g. HMAC-SHA512 over the leaf cert pubkey).
-+                        // The hook may return false to skip the standard
-+                        // signature verification; useful when the cert is
-+                        // forged and the server's signature is actually a
-+                        // REALITY HMAC tag.
-+                        let skipVerify = false;
++                        // A custom leaf authenticator complements the TLS 1.3
++                        // CertificateVerify signature over the transcript.
 +                        if (onRecvCertificateVerify) {
-+                            const r = await onRecvCertificateVerify({
-+                                ...signature,
-+                                certificates,
-+                                signatureData,
-+                            });
-+                            if (r === false) skipVerify = true;
++                            await onRecvCertificateVerify({ ...signature, certificates, signatureData });
 +                        }
-+                        if (!skipVerify) {
-+                            await verifyCertificateSignature({
-+                                ...signature,
-+                                publicKey: certificates[0].getPublicKey(),
-+                                signatureData,
-+                            });
-+                        }
+                         await verifyCertificateSignature({
+                             ...signature,
+                             publicKey: certificates[0].getPublicKey(),
+                             signatureData,
+                         });
++                        if (onRecvCertificateVerify) certificatesVerified = true;
                          break;
                      case SUPPORTED_RECORD_TYPE_MAP.FINISHED:
                          await processServerFinish(content);
-@@ -253,8 +287,15 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
+@@ -253,8 +278,15 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
                              publicKeyType: keyShare.publicKeyType,
                          });
                          logger.debug('verified server key share signature');
@@ -196,7 +211,7 @@ index 239be1e..a759671 100644
                              logger.debug('verified certificate chain');
                              certificatesVerified = true;
                          }
-@@ -348,7 +389,7 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
+@@ -348,7 +380,7 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
          logger[level === 'WARNING' ? 'warn' : 'error']({ level, description }, msg);
          if (level === 'FATAL'
              || description === 'CLOSE_NOTIFY') {
@@ -205,7 +220,16 @@ index 239be1e..a759671 100644
                  ? new Error(`Fatal alert: ${description}`)
                  : undefined);
          }
-@@ -475,8 +516,12 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
+@@ -373,7 +405,7 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
+         if (!certificatesVerified
+             // when using a PSK, the server does not send certificates
+             && !earlySecret
+-            && verifyServerCertificate) {
++            && (verifyServerCertificate || onRecvCertificateVerify)) {
+             throw new Error('Finish received before certificate verification');
+         }
+         if (connTlsVersion === 'TLS1_2') {
+@@ -475,8 +507,12 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
              data: changeCipherSpecData
          });
      }
@@ -218,7 +242,7 @@ index 239be1e..a759671 100644
          const macKey = 'clientMacKey' in keys
              ? keys.clientMacKey
              : undefined;
-@@ -500,6 +545,8 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
+@@ -500,6 +536,8 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
              },
              version: connTlsVersion,
          });
@@ -227,7 +251,7 @@ index 239be1e..a759671 100644
          const header = packPacketHeader(ciphertext.length, opts);
          await write({ header, content: ciphertext }, {
              type: 'ciphertext',
-@@ -519,8 +566,12 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
+@@ -519,8 +557,12 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
          const header = packPacketHeader(opts.data.length, opts);
          await write({ header, content: opts.data }, { type: 'plaintext' });
      }
@@ -242,7 +266,7 @@ index 239be1e..a759671 100644
          logger.trace({ err: error }, 'ended tls connection');
          ended = true;
          handshakeDone = false;
-@@ -538,7 +589,17 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
+@@ -538,7 +580,17 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
      }
      async function getKeyPair(keyType) {
          const algorithm = SUPPORTED_NAMED_CURVE_MAP[keyType].algorithm;
@@ -261,7 +285,7 @@ index 239be1e..a759671 100644
          return { algorithm, keyPair: keyPairs[keyType] };
      }
      return {
-@@ -580,10 +641,11 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
+@@ -580,10 +632,11 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
              if (handshakeDone) {
                  throw new Error('Handshake already done');
              }
@@ -275,7 +299,7 @@ index 239be1e..a759671 100644
                  host,
                  keysToShare: await Promise.all(namedCurves
                      .map(async (keyType) => {
-@@ -601,6 +663,15 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
+@@ -601,6 +654,15 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
                  signatureAlgorithms,
                  applicationLayerProtocols,
              });
@@ -291,7 +315,7 @@ index 239be1e..a759671 100644
              handshakeMsgs.push(clientHello);
              if (opts?.psk) {
                  earlySecret = opts.psk.earlySecret;
-@@ -650,6 +721,7 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
+@@ -650,6 +712,7 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
              logger.info('updated client traffic keys');
          },
          async write(data) {
@@ -299,6 +323,19 @@ index 239be1e..a759671 100644
              if (!handshakeDone) {
                  throw new Error('Handshake not done');
              }
+diff --git a/lib/types/crypto.d.ts b/lib/types/crypto.d.ts
+index f02c59d..2e3a8a9 100644
+--- a/lib/types/crypto.d.ts
++++ b/lib/types/crypto.d.ts
+@@ -3,7 +3,7 @@ export type AuthenticatedSymmetricCryptoAlgorithm = 'AES-256-GCM' | 'AES-128-GCM
+ export type SymmetricCryptoAlgorithm = 'AES-128-CBC';
+ export type AsymmetricCryptoAlgorithm = 'X25519' | 'P-256' | 'P-384' | 'X25519MLKEM768';
+ export type AsymmetricEncDecAlgorithm = 'RSA-PCKS1_5';
+-export type SignatureAlgorithm = 'RSA-PSS-SHA256' | 'ECDSA-SECP384R1-SHA256' | 'ECDSA-SECP384R1-SHA384' | 'ECDSA-SECP256R1-SHA256' | 'ECDSA-SECP256R1-SHA384' | 'RSA-PKCS1-SHA512' | 'RSA-PKCS1-SHA384' | 'RSA-PKCS1-SHA256' | 'RSA-PKCS1-SHA1';
++export type SignatureAlgorithm = 'Ed25519' | 'RSA-PSS-SHA256' | 'ECDSA-SECP384R1-SHA256' | 'ECDSA-SECP384R1-SHA384' | 'ECDSA-SECP256R1-SHA256' | 'ECDSA-SECP256R1-SHA384' | 'RSA-PKCS1-SHA512' | 'RSA-PKCS1-SHA384' | 'RSA-PKCS1-SHA256' | 'RSA-PKCS1-SHA1';
+ export type HashAlgorithm = 'SHA-256' | 'SHA-384' | 'SHA-1';
+ type Awaitable<T> = T | Promise<T>;
+ type CryptOptions<K = Key> = {
 diff --git a/lib/types/x509.d.ts b/lib/types/x509.d.ts
 index 7291581..aa5281b 100644
 --- a/lib/types/x509.d.ts
@@ -502,7 +539,7 @@ index 269141c..308bb84 100644
 -);
  export {};
 diff --git a/lib/utils/client-hello.js b/lib/utils/client-hello.js
-index 8ecb822..fadda3a 100644
+index 8ecb822..6d9c26b 100644
 --- a/lib/utils/client-hello.js
 +++ b/lib/utils/client-hello.js
 @@ -2,6 +2,7 @@ import { crypto } from "../crypto/index.js";
@@ -513,7 +550,13 @@ index 8ecb822..fadda3a 100644
  import { packWith3ByteLength, packWithLength } from "./packets.js";
  const CLIENT_VERSION = new Uint8Array([0x03, 0x03]);
  // no compression, as our client won't support it
-@@ -15,9 +16,10 @@ export async function packClientHello({ host, sessionId = crypto.randomBytes(32)
+@@ -10,14 +11,15 @@ const COMPRESSION_MODE = new Uint8Array([0x01, 0x00]);
+ const RENEGOTIATION_INFO = new Uint8Array([0xff, 0x01, 0x00, 0x01, 0x00]);
+ export async function packClientHello({ host, sessionId = crypto.randomBytes(32), random = crypto.randomBytes(32), keysToShare, psk, cipherSuites, supportedProtocolVersions = Object
+     .keys(TLS_PROTOCOL_VERSION_MAP), signatureAlgorithms = Object
+-    .keys(SUPPORTED_SIGNATURE_ALGS_MAP), applicationLayerProtocols = [] }) {
++    .keys(SUPPORTED_SIGNATURE_ALGS_MAP).filter(alg => alg !== 'ED25519'), applicationLayerProtocols = [] }) {
+     // generate random & sessionId if not provided
      const packedSessionId = packWithLength(sessionId).slice(1);
      const cipherSuiteList = (cipherSuites || Object.keys(SUPPORTED_CIPHER_SUITE_MAP)).map(cipherSuite => SUPPORTED_CIPHER_SUITE_MAP[cipherSuite].identifier);
      const packedCipherSuites = packWithLength(concatenateUint8Arrays(cipherSuiteList));
@@ -525,6 +568,37 @@ index 8ecb822..fadda3a 100644
          packSupportedGroupsExtension(keysToShare.map(k => k.type)),
          packSessionTicketExtension(),
          packVersionsExtension(supportedProtocolVersions),
+diff --git a/lib/utils/constants.d.ts b/lib/utils/constants.d.ts
+index 07aeb4a..b73c9fc 100644
+--- a/lib/utils/constants.d.ts
++++ b/lib/utils/constants.d.ts
+@@ -202,6 +202,10 @@ export declare const ALERT_DESCRIPTION: {
+ };
+ export declare const SUPPORTED_CIPHER_SUITES: (keyof typeof SUPPORTED_CIPHER_SUITE_MAP)[];
+ export declare const SUPPORTED_SIGNATURE_ALGS_MAP: {
++    readonly ED25519: {
++        readonly identifier: Uint8Array<ArrayBuffer>;
++        readonly algorithm: "Ed25519";
++    };
+     readonly ECDSA_SECP256R1_SHA256: {
+         readonly identifier: Uint8Array<ArrayBuffer>;
+         readonly algorithm: "ECDSA-SECP256R1-SHA256";
+diff --git a/lib/utils/constants.js b/lib/utils/constants.js
+index ccf7e19..6b5f71b 100644
+--- a/lib/utils/constants.js
++++ b/lib/utils/constants.js
+@@ -210,6 +210,11 @@ export const ALERT_DESCRIPTION = {
+ };
+ export const SUPPORTED_CIPHER_SUITES = Object.keys(SUPPORTED_CIPHER_SUITE_MAP);
+ export const SUPPORTED_SIGNATURE_ALGS_MAP = {
++    // https://www.rfc-editor.org/rfc/rfc8446#section-4.2.3
++    ED25519: {
++        identifier: new Uint8Array([0x08, 0x07]),
++        algorithm: 'Ed25519',
++    },
+     ECDSA_SECP256R1_SHA256: {
+         identifier: new Uint8Array([0x04, 0x03]),
+         algorithm: 'ECDSA-SECP256R1-SHA256'
 diff --git a/lib/utils/generics.js b/lib/utils/generics.js
 index 4e2986a..b380375 100644
 --- a/lib/utils/generics.js
@@ -675,6 +749,19 @@ index 0000000..31859d4
 +    }
 +    return groups;
 +}
+diff --git a/lib/utils/parse-certificate.d.ts b/lib/utils/parse-certificate.d.ts
+index 70daa60..58107e2 100644
+--- a/lib/utils/parse-certificate.d.ts
++++ b/lib/utils/parse-certificate.d.ts
+@@ -14,7 +14,7 @@ export declare function parseCertificates(data: Uint8Array, { version }: TLSProc
+     ctx: number;
+ };
+ export declare function parseServerCertificateVerify(data: Uint8Array): {
+-    algorithm: "ECDSA_SECP256R1_SHA256" | "ECDSA_SECP384R1_SHA384" | "RSA_PSS_RSAE_SHA256" | "RSA_PKCS1_SHA256" | "RSA_PKCS1_SHA384" | "RSA_PKCS1_SHA512";
++    algorithm: keyof typeof SUPPORTED_SIGNATURE_ALGS_MAP;
+     signature: Uint8Array<ArrayBuffer>;
+ };
+ export declare function verifyCertificateSignature({ signature, algorithm, publicKey, signatureData, publicKeyType, }: VerifySignatureOptions): Promise<void>;
 diff --git a/lib/utils/parse-certificate.js b/lib/utils/parse-certificate.js
 index 6948487..cc243e2 100644
 --- a/lib/utils/parse-certificate.js
