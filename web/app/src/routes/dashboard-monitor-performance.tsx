@@ -78,7 +78,7 @@ interface LoaderData {
   regionAvailable: boolean | null;
 }
 
-type RankingRead = {
+type RankingWindow = {
   dimension: PerformanceGroupBy;
   query: PerformanceQuery;
   requestedAt: number;
@@ -156,15 +156,15 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
       : performanceOverviewForDisplay(dataset)),
     [dataset, loaderData.dataset, loaderData.overview],
   );
-  const scope = dataset?.snapshot.scope;
+  const chartRequest = dataset?.request;
+  const scopeKey = JSON.stringify(dataset?.snapshot.scope);
   const [error, setError] = useState<GlobalError | null>(loaderData.error);
-  const [ranking, setRanking] = useState<RankingRead>();
+  const [ranking, setRanking] = useState<RankingWindow>();
   const [rankingFailure, setRankingFailure] = useState<{
-    dataset: PerformanceDataset | null;
+    request: PerformanceDataset['request'] | undefined;
     dimension: PerformanceGroupBy;
     error: GlobalError;
-  } | undefined>(() => loaderData.rankingError && { dataset, dimension: breakdownGroup, error: loaderData.rankingError });
-  const scopeKey = scope === undefined ? undefined : JSON.stringify(scope);
+  } | undefined>(() => loaderData.rankingError && { request: chartRequest, dimension: breakdownGroup, error: loaderData.rankingError });
   const visibleRanking = useRef({ breakdownGroup, scopeKey });
   useEffect(() => {
     visibleRanking.current = { breakdownGroup, scopeKey };
@@ -197,7 +197,7 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
       const result = await performanceLoader.load(next.query, dimension, requestedAt, nextScope);
       if (signal.aborted) return false;
       if (result.error && visible === visibleRanking.current) {
-        setRankingFailure({ dimension, dataset: next.dataset, error: result.error });
+        setRankingFailure({ dimension, request: next.dataset.request, error: result.error });
       }
     }
     if (regionAvailable === null) {
@@ -214,10 +214,15 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
   } = useMonitoringQuery(loaderData, reload);
 
   const rankingDimension = pendingBreakdown ?? breakdownGroup;
-  const prepared = performanceLoader.get(loadedQuery, rankingDimension, loadedAt, scopeKey);
-  const rankingError = rankingFailure?.dataset === dataset ? rankingFailure : undefined;
-  const needsRanking = overview !== null && regionAvailable !== null
-    && (pendingBreakdown !== undefined || (rankingDimension !== loadedQuery.groupBy && rankingError?.dimension !== rankingDimension && prepared?.loadedAt !== loadedAt));
+  const showRanking = breakdownGroup !== loadedQuery.groupBy;
+  const rankingWindow = ranking?.dimension === breakdownGroup && ranking.query === loadedQuery && ranking.scopeKey === scopeKey
+    ? Math.max(loadedAt, ranking.requestedAt) : loadedAt;
+  const rankingDataset = showRanking ? performanceLoader.get(loadedQuery, breakdownGroup, rankingWindow, scopeKey) : undefined;
+  const rankingError = rankingFailure?.request === chartRequest ? rankingFailure : undefined;
+  const needsRanking = overview !== null && regionAvailable !== null && (
+    pendingBreakdown !== undefined
+    || (showRanking && rankingError?.dimension !== breakdownGroup && (!rankingDataset || rankingDataset.loadedAt < loadedAt))
+  );
   const rankingReload = useCallback(async (signal: AbortSignal) => {
     if (rankingDimension === loadedQuery.groupBy) {
       setBreakdownGroup(rankingDimension);
@@ -229,7 +234,7 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
     const result = await performanceLoader.load(loadedQuery, rankingDimension, requestedAt, scopeKey);
     if (signal.aborted) return;
     if (result.error) {
-      setRankingFailure({ dimension: rankingDimension, dataset, error: result.error });
+      setRankingFailure({ dimension: rankingDimension, request: chartRequest, error: result.error });
     } else {
       if (performanceLoader.get(loadedQuery, rankingDimension, requestedAt, scopeKey) === undefined) return;
       setRanking(read);
@@ -237,7 +242,7 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
       setBreakdownGroup(rankingDimension);
     }
     setPendingBreakdown(undefined);
-  }, [performanceLoader, loadedQuery, rankingDimension, loadedAt, scopeKey, dataset]);
+  }, [performanceLoader, loadedQuery, rankingDimension, loadedAt, scopeKey, chartRequest]);
   const {
     cancel: cancelRanking, refresh: refreshRanking, refreshInBackground: refreshRankingInBackground,
     backgroundRefreshing: rankingPolling, refreshing: rankingRefreshing,
@@ -300,11 +305,6 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
       setPendingBreakdown(key);
     }
   };
-  const activeRanking = ranking?.dimension === breakdownGroup && ranking.query === loadedQuery && ranking.scopeKey === scopeKey
-    ? ranking : undefined;
-  const rankingWindow = Math.max(loadedAt, activeRanking?.requestedAt ?? loadedAt);
-  const showRanking = breakdownGroup !== loadedQuery.groupBy;
-  const rankingDataset = showRanking ? performanceLoader.get(loadedQuery, breakdownGroup, rankingWindow, scopeKey) : undefined;
   const tableView = useMemo(() => {
     const source = showRanking ? rankingDataset : dataset ?? undefined;
     if (source !== undefined) {
