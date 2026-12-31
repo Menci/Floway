@@ -9,7 +9,7 @@ import {
   visiblePricingFields,
   withRate,
   withThresholdCoordinate,
-} from '../../../src/components/upstream-editor/pricing-model';
+} from '../../../src/components/upstream-editor/pricing-editor';
 import type { ModelPricing } from '@floway-dev/pricing';
 
 const baseOnly = (rates: Record<string, string>): ModelPricing => ({ entries: [{ rates }] });

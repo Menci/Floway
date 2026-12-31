@@ -19,6 +19,7 @@ import {
   isOAuthUpstream,
   isPluginConfigReadOnly,
   modelPrefixIsValid,
+  modelsAreValid,
   modelsEditable,
   updateBody,
   valuesFromRecord,
@@ -27,7 +28,6 @@ import {
   type UpstreamEditorLoaderData,
   type UpstreamEditorValues,
 } from './data';
-import { modelsAreValid } from './model-validation';
 import { configSectionSearch, isConfigSectionError, UpstreamWorkspace, type ModelsYamlDraft } from './workspace';
 import { canonicalJson, useEntryRewrite, useMediaQuery } from '@floway-dev/web-lib';
 import { ConfirmDialog, PANE_GAP_CLASS, PINNED_CARD_FILL_CLASS, OutcomeMessageBar, PageHeader, useOutcomeToasts, Panel, useDialogInvocation, useRefresh } from '@floway-dev/web-ui';

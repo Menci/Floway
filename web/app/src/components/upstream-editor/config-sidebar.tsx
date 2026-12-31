@@ -79,80 +79,84 @@ export function UpstreamConfigSidebar({
   return <ScrollArea axes="vertical" className="h-full min-h-0 max-[1050px]:h-auto" noTabIndex viewportClassName="scroll-py-1">
     <div className={PANEL_INSET_CLASS}>
       <aside className="grid gap-7">
-        <div className="contents">
-          <EditorSection title={t('upstreams.editor.fields.name')}>
+        <EditorSection title={t('upstreams.editor.fields.name')}>
+          <Controller
+            control={control}
+            name="name"
+            render={({ field }) => (
+              <Field
+                validationMessage={errors.name?.message ? t(errors.name.message) : undefined}
+                validationState={errors.name ? 'error' : 'none'}
+              >
+                <Input
+                  aria-label={t('upstreams.editor.fields.name')}
+                  name={field.name}
+                  onBlur={field.onBlur}
+                  onChange={(_, data) => field.onChange(data.value)}
+                  ref={field.ref}
+                  readOnly={immutable}
+                  required
+                  value={field.value}
+                />
+              </Field>
+            )}
+          />
+        </EditorSection>
+        <EditorSection inline title={t('upstreams.editor.sections.hue')}>
+          <Controller
+            control={control}
+            name="hue"
+            render={({ field }) => (
+              <HuePicker hue={field.value} kind={record.kind} onChange={field.onChange} readOnly={immutable} />
+            )}
+          />
+        </EditorSection>
+        <EditorSection
+          description={isOAuthUpstream(record) ? t('upstreams.editor.proxy.description') : undefined}
+          title={t('upstreams.editor.sections.proxy')}
+        >
+          <ProxyFallbackEditor proxies={proxies} readOnly={immutable} runtime={runtime} />
+        </EditorSection>
+        <EditorSection
+          error={errors.config?.message ? translateUpstreamKey(record.kind, errors.config.message, { t }) : undefined}
+          title={t('upstreams.editor.sections.connection')}
+        >
+          <UpstreamKindConfigSection onPatch={onPatch} readOnly={immutable} record={record} />
+        </EditorSection>
+        {registration.supportsUsageRefresh === true && (
+          <EditorSection title={t('upstreams.editor.usageRefresh.title')}>
             <Controller
               control={control}
-              name="name"
+              name="usageRefreshIntervalMinutes"
               render={({ field }) => (
                 <Field
-                  validationMessage={errors.name?.message ? t(errors.name.message) : undefined}
-                  validationState={errors.name ? 'error' : 'none'}
+                  label={{ children: infoLabelSlot(t('upstreams.editor.usageRefresh.interval'), usageRefreshInfo) }}
+                  validationMessage={errors.usageRefreshIntervalMinutes?.message ? t(errors.usageRefreshIntervalMinutes.message) : undefined}
+                  validationState={errors.usageRefreshIntervalMinutes ? 'error' : 'none'}
                 >
                   <Input
-                    aria-label={t('upstreams.editor.fields.name')}
+                    disabled={usageRefreshDisabled}
+                    min={0}
                     name={field.name}
                     onBlur={field.onBlur}
-                    onChange={(_, data) => field.onChange(data.value)}
-                    ref={field.ref}
+                    onChange={(_, data) => field.onChange(Number(data.value))}
+                    placeholder="0"
                     readOnly={immutable}
-                    required
-                    value={field.value}
+                    ref={field.ref}
+                    step={1}
+                    type="number"
+                    value={field.value === 0 ? '' : String(field.value)}
                   />
                 </Field>
               )}
             />
           </EditorSection>
-          <EditorSection inline title={t('upstreams.editor.sections.hue')}>
-            <UpstreamHueEditor kind={record.kind} readOnly={immutable} />
+        )}
+        {!pluginConfigReadOnly && registration.ApiPathsSection !== undefined && (
+          <EditorSection title={t('upstreams.editor.sections.apiPaths')}>
+            <ApiPathsSection readOnly={immutable} record={record} />
           </EditorSection>
-          <EditorSection
-            title={t('upstreams.editor.sections.proxy')}
-            description={isOAuthUpstream(record) ? t('upstreams.editor.proxy.description') : undefined}
-          >
-            <ProxyFallbackEditor proxies={proxies} readOnly={immutable} runtime={runtime} />
-          </EditorSection>
-          <EditorSection
-            error={errors.config?.message ? translateUpstreamKey(record.kind, errors.config.message, { t }) : undefined}
-            title={t('upstreams.editor.sections.connection')}
-          >
-            <UpstreamKindConfigSection
-              readOnly={immutable}
-              record={record}
-              onPatch={onPatch}
-            />
-          </EditorSection>
-          {registration.supportsUsageRefresh === true && <EditorSection
-            title={t('upstreams.editor.usageRefresh.title')}
-          >
-            <Controller control={control} name="usageRefreshIntervalMinutes" render={({ field }) => (
-              <Field
-                label={{ children: infoLabelSlot(t('upstreams.editor.usageRefresh.interval'), usageRefreshInfo) }}
-                validationMessage={errors.usageRefreshIntervalMinutes?.message ? t(errors.usageRefreshIntervalMinutes.message) : undefined}
-                validationState={errors.usageRefreshIntervalMinutes ? 'error' : 'none'}
-              >
-                <Input
-                  type="number"
-                  disabled={usageRefreshDisabled}
-                  min={0}
-                  step={1}
-                  placeholder="0"
-                  name={field.name}
-                  onBlur={field.onBlur}
-                  ref={field.ref}
-                  readOnly={immutable}
-                  value={field.value === 0 ? '' : String(field.value)}
-                  onChange={(_, data) => field.onChange(Number(data.value))}
-                />
-              </Field>
-            )} />
-          </EditorSection>}
-          {!pluginConfigReadOnly && registration.ApiPathsSection !== undefined && (
-            <EditorSection title={t('upstreams.editor.sections.apiPaths')}>
-              <ApiPathsSection readOnly={immutable} record={record} />
-            </EditorSection>
-          )}
-        </div>
+        )}
         <EditorSection
           title={t('upstreams.editor.sections.prefix')}
           description={t('upstreams.editor.prefixDescription')}
@@ -165,13 +169,6 @@ export function UpstreamConfigSidebar({
       </aside>
     </div>
   </ScrollArea>;
-}
-
-function UpstreamHueEditor({ kind, readOnly }: { kind: UpstreamRecord['kind']; readOnly: boolean }) {
-  const { control } = useFormContext<UpstreamEditorValues>();
-  return <Controller control={control} name="hue" render={({ field }) => (
-    <HuePicker kind={kind} hue={field.value} onChange={field.onChange} readOnly={readOnly} />
-  )} />;
 }
 
 // The sorted union of every model id this upstream can disable, which
@@ -200,11 +197,9 @@ function DisabledModelsCombobox({ catalogAvailable, discovered, readOnly }: { ca
     () => buildDisabledModelOptions(discovered, manual, disabled, catalogAvailable),
     [catalogAvailable, disabled, discovered, manual],
   );
-  const { comboboxOptions, missing, missingSet } = useMemo(() => {
-    const comboboxOptions = options.map(option => ({ value: option.id, label: option.label }));
-    const missing = options.filter(option => option.missing).map(option => option.id);
-    return { comboboxOptions, missing, missingSet: new Set(missing) };
-  }, [options]);
+  const comboboxOptions = options.map(option => ({ value: option.id, label: option.label }));
+  const missing = options.filter(option => option.missing).map(option => option.id);
+  const missingSet = new Set(missing);
   return <div className="grid gap-3">
     <MultiselectCombobox
       ariaLabel={t('upstreams.editor.sections.disabledModels')}

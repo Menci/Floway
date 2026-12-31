@@ -17,10 +17,18 @@ import { useTranslation } from '../../i18n/translation';
 import { useRequiredUpstreamWebRegistration } from '../../upstreams';
 import { MODEL_ERROR_EDITOR_LENGTH, modelErrorExcerpt } from '../upstreams/model-error';
 import type { ModelListingFailure, ModelRow, UpstreamEditLevel, UpstreamEditorValues } from './data';
-import { canFetchModelCatalog, fetchesRemoteCatalog, isPersisted, isPluginConfigReadOnly, manualModelsSupported, modelsEditable, publicModelId } from './data';
-import { shapeForKind } from './endpoints';
+import {
+  canFetchModelCatalog,
+  fetchesRemoteCatalog,
+  isPersisted,
+  isPluginConfigReadOnly,
+  manualModelsSupported,
+  modelsEditable,
+  modelValidationIssues,
+  publicModelId,
+  shapeForKind,
+} from './data';
 import { ModelDetail } from './model-detail';
-import { modelValidationIssues } from './model-validation';
 import { UpstreamOptionsEditor } from './options';
 import type { ModelOptionProfile } from './options-visibility';
 import {
@@ -297,7 +305,32 @@ export function UpstreamWorkspace({
     const section = sectionRef.current;
     if (sectioned && section && section.getBoundingClientRect().top < 0) section.scrollIntoView({ block: 'start' });
   }, [modelDetailTab, modelView, sectioned, tab]);
-  const modelsWorkspace = <ModelsWorkspace detailSection={modelDetailTab} modelSelection={modelSelection} onModelLocatorCommit={commitModelLocator} onModelSelectionChange={setModelSelection} onOpenModel={openModel} selectedUpstreamModelId={selectedUpstreamModelId} discovered={discovered} modelsLoading={modelsLoading} modelsError={modelsError} onRefreshModels={onRefreshModels} onViewChange={changeModelView} editableModels={editableModels} readOnly={!editableCatalog} record={record} revealValidation={modelValidationAttempted || submitCount > 0} view={modelView} yamlDraft={modelsYamlDraft} onYamlDraftChange={onModelsYamlDraftChange} />;
+  const modelsWorkspace = (
+    <ModelsWorkspace
+      autoFetchEnabled={autoFetchEnabled}
+      config={editedConfig}
+      detailSection={modelDetailTab}
+      discovered={discovered}
+      editableModels={editableModels}
+      manual={watchedManualModels}
+      modelSelection={modelSelection}
+      modelsError={modelsError}
+      modelsLoading={modelsLoading}
+      onModelLocatorCommit={commitModelLocator}
+      onModelSelectionChange={setModelSelection}
+      onOpenModel={openModel}
+      onRefreshModels={onRefreshModels}
+      onViewChange={changeModelView}
+      onYamlDraftChange={onModelsYamlDraftChange}
+      optionDefaults={optionDefaults}
+      readOnly={!editableCatalog}
+      record={record}
+      revealValidation={modelValidationAttempted || submitCount > 0}
+      selectedUpstreamModelId={selectedUpstreamModelId}
+      view={modelView}
+      yamlDraft={modelsYamlDraft}
+    />
+  );
   return <section className="grid grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] h-full min-h-0 min-w-0 max-[1050px]:h-auto" ref={sectionRef}>
     <div className="flex flex-wrap items-center gap-2 border-0 border-b border-solid border-fui-divider">
       {showModelDetail ? <>
@@ -327,13 +360,16 @@ export function UpstreamWorkspace({
   </section>;
 }
 
-function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelection, modelsError, modelsLoading, onModelLocatorCommit, onModelSelectionChange, onOpenModel, onRefreshModels, onViewChange, onYamlDraftChange, readOnly, record, revealValidation, selectedUpstreamModelId, view, yamlDraft }: {
+function ModelsWorkspace({ autoFetchEnabled, config, detailSection, discovered, editableModels, manual, modelSelection, modelsError, modelsLoading, onModelLocatorCommit, onModelSelectionChange, onOpenModel, onRefreshModels, onViewChange, onYamlDraftChange, optionDefaults, readOnly, record, revealValidation, selectedUpstreamModelId, view, yamlDraft }: {
+  autoFetchEnabled: boolean;
+  config: UpstreamEditorValues['config'];
   detailSection: ModelDetailTab;
   discovered: UpstreamModelConfig[];
   // Catalog-level edit permission: the caller may set which listed models are
   // enabled and may refresh the catalog. Independent of the shape-based
   // restriction below, which is only about the provider owning the rows.
   editableModels: boolean;
+  manual: UpstreamModelConfig[];
   modelSelection: ModelSelection | null;
   modelsError: ModelListingFailure | null;
   modelsLoading: boolean;
@@ -343,6 +379,7 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
   onOpenModel: (selection: ModelSelection | null) => void;
   onViewChange: (view: ModelView) => void;
   onYamlDraftChange: (draft: ModelsYamlDraft | null) => void;
+  optionDefaults: UpstreamRecord['option_defaults'];
   // Shape-based read-only: this provider's catalog is owned by the upstream,
   // so rows cannot be added, removed, or edited structurally. Enabling or
   // disabling a listed model and refreshing the catalog are still edits the
@@ -358,8 +395,6 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
   const locale = useLocale();
   const { control, setValue } = useFormContext<UpstreamEditorValues>();
   const { append, fields, remove, replace } = useFieldArray({ control, name: 'manualModels' });
-  const manual = useWatch({ control, name: 'manualModels' });
-  const config = useWatch({ control, name: 'config' });
   const disabled = useWatch({ control, name: 'disabledPublicModelIds' });
   const upstreamOptions = useWatch({ control, name: 'optionOverrides' });
   const deleteDialog = useDialogInvocation<ModelRow>();
@@ -371,8 +406,6 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
   const listLayout = useMediaQuery(MODEL_LIST_QUERY);
   const narrowItem = useNarrowListItemClass();
   const registration = useRequiredUpstreamWebRegistration(record.kind);
-  const optionDefaults = record.option_defaults === null ? null : (registration.optionDefaultsForConfig?.(config, record.option_defaults) ?? record.option_defaults);
-  const autoFetchEnabled = isAutoFetchEnabled(record, registration, config);
   const showRemoteStatus = fetchesRemoteCatalog(record, config);
   const savedFetchesRemote = fetchesRemoteCatalog(record, record.config);
   const persisted = isPersisted(record);
@@ -552,6 +585,27 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
     </Text>;
   })();
 
+  const errorBanner = activeError !== null
+    ? {
+        copyKey: 'models-error',
+        rawMessage: activeError.message,
+        summary: activeError.upstreamResponse === null
+          ? t('models.editor.listingFailedWithDetail', { message: modelErrorExcerpt(activeError.message, MODEL_ERROR_EDITOR_LENGTH) })
+          : t('models.editor.listingFailed'),
+        upstreamResponse: activeError.upstreamResponse,
+      }
+    : persistedError !== null
+      ? {
+          copyKey: 'cache-error',
+          rawMessage: persistedError.message,
+          summary: t('models.editor.backgroundListingFailed', {
+            message: modelErrorExcerpt(persistedError.message, MODEL_ERROR_EDITOR_LENGTH),
+            time: dateTime(persistedError.at, locale),
+          }),
+          upstreamResponse: null,
+        }
+      : null;
+
   return <><div className="grid grid-cols-[minmax(0,1fr)] gap-3 min-w-0">
     <div className="flex flex-wrap items-center gap-2 min-w-0">
       <Input
@@ -576,43 +630,32 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
         {showManualActions && <Button appearance="primary" className={CONTROL_ROW_CLASS} icon={<AddRegular />} onClick={addModel}>{t('models.editor.add')}</Button>}
       </div>}
     </div>
-    {activeError !== null ? <OutcomeMessageBar intent="warning">
-      <div className="flex min-w-0 flex-col gap-2 whitespace-normal">
-        <div className="flex min-w-0 items-start justify-between gap-2">
-          <span className="min-w-0">{activeError.upstreamResponse === null
-            ? t('models.editor.listingFailedWithDetail', { message: modelErrorExcerpt(activeError.message, MODEL_ERROR_EDITOR_LENGTH) })
-            : t('models.editor.listingFailed')}</span>
-          <TooltipIconButton
-            className="flex-none"
-            icon={copyOutcomeIcon(outcomeFor('models-error'))}
-            label={copyLabel(outcomeFor('models-error'), t('models.editor.copyError'))}
-            onClick={() => copy(activeError.message, 'models-error')}
-          />
+    {errorBanner !== null && (
+      <OutcomeMessageBar intent="warning">
+        <div className="flex min-w-0 flex-col gap-2 whitespace-normal">
+          <div className="flex min-w-0 items-start justify-between gap-2">
+            <span className="min-w-0">{errorBanner.summary}</span>
+            <TooltipIconButton
+              className="flex-none"
+              icon={copyOutcomeIcon(outcomeFor(errorBanner.copyKey))}
+              label={copyLabel(outcomeFor(errorBanner.copyKey), t('models.editor.copyError'))}
+              onClick={() => copy(errorBanner.rawMessage, errorBanner.copyKey)}
+            />
+          </div>
+          {errorBanner.upstreamResponse !== null && (
+            <ScrollArea
+              axes="vertical"
+              className="flex flex-col max-h-48 min-w-0 rounded-[var(--winui-control-corner-radius)] border border-solid border-fui-stroke1 bg-fui-bg2 text-fui-base200 leading-[var(--lineHeightBase200)]"
+              viewportClassName="flex-auto min-h-0"
+            >
+              <pre className="m-0 whitespace-pre-wrap break-all p-3">
+                {`HTTP ${errorBanner.upstreamResponse.status}\n${errorBanner.upstreamResponse.headers.map(([name, value]) => `${name}: ${value}`).join('\n')}\n\n${modelErrorExcerpt(errorBanner.upstreamResponse.body, MODEL_ERROR_EDITOR_LENGTH)}`}
+              </pre>
+            </ScrollArea>
+          )}
         </div>
-        {activeError.upstreamResponse !== null && <ScrollArea
-          axes="vertical"
-          className="flex flex-col max-h-48 min-w-0 rounded-[var(--winui-control-corner-radius)] border border-solid border-fui-stroke1 bg-fui-bg2 text-fui-base200 leading-[var(--lineHeightBase200)]"
-          viewportClassName="flex-auto min-h-0"
-        >
-          <pre className="m-0 whitespace-pre-wrap break-all p-3">
-            {`HTTP ${activeError.upstreamResponse.status}\n${activeError.upstreamResponse.headers.map(([name, value]) => `${name}: ${value}`).join('\n')}\n\n${modelErrorExcerpt(activeError.upstreamResponse.body, MODEL_ERROR_EDITOR_LENGTH)}`}
-          </pre>
-        </ScrollArea>}
-      </div>
-    </OutcomeMessageBar> : persistedError !== null && <OutcomeMessageBar intent="warning">
-      <div className="flex min-w-0 items-start justify-between gap-2 whitespace-normal">
-        <span className="min-w-0">{t('models.editor.backgroundListingFailed', {
-          message: modelErrorExcerpt(persistedError.message, MODEL_ERROR_EDITOR_LENGTH),
-          time: dateTime(persistedError.at, locale),
-        })}</span>
-        <TooltipIconButton
-          className="flex-none"
-          icon={copyOutcomeIcon(outcomeFor('cache-error'))}
-          label={copyLabel(outcomeFor('cache-error'), t('models.editor.copyError'))}
-          onClick={() => copy(persistedError.message, 'cache-error')}
-        />
-      </div>
-    </OutcomeMessageBar>}
+      </OutcomeMessageBar>
+    )}
     <ResourceListPanel rowHeight="56px">
       {listLayout ? filtered.length === 0
         ? <ResourceListEmptyState>{emptyListText}</ResourceListEmptyState>

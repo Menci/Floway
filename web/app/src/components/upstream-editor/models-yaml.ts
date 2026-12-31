@@ -3,7 +3,7 @@ import { parse, stringify } from 'yaml';
 import { i18n } from '../../i18n';
 import type { TFunction } from '../../i18n/translation';
 import { createUpstreamTranslator, upstreamWebRegistry } from '../../upstreams';
-import { modelKindsFor } from './endpoints';
+import { modelKindsFor } from './data';
 import { modelsField, type UpstreamKind, type UpstreamModelConfig } from '@floway-dev/upstream-shared';
 import { errorMessage } from '@floway-dev/web-lib';
 

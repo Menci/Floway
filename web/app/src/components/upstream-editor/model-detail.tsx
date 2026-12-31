@@ -7,13 +7,18 @@ import { translateUpstreamKey, useRequiredUpstreamWebRegistration } from '../../
 import { limitKeysForKind, pruneLimitsForKind } from '../models/limits';
 import { ModelLimitsFields } from '../models/limits-editor';
 import { ModelModalitiesFields } from '../models/modalities-editor';
-import { publicModelId, type ModelRow } from './data';
-import { DecisionTargetEditor } from './decision-target-editor';
-import { endpointOptionsFor, generationEndpointKeysFor, modelKindsFor, shapeForKind } from './endpoints';
-import { type ModelValidationField, modelValidationIssues } from './model-validation';
+import {
+  generationEndpointKeysFor,
+  modelKindsFor,
+  modelValidationIssues,
+  publicModelId,
+  shapeForKind,
+  type ModelRow,
+} from './data';
 import { UpstreamOptionsEditor } from './options';
 import { PricingEditor } from './pricing-editor';
-import { RerankTargetEditor } from './rerank-target-editor';
+import { DECISION_PROTOCOLS, type DecisionProtocol, DEFAULT_DECISION_PATHS } from '@floway-dev/protocols/decision';
+import { DEFAULT_RERANK_PATHS, type RerankProtocol } from '@floway-dev/protocols/rerank';
 import {
   defaultOutputModalitiesForEndpoints,
   hasChatEndpoint,
@@ -26,7 +31,7 @@ import {
   type ModelEndpoints,
   type UpstreamModelConfig,
 } from '@floway-dev/upstream-shared';
-import { EditorSection } from '@floway-dev/upstream-web';
+import { EditorSection, endpointOptionsFor, type ModelValidationField } from '@floway-dev/upstream-web';
 import { applyFieldPatch, type FieldPatch } from '@floway-dev/web-lib';
 import {
   Checkbox,
@@ -53,6 +58,86 @@ import {
 } from '@floway-dev/web-winui';
 
 const reasoningPresets = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+
+const DECISION_PROTOCOL_LABELS: Readonly<Record<DecisionProtocol, string>> = {
+  'typesafe-systemone': 'System One',
+  'openai-decisions': 'OpenAI Decisions',
+  'gemini-decisions': 'Gemini Decisions',
+};
+
+const RERANK_PROTOCOLS: readonly RerankProtocol[] = [
+  'cohere-v1',
+  'cohere-v2',
+  'jina-v1',
+  'voyage-v1',
+  'dashscope-compatible',
+  'dashscope-native',
+];
+
+function ProtocolTargetEditor<P extends string, T extends { readonly protocol: P; readonly path?: string }>({
+  defaultPaths,
+  onChange,
+  pathHint,
+  pathLabel,
+  protocolLabel,
+  protocolLabels,
+  protocols,
+  readOnly,
+  showPath = true,
+  value,
+}: {
+  defaultPaths: Readonly<Record<P, string>>;
+  onChange: (target: T) => void;
+  pathHint: string;
+  pathLabel: string;
+  protocolLabel: string;
+  protocolLabels: (protocol: P) => string;
+  protocols: readonly P[];
+  readOnly: boolean;
+  showPath?: boolean | undefined;
+  value: T;
+}) {
+  const effectivePath = value.path ?? defaultPaths[value.protocol];
+  return (
+    <div className={`${TWO_COLUMN_FORM_CLASS} gap-3`}>
+      <Field className="min-w-0" label={protocolLabel}>
+        <Dropdown
+          onOptionSelect={(_, data) => {
+            if (data.optionValue !== undefined) onChange({ ...value, protocol: data.optionValue as P });
+          }}
+          readOnly={readOnly}
+          selectedOptions={[value.protocol]}
+          value={protocolLabels(value.protocol)}
+        >
+          {protocols.map(protocol => (
+            <Option key={protocol} value={protocol}>{protocolLabels(protocol)}</Option>
+          ))}
+        </Dropdown>
+      </Field>
+
+      {showPath && (
+        <Field
+          className="min-w-0"
+          hint={readOnly ? undefined : pathHint}
+          label={pathLabel}
+        >
+          <Input
+            className="!w-full font-mono"
+            onChange={(_, data) => {
+              if (readOnly) return;
+              const path = data.value.trim();
+              const { path: _path, ...rest } = value;
+              onChange(path === '' ? (rest as unknown as T) : ({ ...value, path } as T));
+            }}
+            placeholder={readOnly ? undefined : defaultPaths[value.protocol]}
+            readOnly={readOnly}
+            value={readOnly ? effectivePath : (value.path ?? '')}
+          />
+        </Field>
+      )}
+    </div>
+  );
+}
 
 export function ModelDetail({
   onChange,
@@ -248,17 +333,33 @@ export function ModelDetail({
         </EditorSection>}
 
         {row.config.kind === 'rerank' && row.config.rerankTarget && <EditorSection error={validationMessage('rerankTarget')} level={3} title={t('models.editor.rerankTarget')}>
-          <RerankTargetEditor readOnly={fieldsReadOnly} value={row.config.rerankTarget} onChange={rerankTarget => patch({ rerankTarget })} />
+          <ProtocolTargetEditor
+            defaultPaths={DEFAULT_RERANK_PATHS}
+            onChange={rerankTarget => patch({ rerankTarget })}
+            pathHint={t('models.editor.rerankPathHint')}
+            pathLabel={t(fieldsReadOnly ? 'models.editor.rerankPathReadOnly' : 'models.editor.rerankPath')}
+            protocolLabel={t('models.editor.rerankProtocol')}
+            protocolLabels={protocol => t(`models.editor.rerankProtocols.${protocol}`)}
+            protocols={RERANK_PROTOCOLS}
+            readOnly={fieldsReadOnly}
+            value={row.config.rerankTarget}
+          />
         </EditorSection>}
 
         {row.config.kind === 'decision' && displayedDecisionTarget !== undefined && <EditorSection error={validationMessage('decisionTarget')} level={3} title={t('models.editor.decisionTarget')}>
-          <DecisionTargetEditor
-            readOnly={fieldsReadOnly || !editableDecisionTarget}
-            showPath={showDecisionPath}
-            value={displayedDecisionTarget}
+          <ProtocolTargetEditor
+            defaultPaths={DEFAULT_DECISION_PATHS}
             onChange={decisionTarget => {
               if (editableDecisionTarget) patch({ decisionTarget });
             }}
+            pathHint={t('models.editor.decisionPathHint')}
+            pathLabel={t(fieldsReadOnly || !editableDecisionTarget ? 'models.editor.decisionPathReadOnly' : 'models.editor.decisionPath')}
+            protocolLabel={t('models.editor.decisionProtocol')}
+            protocolLabels={protocol => DECISION_PROTOCOL_LABELS[protocol]}
+            protocols={DECISION_PROTOCOLS}
+            readOnly={fieldsReadOnly || !editableDecisionTarget}
+            showPath={showDecisionPath}
+            value={displayedDecisionTarget}
           />
         </EditorSection>}
 

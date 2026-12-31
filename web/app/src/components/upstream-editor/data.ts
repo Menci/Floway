@@ -10,15 +10,27 @@ import { useBootstrapStore } from '../../stores/bootstrap-store';
 import { translateUpstreamKey, upstreamWebRegistry } from '../../upstreams';
 import type { UpstreamEditLevel } from '@floway-dev/gateway-access-control';
 import type { RuntimeInfo } from '@floway-dev/gateway-contracts';
+import { collectModelPricingIssues } from '@floway-dev/pricing';
 import {
+  GENERATION_ENDPOINT_KEYS,
+  kindForEndpoints,
   MODEL_PREFIX_MAX_LENGTH,
   MODEL_PREFIX_REGEX,
+  modelsField,
+  type DecisionTarget,
+  type GenerationEndpointKey,
+  type ModelEndpoints,
+  type ModelKind,
+  type RerankTarget,
   type UpstreamKind,
   type UpstreamModelConfig,
+  validateOutputModalitiesForEndpoints,
+  validateUpstreamPath,
 } from '@floway-dev/upstream-shared';
 import {
   withRegisteredKey,
   type AnyUpstreamWebRegistration,
+  type ModelValidationIssue,
   type UpstreamEditorValues as CoreUpstreamEditorValues,
 } from '@floway-dev/upstream-web';
 
@@ -231,61 +243,49 @@ const configFromValues = (record: UpstreamRecord, values: CoreUpstreamEditorValu
   return (normalize !== undefined ? normalize(values.config) : structuredClone(values.config)) as UpstreamRecord['config'];
 };
 
-export const previewRecord = (record: UpstreamRecord, values: CoreUpstreamEditorValues): Record<string, unknown> => ({
-  ...record,
+const commonUpstreamFields = (values: CoreUpstreamEditorValues) => ({
   name: values.name.trim(),
   enabled: values.enabled,
   usage_refresh_interval_minutes: values.usageRefreshIntervalMinutes,
   hue: values.hue,
-  config: configFromValues(record, values),
-  ...(manualModelsSupported(record) ? { manual_models: structuredClone(values.manualModels) } : {}),
-  state: values.state,
+  option_overrides: values.optionOverrides,
+  disabled_public_model_ids: values.disabledPublicModelIds,
   proxy_fallback_list: values.proxyFallbackList,
   model_prefix: values.modelPrefix,
-  disabled_public_model_ids: values.disabledPublicModelIds,
-  option_overrides: values.optionOverrides,
+});
+
+const manualModelsField = (record: UpstreamRecord, values: CoreUpstreamEditorValues) =>
+  manualModelsSupported(record) ? { manual_models: structuredClone(values.manualModels) } : {};
+
+export const previewRecord = (record: UpstreamRecord, values: CoreUpstreamEditorValues): Record<string, unknown> => ({
+  ...record,
+  ...commonUpstreamFields(values),
+  config: configFromValues(record, values),
+  ...manualModelsField(record, values),
+  state: values.state,
 });
 
 // `sort_order` is left out: the server appends a new upstream after the last
 // one when the field is absent, and the list page owns reordering afterwards.
-export const createBody = (record: UpstreamRecord, values: UpstreamEditorValues): CreateUpstreamBody => {
-  return {
-    kind: record.kind,
-    name: values.name.trim(),
-    enabled: values.enabled,
-    usage_refresh_interval_minutes: values.usageRefreshIntervalMinutes,
-    hue: values.hue,
-    option_overrides: values.optionOverrides,
-    disabled_public_model_ids: values.disabledPublicModelIds,
-    proxy_fallback_list: values.proxyFallbackList,
-    model_prefix: values.modelPrefix,
-    config: configFromValues(record, values),
-    ...(manualModelsSupported(record) ? { manual_models: structuredClone(values.manualModels) } : {}),
-    ...(isOAuthUpstream(record)
-      ? { state: values.state }
-      : {}),
-  } as CreateUpstreamBody;
-};
+export const createBody = (record: UpstreamRecord, values: UpstreamEditorValues): CreateUpstreamBody => ({
+  kind: record.kind,
+  ...commonUpstreamFields(values),
+  config: configFromValues(record, values),
+  ...manualModelsField(record, values),
+  ...(isOAuthUpstream(record) ? { state: values.state } : {}),
+}) as CreateUpstreamBody;
 
 export const updateBody = (record: UpstreamRecord, values: UpstreamEditorValues, editLevel: 'models' | 'full'): UpdateUpstreamBody => {
-  const configReadOnly = isPluginConfigReadOnly(record);
   if (editLevel === 'models') {
     return {
       disabled_public_model_ids: values.disabledPublicModelIds,
-      ...(manualModelsSupported(record) ? { manual_models: structuredClone(values.manualModels) } : {}),
+      ...manualModelsField(record, values),
     } as unknown as UpdateUpstreamBody;
   }
   return {
-    name: values.name.trim(),
-    enabled: values.enabled,
-    usage_refresh_interval_minutes: values.usageRefreshIntervalMinutes,
-    hue: values.hue,
-    option_overrides: values.optionOverrides,
-    disabled_public_model_ids: values.disabledPublicModelIds,
-    proxy_fallback_list: values.proxyFallbackList,
-    model_prefix: values.modelPrefix,
-    ...(!configReadOnly && !isOAuthUpstream(record) ? { config: configFromValues(record, values) } : {}),
-    ...(manualModelsSupported(record) ? { manual_models: structuredClone(values.manualModels) } : {}),
+    ...commonUpstreamFields(values),
+    ...(!isPluginConfigReadOnly(record) && !isOAuthUpstream(record) ? { config: configFromValues(record, values) } : {}),
+    ...manualModelsField(record, values),
   } as unknown as UpdateUpstreamBody;
 };
 
@@ -297,3 +297,96 @@ export const publicModelId = (model: UpstreamModelConfig) => {
   if (configured) return configured;
   return typeof model.upstreamModelId === 'string' ? model.upstreamModelId : '';
 };
+
+const DEFAULT_MODEL_KINDS: readonly ModelKind[] = ['generation', 'embedding', 'transcription', 'speech', 'decision'];
+const INITIAL_RERANK_TARGET: RerankTarget = { protocol: 'cohere-v2' };
+const INITIAL_DECISION_TARGET: DecisionTarget = { protocol: 'typesafe-systemone' };
+
+export const generationEndpointKeysFor = (upstreamKind: UpstreamKind): readonly GenerationEndpointKey[] =>
+  upstreamWebRegistry.get(upstreamKind).generationEndpointKeys ?? GENERATION_ENDPOINT_KEYS;
+
+export const modelKindsFor = (upstreamKind: UpstreamKind): readonly ModelKind[] =>
+  upstreamWebRegistry.get(upstreamKind).supportedModelKinds ?? DEFAULT_MODEL_KINDS;
+
+export const shapeForKind = (
+  kind: ModelKind,
+  current: { endpoints: ModelEndpoints; rerankTarget?: RerankTarget; decisionTarget?: DecisionTarget },
+  upstreamKind: UpstreamKind,
+): { endpoints: ModelEndpoints; rerankTarget?: RerankTarget; decisionTarget?: DecisionTarget } => {
+  if (kind === 'embedding') return { endpoints: { openaiEmbeddings: {} } };
+  if (kind === 'transcription') return { endpoints: { openaiAudioTranscriptions: {} } };
+  if (kind === 'speech') return { endpoints: { openaiAudioSpeech: {} } };
+  if (kind === 'rerank') return { endpoints: { rerank: {} }, rerankTarget: current.rerankTarget ?? INITIAL_RERANK_TARGET };
+  if (kind === 'decision') {
+    return upstreamWebRegistry.get(upstreamKind).decisionTarget?.mode === 'configurable'
+      ? { endpoints: { decision: {} }, decisionTarget: current.decisionTarget ?? INITIAL_DECISION_TARGET }
+      : { endpoints: { decision: {} } };
+  }
+  const kept: ModelEndpoints = {};
+  for (const key of generationEndpointKeysFor(upstreamKind)) {
+    if (current.endpoints[key]) kept[key] = current.endpoints[key];
+  }
+  return Object.keys(kept).length > 0 ? { endpoints: kept } : { endpoints: { openaiChatCompletions: {} } };
+};
+
+export const modelValidationIssues = (model: UpstreamModelConfig, upstreamKind: UpstreamKind): ModelValidationIssue[] => {
+  const issues: ModelValidationIssue[] = [];
+  const hasUpstreamModelId = model.upstreamModelId.trim() !== '';
+  if (!hasUpstreamModelId) {
+    issues.push({ field: 'upstreamModelId', message: 'models.editor.upstreamIdRequired' });
+  }
+  const hasEndpoints = Object.keys(model.endpoints).length > 0;
+  if (!hasEndpoints) {
+    issues.push({ field: 'endpoints', message: 'models.editor.endpointsRequired' });
+  }
+
+  const vendorValidator = upstreamWebRegistry.get(upstreamKind).validateManualModel;
+  if (vendorValidator !== undefined) {
+    issues.push(...vendorValidator(model, hasUpstreamModelId));
+  }
+
+  const effectiveKind = hasEndpoints ? kindForEndpoints(model.endpoints) : null;
+  if (effectiveKind === 'rerank' && model.rerankTarget === undefined) {
+    issues.push({ field: 'rerankTarget', message: 'models.editor.rerankTargetRequired' });
+  } else if (effectiveKind !== null && effectiveKind !== 'rerank' && model.rerankTarget !== undefined) {
+    issues.push({ field: 'rerankTarget', message: 'models.editor.rerankTargetUnexpected' });
+  } else if (model.rerankTarget?.path !== undefined && !validateUpstreamPath(model.rerankTarget.path, 'path').ok) {
+    issues.push({ field: 'rerankTarget', message: 'models.editor.rerankPathInvalid' });
+  }
+  if (effectiveKind !== null && effectiveKind !== 'decision' && model.decisionTarget !== undefined) {
+    issues.push({ field: 'decisionTarget', message: 'models.editor.decisionTargetUnexpected' });
+  } else if (model.decisionTarget?.path !== undefined && !validateUpstreamPath(model.decisionTarget.path, 'path').ok) {
+    issues.push({ field: 'decisionTarget', message: 'models.editor.decisionPathInvalid' });
+  }
+
+  if (model.generation?.modalities !== undefined) {
+    const violation = validateOutputModalitiesForEndpoints(model.endpoints, model.generation.modalities.output);
+    if (violation === 'missing-image-output') {
+      issues.push({ field: 'configuration', message: 'models.editor.imageEndpointRequiresImageOutput' });
+    } else if (violation === 'unexpected-text-output') {
+      issues.push({ field: 'configuration', message: 'models.editor.imageOnlyEndpointsDisallowTextOutput' });
+    }
+  }
+  const effort = model.generation?.reasoning?.effort;
+  if (effort && (effort.supported.length === 0 || !effort.default || !effort.supported.includes(effort.default) || effort.supported.some(item => item.toLowerCase() === 'none'))) {
+    issues.push({ field: 'reasoning', message: 'models.editor.invalidEffort' });
+  }
+  const budget = model.generation?.reasoning?.budget_tokens;
+  if (budget?.min !== undefined && budget.max !== undefined && budget.max < budget.min) {
+    issues.push({ field: 'reasoning', message: 'models.editor.invalidBudget' });
+  }
+  if (model.pricing !== undefined && collectModelPricingIssues(model.pricing).length > 0) {
+    issues.push({ field: 'pricing', message: 'models.editor.invalidPricing' });
+  }
+  if (issues.length > 0) return issues;
+
+  try {
+    modelsField([model], 'model');
+  } catch {
+    issues.push({ field: 'configuration', message: 'models.editor.invalidConfiguration' });
+  }
+  return issues;
+};
+
+export const modelsAreValid = (models: readonly UpstreamModelConfig[], upstreamKind: UpstreamKind): boolean =>
+  models.every(model => modelValidationIssues(model, upstreamKind).length === 0);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { modelValidationIssues, modelsAreValid } from '../../../src/components/upstream-editor/model-validation';
+import { modelValidationIssues, modelsAreValid } from '../../../src/components/upstream-editor/data';
 import {
   createMockUpstreamWebRegistration,
   withMockUpstreamWebRegistrations,
