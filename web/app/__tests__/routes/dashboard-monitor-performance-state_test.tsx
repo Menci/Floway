@@ -54,7 +54,7 @@ const overview: PerformanceOverviewView = {
   keys: [],
 };
 
-const renderPage = (search: string, data = overview, dataset?: PerformanceDataset) => {
+const renderPage = (search: string, data: PerformanceOverviewView | null = overview, dataset?: PerformanceDataset) => {
   primeDefaultSession();
   const state = parsePerformanceUrlState(new URLSearchParams(search));
   const performanceLoader = createPerformanceLoader(dataset);
@@ -163,6 +163,30 @@ describe('Performance table state', () => {
     expect(urlSearch(router).get('tab')).toBe('upstream');
     expect(screen.queryByText('Ranking unavailable')).toBeNull();
     expect(attempts).toBe(2);
+  });
+
+  it('recovers an unavailable overview together with its requested ranking', async () => {
+    const ranking = Promise.withResolvers<void>();
+    const dimensions: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const { searchParams } = new URL(String(input), 'http://localhost');
+      const dimension = searchParams.get('dimension')!;
+      dimensions.push(dimension);
+      if (dimension === 'upstream') await ranking.promise;
+      return Response.json({
+        reset: true, start: searchParams.get('start'), end: searchParams.get('end'), cursor: searchParams.get('start'),
+        buckets: [], edges: { ttft_ms: [], tpot_us: [] }, scope: { actorId: 1, ownedKeyIds: [], visibility: 'all' },
+        metadataVisibility: { complete: true, userIds: [], upstreamIds: [] }, users: [], upstreams: [], keys: [],
+      });
+    }));
+    renderPage('tab=upstream', null);
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh performance' }));
+    await waitFor(() => expect(dimensions).toEqual(['model', 'upstream']));
+    expect(screen.queryByRole('combobox', { name: 'Group by' })).toBeNull();
+    await act(async () => { ranking.resolve(); });
+    expect(await screen.findByRole('combobox', { name: 'Group by' })).toBeTruthy();
+    expect(screen.getByRole('table', { name: 'By upstream' })).toBeTruthy();
+    expect(dimensions).toEqual(['model', 'upstream']);
   });
 
   it('discards the visible ranking when the same page refresh confirms a revoked scope', async () => {

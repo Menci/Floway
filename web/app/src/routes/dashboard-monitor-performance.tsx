@@ -192,8 +192,10 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
     const visible = visibleRanking.current;
     const dimension = normalizePerformanceBreakdownForRuntime(visible.breakdownGroup, next.region);
     const nextScope = JSON.stringify(next.dataset.snapshot.scope);
-    // Do not retain a revoked ranking while waiting for its replacement.
-    if (dimension !== next.query.groupBy && visible.scopeKey === nextScope) {
+    // Cold recovery has no prior scope to revoke. Only an actual scope
+    // change must drop the displayed ranking before its replacement arrives.
+    const scopeChanged = visible.scopeKey !== undefined && visible.scopeKey !== nextScope;
+    if (dimension !== next.query.groupBy && !scopeChanged) {
       const result = await performanceLoader.load(next.query, dimension, requestedAt, nextScope);
       if (signal.aborted) return false;
       if (result.error && visible === visibleRanking.current) {
