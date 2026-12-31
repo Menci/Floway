@@ -1006,39 +1006,36 @@ class SqlWebSearchUsageRepo implements WebSearchUsageRepo {
   }
 }
 
-type PerformanceDimensionRow = {
-  hour: string;
-  key_id: string;
-  model: string;
-  upstream: string;
-  operation: string;
-  runtime_location: string;
-};
+type PerformanceCounts = Omit<PerformanceMetricsRecord, keyof PerformanceDimensions | 'buckets'>;
+const performanceCountColumns = {
+  requests: 'requests',
+  ttftSamplesOk: 'ttft_samples_ok',
+  errorsWithOutput: 'errors_with_output',
+  errorsNoOutput: 'errors_no_output',
+  neutral: 'neutral',
+  tpotSamples: 'tpot_samples',
+  ttftMsSum: 'ttft_ms_sum',
+  tpotUsSum: 'tpot_us_sum',
+} satisfies Record<keyof PerformanceCounts, string>;
+const countFields = Object.keys(performanceCountColumns) as (keyof PerformanceCounts)[];
+const countProjection = countFields.map(field => `${performanceCountColumns[field]} AS ${field}`).join(', ');
+const dimensionProjection = 'hour, key_id AS keyId, model, upstream, operation, runtime_location AS runtimeLocation';
 
-const performanceDimensionsFromRow = (row: PerformanceDimensionRow): PerformanceDimensions => ({
-  hour: row.hour,
-  keyId: row.key_id,
-  model: row.model,
-  upstream: row.upstream,
-  operation: parsePerformanceOperation(row.operation),
-  runtimeLocation: row.runtime_location,
-});
-
-const performanceRecordKey = (dims: PerformanceDimensions): string =>
-  `${dims.hour}\0${dims.keyId}\0${dims.model}\0${dims.upstream}\0${dims.operation}\0${dims.runtimeLocation}`;
-
-const performanceDimensionBinds = (dims: PerformanceDimensions): SqlBindValue[] =>
+const performanceDimensionBinds = (dims: PerformanceDimensions): string[] =>
   [dims.hour, dims.keyId, dims.model, dims.upstream, dims.operation, dims.runtimeLocation];
 
-const PERFORMANCE_SUMMARY_COUNT_COLUMNS = ['requests', 'ttft_samples_ok', 'errors_with_output', 'errors_no_output', 'neutral', 'tpot_samples', 'ttft_ms_sum', 'tpot_us_sum'] as const;
-type PerformanceSummaryCountColumn = typeof PERFORMANCE_SUMMARY_COUNT_COLUMNS[number];
+const performanceRecordKey = (row: PerformanceDimensions): string => {
+  parsePerformanceOperation(row.operation);
+  return performanceDimensionBinds(row).join('\0');
+};
 
 const buildPerformanceSummarySql = (mode: 'add' | 'set'): string => {
   const dimensionColumns = ['hour', 'key_id', 'model', 'upstream', 'operation', 'runtime_location'] as const;
-  const allColumns = [...dimensionColumns, ...PERFORMANCE_SUMMARY_COUNT_COLUMNS];
+  const counts = Object.values(performanceCountColumns);
+  const allColumns = [...dimensionColumns, ...counts];
   const placeholders = allColumns.map(() => '?').join(', ');
   const conflictKey = dimensionColumns.join(', ');
-  const updates = PERFORMANCE_SUMMARY_COUNT_COLUMNS
+  const updates = counts
     .map(col => (mode === 'add' ? `${col} = ${col} + excluded.${col}` : `${col} = excluded.${col}`))
     .join(', ');
   return `INSERT INTO performance_summary (${allColumns.join(', ')}) VALUES (${placeholders})
@@ -1054,13 +1051,11 @@ class SqlPerformanceRepo implements PerformanceRepo {
   async recordSample(sample: PerformanceSample): Promise<void> {
     const summaryStmt = this.upsertSummary(sample, {
       requests: 1,
-      ttft_samples_ok: sample.success ? 1 : 0,
-      errors_with_output: sample.success ? 0 : 1,
-      errors_no_output: 0,
-      neutral: 0,
-      tpot_samples: sample.tpotUs === undefined ? 0 : 1,
-      ttft_ms_sum: sample.ttftMs,
-      tpot_us_sum: sample.tpotUs ?? 0,
+      ttftSamplesOk: sample.success ? 1 : 0,
+      errorsWithOutput: sample.success ? 0 : 1,
+      tpotSamples: sample.tpotUs === undefined ? 0 : 1,
+      ttftMsSum: sample.ttftMs,
+      tpotUsSum: sample.tpotUs ?? 0,
     }, 'add');
     const stmts: SqlPreparedStatement[] = [summaryStmt, this.buildBucketStmt(sample, 'ttft_ms', bucketForTtftMs(sample.ttftMs))];
     if (sample.tpotUs !== undefined) stmts.push(this.buildBucketStmt(sample, 'tpot_us', bucketForTpotUs(sample.tpotUs)));
@@ -1068,7 +1063,7 @@ class SqlPerformanceRepo implements PerformanceRepo {
   }
 
   async recordZeroOutputError(dims: PerformanceDimensions): Promise<void> {
-    await this.upsertSummary(dims, { requests: 1, errors_no_output: 1 }, 'add').run();
+    await this.upsertSummary(dims, { requests: 1, errorsNoOutput: 1 }, 'add').run();
   }
 
   async recordNeutral(dims: PerformanceDimensions): Promise<void> {
@@ -1083,22 +1078,8 @@ class SqlPerformanceRepo implements PerformanceRepo {
     return querySqlPerformanceSlices(this.db, opts);
   }
 
-  async listAll(): Promise<PerformanceMetricsRecord[]> {
-    return await this.rowsFor();
-  }
-
   async set(record: PerformanceMetricsRecord): Promise<void> {
-    const summaryStmt = this.upsertSummary(record, {
-      requests: record.requests,
-      ttft_samples_ok: record.ttftSamplesOk,
-      errors_with_output: record.errorsWithOutput,
-      errors_no_output: record.errorsNoOutput,
-      neutral: record.neutral,
-      tpot_samples: record.tpotSamples,
-      ttft_ms_sum: record.ttftMsSum,
-      tpot_us_sum: record.tpotUsSum,
-    }, 'set');
-
+    const summaryStmt = this.upsertSummary(record, record, 'set');
     const deleteStmt = this.db.prepare(
       'DELETE FROM performance_buckets WHERE hour = ? AND key_id = ? AND model = ? AND upstream = ? AND operation = ? AND runtime_location = ?',
     ).bind(...performanceDimensionBinds(record));
@@ -1114,18 +1095,18 @@ class SqlPerformanceRepo implements PerformanceRepo {
   // 'add' takes a partial map because missing columns are a no-op increment.
   // 'set' rewrites the row wholesale, so a missing column would zero the
   // existing value — the overload forces callers to spell out every count.
-  private upsertSummary(dims: PerformanceDimensions, counts: Partial<Record<PerformanceSummaryCountColumn, number>>, mode: 'add'): SqlPreparedStatement;
-  private upsertSummary(dims: PerformanceDimensions, counts: Record<PerformanceSummaryCountColumn, number>, mode: 'set'): SqlPreparedStatement;
+  private upsertSummary(dims: PerformanceDimensions, counts: Partial<PerformanceCounts>, mode: 'add'): SqlPreparedStatement;
+  private upsertSummary(dims: PerformanceDimensions, counts: PerformanceCounts, mode: 'set'): SqlPreparedStatement;
   private upsertSummary(
     dims: PerformanceDimensions,
-    counts: Partial<Record<PerformanceSummaryCountColumn, number>>,
+    counts: Partial<PerformanceCounts>,
     mode: 'add' | 'set',
   ): SqlPreparedStatement {
     const sql = mode === 'add' ? PERFORMANCE_SUMMARY_ADD_SQL : PERFORMANCE_SUMMARY_SET_SQL;
-    const countBinds = PERFORMANCE_SUMMARY_COUNT_COLUMNS.map(col => {
-      const value = counts[col];
+    const countBinds = countFields.map(field => {
+      const value = counts[field];
       if (value === undefined) {
-        if (mode === 'set') throw new Error(`upsertSummary('set'): missing count column ${col}`);
+        if (mode === 'set') throw new Error(`upsertSummary('set'): missing count column ${performanceCountColumns[field]}`);
         return 0;
       }
       return value;
@@ -1147,36 +1128,21 @@ class SqlPerformanceRepo implements PerformanceRepo {
     ).bind(...performanceDimensionBinds(dims), metric, edges.lower, edges.upper);
   }
 
-  private async rowsFor(): Promise<PerformanceMetricsRecord[]> {
+  async listAll(): Promise<PerformanceMetricsRecord[]> {
     const { results: summaryRows } = await this.db.prepare(
-      `SELECT hour, key_id, model, upstream, operation, runtime_location, requests, ttft_samples_ok, errors_with_output, errors_no_output, neutral, tpot_samples, ttft_ms_sum, tpot_us_sum
-       FROM performance_summary ORDER BY hour`,
-    ).all<PerformanceDimensionRow & { requests: number; ttft_samples_ok: number; errors_with_output: number; errors_no_output: number; neutral: number; tpot_samples: number; ttft_ms_sum: number; tpot_us_sum: number }>();
+      `SELECT ${dimensionProjection}, ${countProjection} FROM performance_summary ORDER BY hour`,
+    ).all<PerformanceDimensions & PerformanceCounts>();
 
-    const records = new Map<string, Omit<PerformanceMetricsRecord, 'buckets'> & { buckets: PerformanceBucketRow[] }>();
+    const records = new Map<string, PerformanceDimensions & PerformanceCounts & { buckets: PerformanceBucketRow[] }>();
     for (const row of summaryRows) {
-      const dims = performanceDimensionsFromRow(row);
-      records.set(performanceRecordKey(dims), {
-        ...dims,
-        requests: row.requests,
-        ttftSamplesOk: row.ttft_samples_ok,
-        errorsWithOutput: row.errors_with_output,
-        errorsNoOutput: row.errors_no_output,
-        neutral: row.neutral,
-        tpotSamples: row.tpot_samples,
-        ttftMsSum: row.ttft_ms_sum,
-        tpotUsSum: row.tpot_us_sum,
-        buckets: [],
-      });
+      records.set(performanceRecordKey(row), { ...row, buckets: [] });
     }
 
     const { results: bucketRows } = await this.db.prepare(
-      `SELECT hour, key_id, model, upstream, operation, runtime_location, metric, lower, upper, count
-       FROM performance_buckets ORDER BY hour, metric, lower`,
-    ).all<PerformanceDimensionRow & { metric: PerformanceMetric; lower: number; upper: number | null; count: number }>();
+      `SELECT ${dimensionProjection}, metric, lower, upper, count FROM performance_buckets ORDER BY hour, metric, lower`,
+    ).all<PerformanceDimensions & PerformanceBucketRow>();
     for (const row of bucketRows) {
-      const dims = performanceDimensionsFromRow(row);
-      const key = performanceRecordKey(dims);
+      const key = performanceRecordKey(row);
       const record = records.get(key);
       // Every write path inserts the summary + buckets atomically, so a bucket
       // row without its summary is a DB invariant violation, not a domain case.
