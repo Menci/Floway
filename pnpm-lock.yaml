@@ -191,7 +191,7 @@ patchedDependencies:
   '@fluentui/react-charts@9.3.30': 9999ee92820d6d5a63069cbb25de2fe19875bfe8dd2a9a3924df83f458eccbb7
   '@fluentui/react-utilities@9.27.1': bf299219a9ecf9831d0bda3ff4510167adcd94fd387a60ebd4c9a35b35ba62cc
   '@hono/node-server@2.1.12': 7ca41b3e2dbe391976ba563e89e3c4bcd938e1357e926b2a91b39c7a449b8f62
-  '@reclaimprotocol/tls@0.2.0': 713bf2b6939f6925df8993671832c229d68d7725227673248396724b7faa237a
+  '@reclaimprotocol/tls@0.2.0': 3b72cd99a0641874700b40ad287f08766b8c28366b212ef18bf31b5378823e97
   cbor-x@1.6.9: 73af5f89ccde24fcf4216cb270c357ad040e8591e0e94ebd28943cc19b489711
   eventsource-parser@4.1.3: 20d528e0a7370c6cc9f54471983b54d6a6ceb029681c4cb455118df876f32d29
   happy-dom@21.0.4: 133c4fab7543acd0892ba38e6adfdda44af0c85a750219360eb4fe27f3dc1a95
@@ -858,7 +858,7 @@ importers:
         version: 2.5.0
       '@reclaimprotocol/tls':
         specifier: 0.2.0
-        version: 0.2.0(patch_hash=713bf2b6939f6925df8993671832c229d68d7725227673248396724b7faa237a)(asn1js@4.1.0)
+        version: 0.2.0(patch_hash=3b72cd99a0641874700b40ad287f08766b8c28366b212ef18bf31b5378823e97)(asn1js@4.1.0)
       '@scure/base':
         specifier: ^2.5.1
         version: 2.5.1
@@ -955,7 +955,7 @@ importers:
         version: 2.5.0
       '@reclaimprotocol/tls':
         specifier: 0.2.0
-        version: 0.2.0(patch_hash=713bf2b6939f6925df8993671832c229d68d7725227673248396724b7faa237a)(asn1js@4.1.0)
+        version: 0.2.0(patch_hash=3b72cd99a0641874700b40ad287f08766b8c28366b212ef18bf31b5378823e97)(asn1js@4.1.0)
       '@scure/base':
         specifier: ^2.5.1
         version: 2.5.1
@@ -9739,7 +9739,7 @@ snapshots:
     optionalDependencies:
       typescript: 7.0.2
 
-  '@reclaimprotocol/tls@0.2.0(patch_hash=713bf2b6939f6925df8993671832c229d68d7725227673248396724b7faa237a)(asn1js@4.1.0)':
+  '@reclaimprotocol/tls@0.2.0(patch_hash=3b72cd99a0641874700b40ad287f08766b8c28366b212ef18bf31b5378823e97)(asn1js@4.1.0)':
     dependencies:
       '@noble/ciphers': 2.5.0
       '@noble/curves': 2.5.0
