@@ -129,18 +129,19 @@ import {
 } from '@floway-dev/pricing';
 import { parseModelKind } from '@floway-dev/upstream-shared';
 
+const boundQuery = (db: SqlDatabase, sql: string, values: SqlBindValue[]) => {
+  const statement = db.prepare(sql);
+  return values.length ? statement.bind(...values) : statement;
+};
+
 const selectRows = <Row, Item>(select: string, decode: (row: Row) => Item) => {
-  const query = (db: SqlDatabase, clause: string, values: SqlBindValue[]) => {
-    const statement = db.prepare(`${select} ${clause}`);
-    return values.length ? statement.bind(...values) : statement;
-  };
   return {
     async all(db: SqlDatabase, clause: string, ...values: SqlBindValue[]) {
-      const { results } = await query(db, clause, values).all<Row>();
+      const { results } = await boundQuery(db, `${select} ${clause}`, values).all<Row>();
       return results.map(decode);
     },
     async first(db: SqlDatabase, condition: string, ...values: SqlBindValue[]) {
-      const row = await query(db, `WHERE ${condition}`, values).first<Row>();
+      const row = await boundQuery(db, `${select} WHERE ${condition}`, values).first<Row>();
       return row === null ? null : decode(row);
     },
   };
@@ -857,29 +858,26 @@ class SqlUsageRepo implements UsageRepo {
     await Promise.all(exact.map(row => this.addMetricWithCompareAndSwap(identity, row)));
   }
 
-  async query(opts: { keyIds?: readonly string[]; start: string; end: string }): Promise<UsageRecord[]> {
-    const keyIds = opts.keyIds === undefined ? undefined : [...new Set(opts.keyIds)];
-    const where = keyIds === undefined
-      ? 'hour >= ? AND hour < ?'
-      : 'key_id IN (SELECT CAST(value AS TEXT) FROM json_each(?)) AND hour >= ? AND hour < ?';
-    const binds = keyIds === undefined
-      ? [opts.start, opts.end]
-      : [JSON.stringify(keyIds), opts.start, opts.end];
-    const [{ results: metrics }, { results: requests }] = await Promise.all([
-      this.db.prepare(`SELECT key_id, model, upstream, hour, pricing_selector, metric, quantity, unit_price FROM usage WHERE ${where} ORDER BY rowid`).bind(...binds).all<UsageMetricRow>(),
-      this.db.prepare(`SELECT key_id, model, upstream, hour, pricing_selector, requests FROM usage_requests WHERE ${where}`).bind(...binds).all<UsageRequestRow>(),
-    ]);
-    return assembleUsageRecords(metrics, requests);
+  query({ keyIds, start, end }: Parameters<UsageRepo['query']>[0]): Promise<UsageRecord[]> {
+    const range = 'hour >= ? AND hour < ?';
+    return keyIds === undefined
+      ? this.read(` WHERE ${range}`, start, end)
+      : this.read(` WHERE key_id IN (SELECT CAST(value AS TEXT) FROM json_each(?)) AND ${range}`, JSON.stringify([...new Set(keyIds)]), start, end);
   }
 
   queryOverview(opts: UsageOverviewQueryOptions): Promise<UsageOverviewResult[]> {
     return querySqlUsageOverview(this.db, opts);
   }
 
-  async listAll(): Promise<UsageRecord[]> {
+  listAll(): Promise<UsageRecord[]> {
+    return this.read('');
+  }
+
+  private async read(filter: string, ...binds: SqlBindValue[]): Promise<UsageRecord[]> {
+    const identity = 'key_id, model, upstream, hour, pricing_selector';
     const [{ results: metrics }, { results: requests }] = await Promise.all([
-      this.db.prepare('SELECT key_id, model, upstream, hour, pricing_selector, metric, quantity, unit_price FROM usage ORDER BY rowid').all<UsageMetricRow>(),
-      this.db.prepare('SELECT key_id, model, upstream, hour, pricing_selector, requests FROM usage_requests').all<UsageRequestRow>(),
+      boundQuery(this.db, `SELECT ${identity}, metric, quantity, unit_price FROM usage${filter} ORDER BY rowid`, binds).all<UsageMetricRow>(),
+      boundQuery(this.db, `SELECT ${identity}, requests FROM usage_requests${filter}`, binds).all<UsageRequestRow>(),
     ]);
     return assembleUsageRecords(metrics, requests);
   }
@@ -906,16 +904,24 @@ class SqlUsageRepo implements UsageRepo {
   }
 }
 
-interface UsageMetricRow {
-  key_id: string; model: string; upstream: string | null; hour: string;
-  pricing_selector: string; metric: string; quantity: string; unit_price: string | null;
-}
-interface UsageRequestRow {
-  key_id: string; model: string; upstream: string | null; hour: string;
-  pricing_selector: string; requests: number;
+interface UsageIdentityRow {
+  key_id: string;
+  model: string;
+  upstream: string | null;
+  hour: string;
+  pricing_selector: string;
 }
 
-type UsageIdentityRow = Pick<UsageMetricRow, 'key_id' | 'model' | 'upstream' | 'hour' | 'pricing_selector'>;
+interface UsageMetricRow extends UsageIdentityRow {
+  metric: string;
+  quantity: string;
+  unit_price: string | null;
+}
+
+interface UsageRequestRow extends UsageIdentityRow {
+  requests: number;
+}
+
 const usageBucketKey = (row: UsageIdentityRow): string =>
   [row.key_id, row.model, row.upstream ?? '', row.hour, row.pricing_selector].join('\0');
 
@@ -945,28 +951,40 @@ const assembleUsageRecords = (metrics: readonly UsageMetricRow[], requests: read
   return [...byBucket.values()].sort((a, b) => a.hour.localeCompare(b.hour));
 };
 
+const searchUsage = selectRows(
+  'SELECT backend, key_id AS keyId, action, hour, requests FROM search_usage',
+  (row: WebSearchUsageRecord) => {
+    if (row.action !== 'search' && row.action !== 'fetch_page') throw new TypeError(`Invalid search usage action: ${row.action}`);
+    return { ...row, backend: assertWebSearchBackendName(row.backend) };
+  },
+);
+
 class SqlWebSearchUsageRepo implements WebSearchUsageRepo {
   constructor(private db: SqlDatabase) {}
 
-  async record(args: { backend: WebSearchUsageRecord['backend']; keyId: string; action: WebSearchUsageRecord['action']; hour: string; requests: number }): Promise<void> {
-    const validBackend = assertWebSearchBackendName(args.backend);
-    await this.db
-      .prepare(
-        `INSERT INTO search_usage (backend, key_id, action, hour, requests) VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT (backend, key_id, action, hour) DO UPDATE SET
-           requests = requests + excluded.requests`,
-      )
-      .bind(validBackend, args.keyId, args.action, args.hour, args.requests)
-      .run();
+  record(record: WebSearchUsageRecord): Promise<void> {
+    return this.write(record, 'add');
   }
 
-  async query(opts: { backend?: WebSearchUsageRecord['backend']; keyId?: string; action?: WebSearchUsageRecord['action']; start: string; end: string }): Promise<WebSearchUsageRecord[]> {
+  set(record: WebSearchUsageRecord): Promise<void> {
+    return this.write(record, 'set');
+  }
+
+  private async write(record: WebSearchUsageRecord, mode: 'add' | 'set'): Promise<void> {
+    const backend = assertWebSearchBackendName(record.backend);
+    const count = mode === 'add' ? 'requests + excluded.requests' : 'excluded.requests';
+    await this.db.prepare(
+      `INSERT INTO search_usage (backend, key_id, action, hour, requests) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (backend, key_id, action, hour) DO UPDATE SET requests = ${count}`,
+    ).bind(backend, record.keyId, record.action, record.hour, record.requests).run();
+  }
+
+  async query(opts: Parameters<WebSearchUsageRepo['query']>[0]): Promise<WebSearchUsageRecord[]> {
     const filters = ['hour >= ?', 'hour < ?'];
     const binds: SqlBindValue[] = [opts.start, opts.end];
     if (opts.backend) {
-      const validBackend = assertWebSearchBackendName(opts.backend);
       filters.unshift('backend = ?');
-      binds.unshift(validBackend);
+      binds.unshift(assertWebSearchBackendName(opts.backend));
     }
     if (opts.keyId) {
       filters.push('key_id = ?');
@@ -976,41 +994,11 @@ class SqlWebSearchUsageRepo implements WebSearchUsageRepo {
       filters.push('action = ?');
       binds.push(opts.action);
     }
-
-    const { results } = await this.db
-      .prepare(`SELECT backend, key_id, action, hour, requests FROM search_usage WHERE ${filters.join(' AND ')} ORDER BY hour`)
-      .bind(...binds)
-      .all<{
-      backend: string;
-      key_id: string;
-      action: string;
-      hour: string;
-      requests: number;
-    }>();
-    return results.map(toWebSearchUsageRecord);
+    return await searchUsage.all(this.db, `WHERE ${filters.join(' AND ')} ORDER BY hour`, ...binds);
   }
 
-  async listAll(): Promise<WebSearchUsageRecord[]> {
-    const { results } = await this.db.prepare('SELECT backend, key_id, action, hour, requests FROM search_usage ORDER BY hour').all<{
-      backend: string;
-      key_id: string;
-      action: string;
-      hour: string;
-      requests: number;
-    }>();
-    return results.map(toWebSearchUsageRecord);
-  }
-
-  async set(record: WebSearchUsageRecord): Promise<void> {
-    const backend = assertWebSearchBackendName(record.backend);
-    await this.db
-      .prepare(
-        `INSERT INTO search_usage (backend, key_id, action, hour, requests) VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT (backend, key_id, action, hour) DO UPDATE SET
-           requests = excluded.requests`,
-      )
-      .bind(backend, record.keyId, record.action, record.hour, record.requests)
-      .run();
+  listAll(): Promise<WebSearchUsageRecord[]> {
+    return searchUsage.all(this.db, 'ORDER BY hour');
   }
 
   async deleteAll(): Promise<void> {
@@ -1199,19 +1187,6 @@ class SqlPerformanceRepo implements PerformanceRepo {
     return [...records.values()];
   }
 }
-
-const toWebSearchUsageRecord = (row: { backend: string; key_id: string; action: string; hour: string; requests: number }): WebSearchUsageRecord => {
-  if (row.action !== 'search' && row.action !== 'fetch_page') {
-    throw new TypeError(`Invalid search usage action: ${row.action}`);
-  }
-  return {
-    backend: assertWebSearchBackendName(row.backend),
-    keyId: row.key_id,
-    action: row.action,
-    hour: row.hour,
-    requests: row.requests,
-  };
-};
 
 class SqlUserPreferencesRepo implements UserPreferencesRepo {
   constructor(private db: SqlDatabase) {}
