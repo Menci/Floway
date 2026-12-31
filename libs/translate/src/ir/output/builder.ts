@@ -1,9 +1,61 @@
 import { createIRCollector } from './collector.ts';
-import { irItemPath, irPartPath, irPathKey, irUnitPath } from './operation-paths.ts';
+import { irChoicePath, irItemPath, irPartPath, irPathKey, irRecordOwnerPaths } from './operation-paths.ts';
 import type { IREvent, IRPath, IRRecord, IRWrite } from './records.ts';
 import type { IROutputUsage, IROutputValue } from './types.ts';
 
 export type IRRelativePath = string | IRPath;
+
+export const createIRUnitIndexAllocator = () => {
+  const indices = new Map<string, number>();
+  let next = 0;
+  return {
+    open: (path: IRPath): number => {
+      const key = irPathKey(path);
+      if (indices.has(key)) throw new TypeError(`output IR unit is already open: ${key}`);
+      const index = next++;
+      indices.set(key, index);
+      return index;
+    },
+    get: (path: IRPath): number => {
+      const key = irPathKey(path);
+      const index = indices.get(key);
+      if (index === undefined) throw new TypeError(`Unknown open output IR unit: ${key}`);
+      return index;
+    },
+    close: (path: IRPath): void => {
+      const key = irPathKey(path);
+      if (!indices.delete(key)) throw new TypeError(`Unknown open output IR unit: ${key}`);
+    },
+  };
+};
+
+export const createIRUnitQueue = <T>() => {
+  const items: T[] = [];
+  let cursor = 0;
+  return {
+    get head(): T | undefined { return items[cursor]; },
+    enqueue: (unit: T): void => { items.push(unit); },
+    dropHead: (): void => { cursor++; },
+  };
+};
+export type IRUnitQueue<T> = ReturnType<typeof createIRUnitQueue<T>>;
+
+export const createIRUnitRegistry = <T>() => {
+  const units = new Map<string, T>();
+  return {
+    set: (path: IRPath, unit: T): void => { units.set(irPathKey(path), unit); },
+    get: (path: IRPath): T | undefined => units.get(irPathKey(path)),
+    has: (path: IRPath): boolean => units.has(irPathKey(path)),
+    delete: (path: IRPath): void => { units.delete(irPathKey(path)); },
+    forRecord: (record: IRRecord, root: unknown): T | undefined => {
+      for (const path of irRecordOwnerPaths(record, root)) {
+        const unit = units.get(irPathKey(path));
+        if (unit !== undefined) return unit;
+      }
+      return undefined;
+    },
+  };
+};
 
 export interface IRWriteHandle {
   readonly path: IRPath;
@@ -96,7 +148,7 @@ export const createIRBuilder = () => {
     if (!Number.isSafeInteger(index) || index < 0 || index > choices.size) throw new RangeError(`output IR choice index is out of sequence: ${index}`);
     while (choices.size <= index) {
       const choiceIndex = choices.size;
-      const path = irUnitPath('choice', choiceIndex);
+      const path = irChoicePath(choiceIndex);
       initialize(path, { items: [] });
       let open = true;
       const handle: IRChoiceHandle = {
