@@ -2,8 +2,8 @@ import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { createPerformanceLoader } from '../../src/components/performance/data';
-import type { PerformanceOverviewView } from '../../src/components/performance/overview';
+import { buildPerformanceQuery, createPerformanceLoader, type PerformanceDataset } from '../../src/components/performance/data';
+import type { PerformanceUrlState } from '../../src/components/performance/overview';
 import { i18n } from '../../src/i18n';
 import DashboardMonitorPerformance from '../../src/routes/dashboard-monitor-performance';
 import { useAuthStore } from '../../src/stores/auth-store';
@@ -22,18 +22,47 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const overview: PerformanceOverviewView = {
-  series: [],
-  rows: [], summary: null,
-  dimensionValues: { models: [], upstreams: [], operations: [], runtimeLocations: ['LOCAL'], keyIds: [], userIds: [] },
-  users: [{ id: 5, username: 'Dana' }],
-  upstreams: [],
-  keys: [],
+const loadedAt = Date.UTC(2026, 7, 5, 12);
+const makeDataset = (state: PerformanceUrlState): PerformanceDataset => {
+  const request = buildPerformanceQuery(state, state.groupBy, loadedAt);
+  return {
+    request,
+    loadedAt,
+    snapshot: {
+      start: request.start,
+      end: request.end,
+      cursor: request.start,
+      reset: true,
+      buckets: [{
+        start: request.start,
+        end: request.end,
+        bucket: request.start,
+        rows: [],
+        dimensionValues: { models: [], upstreams: [], operations: [], runtimeLocations: ['LOCAL'], keyIds: [], userIds: [] },
+      }],
+      scope: { actorId: 1, ownedKeyIds: [], visibility: 'all' },
+      metadataVisibility: { complete: true, userIds: [5], upstreamIds: [] },
+      users: [{ id: 5, username: 'Dana' }],
+      upstreams: [],
+      keys: [],
+    },
+  };
 };
 
 const renderPage = (regionAvailable: boolean | null, groupBy: 'model' | 'runtimeLocation' = 'model') => {
   primeDefaultSession();
-  const performanceLoader = createPerformanceLoader();
+  const state: PerformanceUrlState = {
+    metric: 'ttft',
+    percentile: 'p95',
+    breakdown: 'model',
+    sort: { key: 'requests', direction: 'descending' },
+    groupBy,
+    range: 'today',
+    filters: { model: [], upstream: [], operation: [], runtimeLocation: [], userId: [], keyId: [] },
+    hidden: [],
+  };
+  const dataset = makeDataset(state);
+  const performanceLoader = createPerformanceLoader(dataset);
   const router = createMemoryRouter([{
     path: '/',
     Component: () => <OutcomeToastProvider><DashboardMonitorPerformance
@@ -41,19 +70,10 @@ const renderPage = (regionAvailable: boolean | null, groupBy: 'model' | 'runtime
         performanceLoader,
         currentUserId: '1',
         error: null,
-        loadedAt: Date.UTC(2026, 7, 5, 12),
-        overview,
+        loadedAt,
+        dataset,
         regionAvailable,
-        state: {
-          metric: 'ttft',
-          percentile: 'p95',
-          breakdown: 'model',
-          sort: { key: 'requests', direction: 'descending' },
-          groupBy,
-          range: 'today',
-          filters: { model: [], upstream: [], operation: [], runtimeLocation: [], userId: [], keyId: [] },
-          hidden: [],
-        },
+        state,
       }}
       matches={[] as never}
       params={{}}
@@ -65,7 +85,7 @@ const renderPage = (regionAvailable: boolean | null, groupBy: 'model' | 'runtime
 describe('Performance Region dimensions', () => {
   it('does not turn an unauthorized URL user filter into a dropdown option', () => {
     primeDefaultSession();
-    const state = {
+    const state: PerformanceUrlState = {
       metric: 'ttft' as const,
       percentile: 'p95' as const,
       breakdown: 'model' as const,
@@ -75,11 +95,12 @@ describe('Performance Region dimensions', () => {
       filters: { model: [], upstream: [], operation: [], runtimeLocation: [], userId: ['999'], keyId: [] },
       hidden: [],
     };
-    const performanceLoader = createPerformanceLoader();
+    const dataset = makeDataset(state);
+    const performanceLoader = createPerformanceLoader(dataset);
     const router = createMemoryRouter([{
       path: '/',
       Component: () => <OutcomeToastProvider><DashboardMonitorPerformance
-        loaderData={{ performanceLoader, currentUserId: '1', error: null, loadedAt: Date.UTC(2026, 7, 5, 12), overview, regionAvailable: false, state }}
+        loaderData={{ performanceLoader, currentUserId: '1', error: null, loadedAt, dataset, regionAvailable: false, state }}
         matches={[] as never}
         params={{}}
       /></OutcomeToastProvider>,

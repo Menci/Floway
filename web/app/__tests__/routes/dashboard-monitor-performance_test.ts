@@ -35,7 +35,7 @@ describe('where the performance page reads upstream names from', () => {
 
     const data = await clientLoader({ request: new Request('http://localhost/dashboard/monitor/performance') } as never);
 
-    expect(data.overview?.upstreams).toEqual([{ id: 'up-1', name: 'Copilot seat', hue: 210 }]);
+    expect(data.dataset?.snapshot.upstreams).toEqual([{ id: 'up-1', name: 'Copilot seat', hue: 210 }]);
     expect(data.error).toBeNull();
   });
 

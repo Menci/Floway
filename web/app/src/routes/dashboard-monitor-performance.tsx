@@ -10,6 +10,7 @@ import { MonitoringTimeRange } from '../components/monitoring/time-range';
 import { useMonitoringQuery } from '../components/monitoring/use-poll';
 import { PerformanceChartSection } from '../components/performance/chart';
 import {
+  buildPerformanceChart,
   buildPerformanceChartData,
   createPerformanceLoader,
   performanceOverviewForDisplay,
@@ -32,7 +33,6 @@ import {
   type PerformanceTableSort,
   type PerformanceUrlState,
 } from '../components/performance/overview';
-import { buildPerformanceChart } from '../components/performance/plot';
 import { PerformanceTable } from '../components/performance/table';
 import { useTranslation } from '../i18n/translation';
 import { useBootstrapStore } from '../stores/bootstrap-store';
@@ -70,20 +70,12 @@ interface LoaderData {
   loadedAt: number;
   // `null` is a failed fetch, not a quiet gateway: an empty overview would
   // render zeroes the page does not know to be true.
-  overview: PerformanceOverviewView | null;
-  dataset?: PerformanceDataset | undefined;
+  dataset: PerformanceDataset | null;
   performanceLoader: ReturnType<typeof createPerformanceLoader>;
   rankingError?: GlobalError | undefined;
   state: PerformanceUrlState;
   regionAvailable: boolean | null;
 }
-
-type RankingWindow = {
-  dimension: PerformanceGroupBy;
-  query: PerformanceQuery;
-  requestedAt: number;
-  scopeKey: string | undefined;
-};
 
 const loadChart = async (
   loader: LoaderData['performanceLoader'],
@@ -128,8 +120,7 @@ export async function clientLoader({ request }: Route.ClientLoaderArgs): Promise
     rankingError: ranking?.error,
     loadedAt,
     error,
-    overview: dataset ? performanceOverviewForDisplay(dataset) : null,
-    dataset,
+    dataset: dataset ?? null,
     regionAvailable: region,
     state: { ...parsed, ...query, breakdown, hidden: requested.groupBy === query.groupBy ? parsed.hidden : [] },
   };
@@ -149,17 +140,15 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
   const [breakdownGroup, setBreakdownGroup] = useState<PerformanceGroupBy>(initialState.breakdown);
   const [pendingBreakdown, setPendingBreakdown] = useState<PerformanceGroupBy>();
   const [sort, setSort] = useState<PerformanceTableSort>(initialState.sort);
-  const [dataset, setDataset] = useState<PerformanceDataset | null>(loaderData.dataset ?? null);
+  const [dataset, setDataset] = useState<PerformanceDataset | null>(loaderData.dataset);
   const overview = useMemo<PerformanceOverviewView | null>(
-    () => (dataset === null || dataset === loaderData.dataset
-      ? loaderData.overview
-      : performanceOverviewForDisplay(dataset)),
-    [dataset, loaderData.dataset, loaderData.overview],
+    () => dataset && performanceOverviewForDisplay(dataset),
+    [dataset],
   );
   const chartRequest = dataset?.request;
   const scopeKey = JSON.stringify(dataset?.snapshot.scope);
   const [error, setError] = useState<GlobalError | null>(loaderData.error);
-  const [ranking, setRanking] = useState<RankingWindow>();
+  const [rankingAt, setRankingAt] = useState(0);
   const [rankingFailure, setRankingFailure] = useState<{
     request: PerformanceDataset['request'] | undefined;
     dimension: PerformanceGroupBy;
@@ -217,9 +206,9 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
 
   const rankingDimension = pendingBreakdown ?? breakdownGroup;
   const showRanking = breakdownGroup !== loadedQuery.groupBy;
-  const rankingWindow = ranking?.dimension === breakdownGroup && ranking.query === loadedQuery && ranking.scopeKey === scopeKey
-    ? Math.max(loadedAt, ranking.requestedAt) : loadedAt;
-  const rankingDataset = showRanking ? performanceLoader.get(loadedQuery, breakdownGroup, rankingWindow, scopeKey) : undefined;
+  const rankingDataset = showRanking
+    ? performanceLoader.get(loadedQuery, breakdownGroup, Math.max(loadedAt, rankingAt), scopeKey)
+    : undefined;
   const rankingError = rankingFailure?.request === chartRequest ? rankingFailure : undefined;
   const needsRanking = overview !== null && regionAvailable !== null && (
     pendingBreakdown !== undefined
@@ -232,14 +221,13 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
       return;
     }
     const requestedAt = pageWindow.current?.query === loadedQuery ? pageWindow.current.requestedAt : loadedAt;
-    const read = { dimension: rankingDimension, query: loadedQuery, requestedAt, scopeKey };
     const result = await performanceLoader.load(loadedQuery, rankingDimension, requestedAt, scopeKey);
     if (signal.aborted) return;
     if (result.error) {
       setRankingFailure({ dimension: rankingDimension, request: chartRequest, error: result.error });
     } else {
       if (performanceLoader.get(loadedQuery, rankingDimension, requestedAt, scopeKey) === undefined) return;
-      setRanking(read);
+      setRankingAt(requestedAt);
       setRankingFailure(current => current?.dimension === rankingDimension ? undefined : current);
       setBreakdownGroup(rankingDimension);
     }
@@ -268,9 +256,9 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
   const addressOf = (patch: Partial<PerformanceUrlState>) => `?${serializePerformanceUrlState({ ...urlState, ...patch })}`;
 
   const labels = useMemo(() => overview && performanceLabels(overview, overview.upstreams), [overview]);
-  const chartData = useMemo(() => {
+  const chartView = useMemo(() => {
     if (overview === null || labels === null || dataset === null) return null;
-    return buildPerformanceChartData({
+    const chartData = buildPerformanceChartData({
       dataset,
       buckets,
       groupBy: loadedQuery.groupBy,
@@ -281,20 +269,11 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
       labels,
       otherLabel: t('charts.series.other'),
     });
-  }, [buckets, dataset, foldSmallSeries, hiddenSeries, labels, loadedQuery.groupBy, mergeModelVariants, metric, overview, t]);
-  const chartView = useMemo(() => {
-    if (overview === null || labels === null) return null;
-    if (chartData === null) {
-      return {
-        chart: buildPerformanceChart(overview.series, metric, percentile, loadedQuery.groupBy, labels, buckets, loadedQuery.range),
-        other: undefined,
-      };
-    }
     return {
-      chart: buildPerformanceChart(chartData.series, metric, percentile, loadedQuery.groupBy, labels, buckets, loadedQuery.range, chartData),
+      chart: buildPerformanceChart(chartData.series, metric, percentile, loadedQuery.groupBy, labels, buckets, loadedQuery.range, chartData.entries, chartData.weights),
       other: chartData.other,
     };
-  }, [buckets, chartData, labels, loadedQuery.groupBy, loadedQuery.range, metric, overview, percentile]);
+  }, [buckets, dataset, foldSmallSeries, hiddenSeries, labels, loadedQuery.groupBy, loadedQuery.range, mergeModelVariants, metric, overview, percentile, t]);
 
   const changeBreakdown = (key: PerformanceGroupBy) => {
     if (key === rankingDimension) return;
@@ -309,11 +288,8 @@ export default function DashboardMonitorPerformance({ loaderData }: Route.Compon
   };
   const tableView = useMemo(() => {
     const source = showRanking ? rankingDataset : dataset ?? undefined;
-    if (source !== undefined) {
-      return performanceRankingForDisplay({ dataset: source, breakdown: breakdownGroup, mergeModelVariants });
-    }
-    return !showRanking && overview !== null ? { rows: overview.rows } : undefined;
-  }, [breakdownGroup, dataset, mergeModelVariants, overview, rankingDataset, showRanking]);
+    return source && performanceRankingForDisplay({ dataset: source, breakdown: breakdownGroup, mergeModelVariants });
+  }, [breakdownGroup, dataset, mergeModelVariants, rankingDataset, showRanking]);
   const rankingBusy = pendingBreakdown !== undefined || rankingRefreshing || rankingPolling;
   const summary = overview?.summary;
   const summaryCards = [

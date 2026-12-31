@@ -59,12 +59,22 @@ it('replaces overlapping hours and decodes each delta against its own histogram 
   const loader = createPerformanceLoader();
   const [initial] = await Promise.all([loader.load(query, 'model', now), loader.load(query, 'model', now)]);
   const baseline = initial.data!;
-  expect(performanceOverviewForDisplay(baseline).rows[0]).toMatchObject({ requests: 3, ttftMsP95: 75 });
+  expect(performanceRanking(baseline)[0]).toMatchObject({ requests: 3, ttftMsP95: 75 });
   const current = (await loader.load(query, 'model', now + 60_000)).data!;
   expect(parameters.map(request => request.get('cursor'))).toEqual([null, '2026-11-26T11']);
-  const view = performanceOverviewForDisplay(current);
-  expect(view.series.map(row => row.requests)).toEqual([1, 5]);
-  expect(view.rows[0]).toMatchObject({ requests: 6, ttftMsP95: 100 + 100 * 5 / 6 });
+  const chartData = buildPerformanceChartData({
+    dataset: current,
+    buckets: dashboardChartBuckets('today', now),
+    groupBy: 'model',
+    metric: 'ttft',
+    mergeModelVariants: false,
+    foldSmallSeries: false,
+    hidden: new Set(),
+    labels: { upstreams: new Map(), upstreamHues: new Map(), users: new Map(), keys: new Map() },
+    otherLabel: 'Other',
+  });
+  expect(chartData.series.map(row => row.requests)).toEqual([1, 5]);
+  expect(performanceRanking(current)[0]).toMatchObject({ requests: 6, ttftMsP95: 100 + 100 * 5 / 6 });
 });
 
 it.each([false, true])('keeps the new ranking scope when a superseded request resolves later (cached: %s)', async cached => {
@@ -195,7 +205,7 @@ it('orders performance API key metadata, facets, ranking rows, and chart series 
   const overview = performanceOverviewForDisplay(dataset);
   expect(overview.keys.map(k => k.name)).toEqual(['Key-2', 'key-10', 'Zulu']);
   expect(overview.dimensionValues.keyIds).toEqual(['id-z', 'id-b', 'id-a']);
-  expect(overview.rows.map(row => row.group)).toEqual(['id-z', 'id-b', 'id-a']);
+  expect(performanceRanking(dataset).map(row => row.group)).toEqual(['id-z', 'id-b', 'id-a']);
 
   const labels: PerformanceLabels = {
     upstreams: new Map(),

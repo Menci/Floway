@@ -1,8 +1,11 @@
+import type { ChartProps } from '@fluentui/react-charts';
+
 import { api, callApi, type ApiResult } from '../../api/client';
 import { dashboardFixedRangeQuery, type ChartBucket } from '../monitoring/dashboard-time';
 import { groupModelNames } from '../monitoring/model-grouping';
 import { canContinueMonitoringSnapshot, mergeMonitoringSnapshot, sameMonitoringBucketGrid, sameMonitoringScope } from '../monitoring/snapshot';
 import {
+  performanceValue,
   resolvePerformanceGroup,
   type PerformanceDisplayRecord,
   type PerformanceFilters,
@@ -10,6 +13,7 @@ import {
   type PerformanceLabels,
   type PerformanceMetric,
   type PerformanceOverviewView,
+  type PerformancePercentile,
   type PerformanceRange,
 } from './overview';
 import {
@@ -22,7 +26,16 @@ import {
   sortApiKeyIdsByName,
   sortApiKeysByName,
 } from '@floway-dev/gateway-contracts';
-import { type ChartSectionOther, OTHER_SERIES_COLOR, OTHER_SERIES_ID, otherSeriesGroup, partitionSeriesForOther, type SeriesLegendEntry, stableSeriesHues } from '@floway-dev/web-charts';
+import {
+  foldChartSeries,
+  hueForSeriesSlot,
+  lineSeries,
+  OTHER_SERIES_ID,
+  withUniqueSeriesLegends,
+  type ChartSectionOther,
+  type ChartSeries,
+  type SeriesLegendEntry,
+} from '@floway-dev/web-charts';
 
 export type PerformanceQuery = { range: PerformanceRange; groupBy: PerformanceGroupBy; filters: PerformanceFilters };
 
@@ -254,9 +267,88 @@ export const performanceRankingForDisplay = ({
 
 export interface PerformanceChartData {
   series: PerformanceDisplayRecord[];
+  entries: ChartSeries[];
+  weights: Map<string, number>;
   seriesByGroup: Map<string, SeriesLegendEntry>;
   other: ChartSectionOther | undefined;
 }
+
+export interface PerformanceChartPointDetails {
+  outputSpeed: number | null;
+  ttft: number | null;
+}
+
+export interface PerformancePlot {
+  data: ChartProps;
+  details: Map<number, Map<string, PerformanceChartPointDetails>>;
+  entries: ChartSeries[];
+  weights: Map<string, number>;
+  buckets: ChartBucket[];
+  range: PerformanceRange;
+  metric: PerformanceMetric;
+}
+
+export const buildPerformanceChart = (
+  records: PerformanceDisplayRecord[],
+  metric: PerformanceMetric,
+  percentile: PerformancePercentile,
+  groupBy: PerformanceGroupBy,
+  labels: PerformanceLabels,
+  buckets: ChartBucket[],
+  range: PerformanceRange,
+  prebuiltEntries?: ChartSeries[],
+  prebuiltWeights?: Map<string, number>,
+): PerformancePlot => {
+  const entries = prebuiltEntries ?? (() => {
+    const uniqueGroups = [...new Set(records.map(record => record.group))];
+    const groups = groupBy === 'keyId'
+      ? uniqueGroups.toSorted((left, right) => compareKeyGroup(left, right, labels.keys))
+      : uniqueGroups.sort();
+    return withUniqueSeriesLegends(groups.map((group, slot) => ({
+      id: group,
+      label: resolvePerformanceGroup(group, groupBy, labels),
+      hue: groupBy === 'upstream'
+        ? labels.upstreamHues.get(group) ?? hueForSeriesSlot(slot)
+        : hueForSeriesSlot(slot),
+    })));
+  })();
+  const values = new Map(records.map(record => [`${record.bucket}\0${record.group}`, record]));
+  const weights = prebuiltWeights ?? new Map(entries.map(entry => [
+    entry.id,
+    buckets.reduce((sum, bucket) => {
+      const record = values.get(`${bucket.key}\0${entry.id}`);
+      return record === undefined ? sum : sum + (metric === 'ttft' ? record.ttftSamples : record.tpotSamples);
+    }, 0),
+  ]));
+  return {
+    entries,
+    weights,
+    buckets,
+    details: new Map(buckets.map(bucket => [
+      bucket.date.getTime(),
+      new Map(entries.flatMap(entry => {
+        const record = values.get(`${bucket.key}\0${entry.id}`);
+        return record ? [[entry.id, {
+          outputSpeed: performanceValue(record, 'tokPerSec', percentile),
+          ttft: performanceValue(record, 'ttft', percentile),
+        }] as const] : [];
+      })),
+    ])),
+    range,
+    metric,
+    data: {
+      chartTitle: '',
+      lineChartData: entries.flatMap(entry => {
+        const data = buckets.flatMap(bucket => {
+          const record = values.get(`${bucket.key}\0${entry.id}`);
+          const y = record ? performanceValue(record, metric, percentile) : null;
+          return y === null || y <= 0 ? [] : [{ x: bucket.date, y, markerSize: 3 }];
+        });
+        return data.length ? [lineSeries(entry, data)] : [];
+      }),
+    },
+  };
+};
 
 export const buildPerformanceChartData = ({
   dataset,
@@ -307,16 +399,23 @@ export const buildPerformanceChartData = ({
         label: resolvePerformanceGroup(id, groupBy, labels),
       }));
 
-  const explicitHues = groupBy === 'upstream' ? labels.upstreamHues : undefined;
-  const hueByGroup = stableSeriesHues(presentItems.map(item => item.id), baselineRequests, explicitHues);
-  const { top, other: otherItems } = partitionSeriesForOther(presentItems, activeSamples, foldSmallSeries);
-  const otherIdSet = new Set(otherItems.map(item => item.id));
+  const folded = foldChartSeries({
+    items: presentItems,
+    baselineWeights: baselineRequests,
+    activeWeights: activeSamples,
+    explicitHues: groupBy === 'upstream' ? labels.upstreamHues : undefined,
+    foldSmallSeries,
+    hidden,
+    otherLabel,
+  });
 
   const plotItems: Array<{ bucket: string; row: DecodedRow }> = [];
+  let otherWeight = 0;
   for (const entry of groupedSlices) {
-    if (otherIdSet.has(entry.row.group)) {
+    if (folded.otherIds.has(entry.row.group)) {
       if (!hidden.has(entry.row.group)) {
         plotItems.push({ bucket: entry.bucket, row: { ...entry.row, group: OTHER_SERIES_ID } });
+        otherWeight = addCount(otherWeight, metric === 'ttft' ? entry.row.ttftSamples : entry.row.tpotSamples);
       }
     } else {
       plotItems.push(entry);
@@ -324,25 +423,21 @@ export const buildPerformanceChartData = ({
   }
 
   const series = sumDecodedRows(plotItems, groupBy === 'keyId' ? labels.keys : undefined);
-  const seriesByGroup = new Map<string, SeriesLegendEntry>(top.map(item => [item.id, {
-    id: item.id,
-    label: item.label,
-    hue: hueByGroup.get(item.id)!,
-    members: item.members,
-  }]));
-  if (otherItems.length > 0) {
-    seriesByGroup.set(OTHER_SERIES_ID, {
-      id: OTHER_SERIES_ID,
-      label: otherLabel,
-      hue: 0,
-      color: OTHER_SERIES_COLOR,
-    });
+  const weights = new Map<string, number>();
+  for (const entry of folded.entries) {
+    weights.set(entry.id, entry.id === OTHER_SERIES_ID ? otherWeight : activeSamples.get(entry.id) ?? 0);
   }
 
-  return { series, seriesByGroup, other: otherSeriesGroup(otherItems) };
+  return {
+    series,
+    entries: folded.entries,
+    weights,
+    seriesByGroup: new Map(folded.entries.map(entry => [entry.id, entry])),
+    other: folded.other,
+  };
 };
 
-export const performanceOverviewForDisplay = ({ request, snapshot }: PerformanceDataset): PerformanceOverviewView => {
+export const performanceOverviewForDisplay = ({ snapshot }: PerformanceDataset): PerformanceOverviewView => {
   const { buckets, globalSummary } = snapshot;
   const keys = sortApiKeysByName(snapshot.keys);
   const keyNames = new Map(keys.map(key => [key.id, key.name]));
@@ -356,10 +451,7 @@ export const performanceOverviewForDisplay = ({ request, snapshot }: Performance
   };
   const userIds = new Set([...snapshot.metadataVisibility.userIds, ...dimensionValues.userIds]);
   const upstreamIds = new Set([...snapshot.metadataVisibility.upstreamIds, ...dimensionValues.upstreams]);
-  const rowKeyNames = request.dimension === 'keyId' ? keyNames : undefined;
   return {
-    series: sum(buckets, 'series', rowKeyNames),
-    rows: sum(buckets, 'rows', rowKeyNames),
     summary: globalSummary === undefined ? sum(buckets, 'total')[0] ?? null : globalSummary,
     dimensionValues,
     users: snapshot.users.filter(row => userIds.has(row.id)),

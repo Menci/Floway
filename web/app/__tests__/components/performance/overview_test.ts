@@ -1,12 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildPerformanceQuery } from '../../../src/components/performance/data';
+import { buildPerformanceChart, buildPerformanceQuery } from '../../../src/components/performance/data';
 import { normalizePerformanceBreakdownForRuntime, normalizePerformanceDimensionsForRuntime, parsePerformanceUrlState, performanceLabels, serializePerformanceUrlState, type PerformanceDisplayRecord, type PerformanceOverviewView } from '../../../src/components/performance/overview';
-import { buildPerformanceChart } from '../../../src/components/performance/plot';
 
 const emptyOverview = (): PerformanceOverviewView => ({
-  series: [],
-  rows: [], summary: null,
+  summary: null,
   dimensionValues: { models: [], upstreams: [], operations: [], runtimeLocations: [], keyIds: [], userIds: [] },
   users: [],
   upstreams: [],

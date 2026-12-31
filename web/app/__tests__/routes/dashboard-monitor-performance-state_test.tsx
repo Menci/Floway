@@ -4,11 +4,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { dashboardFixedBucketFrames } from '../../src/components/monitoring/dashboard-time';
 import { buildPerformanceQuery, createPerformanceLoader, type PerformanceDataset } from '../../src/components/performance/data';
-import { parsePerformanceUrlState, type PerformanceDisplayRecord, type PerformanceOverviewView } from '../../src/components/performance/overview';
+import { parsePerformanceUrlState, type PerformanceDisplayRecord } from '../../src/components/performance/overview';
 import { i18n } from '../../src/i18n';
 import DashboardMonitorPerformance from '../../src/routes/dashboard-monitor-performance';
 import { useAuthStore } from '../../src/stores/auth-store';
 import { primeDefaultSession } from '../test-session';
+import type { HistogramBucket } from '@floway-dev/gateway-contracts';
 import { stubLocalStorage } from '@floway-dev/web-lib/testing';
 import { OutcomeToastProvider } from '@floway-dev/web-ui';
 import { renderInApp } from '@floway-dev/web-winui/testing';
@@ -41,23 +42,82 @@ const record = (group: string, values: Partial<PerformanceDisplayRecord> = {}): 
   ...values,
 });
 
-const overview: PerformanceOverviewView = {
-  series: [record('model-a'), record('model-b')],
+type TestFixture = {
+  summary?: PerformanceDisplayRecord | null;
+  rows: PerformanceDisplayRecord[];
+  models?: string[];
+  keyIds?: string[];
+  keys?: Array<{ id: string; name: string; createdAt: string }>;
+};
+
+const histogramForPercentiles = (p50: number | null, p95: number | null, p99: number | null): HistogramBucket[] => {
+  if (p50 === null || p95 === null || p99 === null) return [];
+  // 100 samples across 3 disjoint 1-unit buckets centered so percentileFromBuckets(0.5 / 0.95 / 0.99) hits p50 / p95 / p99.
+  return [
+    { lower: p50 - 0.5, upper: p50 + 0.5, count: 90 },
+    { lower: p95 - 0.5, upper: p95 + 0.5, count: 8 },
+    { lower: p99 - 0.5, upper: p99 + 0.5, count: 2 },
+  ];
+};
+
+const defaultFixture: TestFixture = {
   summary: record(''),
   rows: [
     record('model-a', { requests: 2, ttftMsP50: 100, ttftMsP95: 400, ttftMsP99: 450, tpotUsP50: 10_000, tpotUsP95: 50_000, tpotUsP99: 60_000 }),
     record('model-b', { requests: 9, ttftMsP50: 200, ttftMsP95: 300, ttftMsP99: 500 }),
   ],
-  dimensionValues: { models: ['model-a', 'model-b'], upstreams: [], operations: [], runtimeLocations: [], keyIds: [], userIds: [] },
-  users: [],
-  upstreams: [],
-  keys: [],
+  models: ['model-a', 'model-b'],
 };
 
-const renderPage = (search: string, data: PerformanceOverviewView | null = overview, dataset?: PerformanceDataset) => {
+const datasetFromFixture = (search: string, fixture: TestFixture): PerformanceDataset => {
+  const state = parsePerformanceUrlState(new URLSearchParams(search));
+  const request = buildPerformanceQuery(state, state.groupBy, loadedAt);
+  return {
+    request,
+    loadedAt,
+    snapshot: {
+      start: request.start,
+      end: request.end,
+      cursor: request.start,
+      reset: true,
+      globalSummary: fixture.summary ?? defaultFixture.summary!,
+      buckets: [{
+        start: bucket,
+        end: request.end,
+        bucket,
+        rows: fixture.rows.map(row => ({
+          group: row.group,
+          requests: row.requests,
+          errors: row.errors,
+          ttftSamples: row.ttftSamples,
+          tpotSamples: row.tpotSamples,
+          neutral: row.neutral,
+          ttft: histogramForPercentiles(row.ttftMsP50, row.ttftMsP95, row.ttftMsP99),
+          tpot: histogramForPercentiles(row.tpotUsP50, row.tpotUsP95, row.tpotUsP99),
+        })),
+        dimensionValues: {
+          models: fixture.models ?? defaultFixture.models!,
+          upstreams: [],
+          operations: [],
+          runtimeLocations: [],
+          keyIds: fixture.keyIds ?? [],
+          userIds: [],
+        },
+      }],
+      scope: { actorId: 1, ownedKeyIds: [], visibility: 'all' },
+      metadataVisibility: { complete: true, userIds: [], upstreamIds: [] },
+      users: [],
+      upstreams: [],
+      keys: fixture.keys ?? [],
+    },
+  };
+};
+
+const renderPage = (search: string, data: TestFixture | null = defaultFixture, explicitDataset?: PerformanceDataset) => {
   primeDefaultSession();
   const state = parsePerformanceUrlState(new URLSearchParams(search));
-  const performanceLoader = createPerformanceLoader(dataset);
+  const resolvedDataset = explicitDataset ?? (data === null ? null : datasetFromFixture(search, data));
+  const performanceLoader = createPerformanceLoader(resolvedDataset ?? undefined);
   const router = createMemoryRouter([{
     path: '/',
     Component: () => <OutcomeToastProvider><DashboardMonitorPerformance
@@ -65,8 +125,7 @@ const renderPage = (search: string, data: PerformanceOverviewView | null = overv
         currentUserId: '1',
         error: null,
         loadedAt,
-        overview: data,
-        dataset,
+        dataset: resolvedDataset,
         performanceLoader,
         regionAvailable: true,
         state,
@@ -226,7 +285,7 @@ describe('Performance table state', () => {
       });
     }));
     try {
-      renderPage('', overview, initial);
+      renderPage('', defaultFixture, initial);
       fireEvent.click(screen.getByRole('button', { name: 'Refresh performance' }));
       await waitFor(() => expect(finishChart).toBeTypeOf('function'));
       const tableName = i18n.t('monitoring.performance.groupBy.upstream');
@@ -246,7 +305,7 @@ describe('Performance table state', () => {
   });
 
   it.each(['ttft', 'tokPerSec'] as const)('updates both table metrics for every percentile with chart %s', async metric => {
-    const data = { ...overview, rows: [record('model-a')] };
+    const data: TestFixture = { ...defaultFixture, rows: [record('model-a')] };
     const fetch = vi.fn();
     vi.stubGlobal('fetch', fetch);
     renderPage(`m=${metric}`, data);
@@ -337,18 +396,13 @@ describe('Performance table state', () => {
   });
 
   it('orders API key filter options and breakdown table rows by key name', async () => {
-    const keyOverview: PerformanceOverviewView = {
-      ...overview,
-      series: [record('id-a'), record('id-b'), record('id-z')],
+    const keyOverview: TestFixture = {
       rows: [
         record('id-a', { requests: 5 }),
         record('id-b', { requests: 5 }),
         record('id-z', { requests: 5 }),
       ],
-      dimensionValues: {
-        ...overview.dimensionValues,
-        keyIds: ['id-a', 'id-b', 'id-z'],
-      },
+      keyIds: ['id-a', 'id-b', 'id-z'],
       keys: [
         { id: 'id-a', name: 'Zulu', createdAt: '' },
         { id: 'id-b', name: 'key-10', createdAt: '' },

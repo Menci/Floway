@@ -62,8 +62,6 @@ export interface PerformanceUrlState {
 }
 
 export interface PerformanceOverviewView {
-  series: PerformanceDisplayRecord[];
-  rows: PerformanceDisplayRecord[];
   summary: PerformanceDisplayRecord | null;
   dimensionValues: {
     models: string[];
