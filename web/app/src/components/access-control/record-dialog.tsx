@@ -1,7 +1,6 @@
 import type { SlotRenderFunction } from '@fluentui/react-components';
-import { lazy, Suspense, useCallback, useMemo, useState } from 'react';
-import type { ComponentProps } from 'react';
-import { z } from 'zod';
+import { lazy, startTransition, Suspense, useCallback, useMemo, useState, type ComponentProps } from 'react';
+import type { z } from 'zod';
 
 import { api, callApi } from '../../api/client';
 import type { AccessRecord } from '../../api/types';
@@ -21,9 +20,19 @@ import {
   type AccessValues,
 } from '@floway-dev/gateway-access-control';
 import { DialogShell, OutcomeMessageBar, useDiscardGuard, useOutcomeToasts } from '@floway-dev/web-ui';
-import { Button, DialogActions, DialogTitle, Field, type Label, Spinner, Tab, TabList } from '@floway-dev/web-winui';
+import { Button, DialogActions, DialogTitle, Field, type Label, Tab, TabList } from '@floway-dev/web-winui';
 
 const JsonEditor = lazy(() => import('@floway-dev/web-ui/json-editor'));
+const nullableScope = accessScopeSchema.nullable();
+
+const parseJsonScope = (text: string) => {
+  try {
+    return nullableScope.safeParse(JSON.parse(text));
+  } catch (error) {
+    if (error instanceof SyntaxError) return { success: false, error } as const;
+    throw error;
+  }
+};
 
 export function AccessRecordDialog({ data, principalData, records, initialPrincipal, initialScope, onOpenChange, onSaved, open, record, suggestedSortOrder = 0 }: {
   data: ScopeExpressionData;
@@ -47,8 +56,8 @@ export function AccessRecordDialog({ data, principalData, records, initialPrinci
         : principalData.groups[0] ? { kind: 'group' as const, id: principalData.groups[0].id } : null);
     return { principal, scope, scopeJson: JSON.stringify(scope, null, 2), values: record?.values ?? {} };
   });
-  const [scopeMode, setScopeMode] = useState<'visual' | 'json'>('visual');
-  const [jsonTabMounted, setJsonTabMounted] = useState(false);
+  const [mode, setMode] = useState<'initial' | 'visual' | 'json'>('initial');
+  const editingJson = mode === 'json';
   const [scopeError, setScopeError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -67,49 +76,36 @@ export function AccessRecordDialog({ data, principalData, records, initialPrinci
     setDraft(current => ({ ...current, scope: next, scopeJson: nextJson, values: filterScopeValues(next, current.values) }));
     setScopeError(null);
   };
-  const changeScopeJson = (nextJson: string) => {
-    try {
-      const parsed = accessScopeSchema.nullable().parse(JSON.parse(nextJson));
-      changeScope(parsed, nextJson);
-    } catch {
-      setDraft(current => ({ ...current, scopeJson: nextJson }));
-    }
+  const changeScopeJson = (scopeJson: string) => {
+    const result = parseJsonScope(scopeJson);
+    if (result.success) changeScope(result.data, scopeJson);
+    else setDraft(current => ({ ...current, scopeJson }));
   };
-  const commitJsonScope = (): { scope: AccessScope | null } | null => {
-    try {
-      const parsed = accessScopeSchema.nullable().parse(JSON.parse(scopeJson));
-      changeScope(parsed);
-      return { scope: parsed };
-    } catch (cause) {
-      if (cause instanceof SyntaxError) setScopeError(t('permissions.validation.invalidJson'));
-      else if (cause instanceof z.ZodError) setScopeError(formatScopeError(cause, t));
-      else throw cause;
-      return null;
+  const commitScope = () => {
+    const result = editingJson ? parseJsonScope(scopeJson) : nullableScope.safeParse(scope);
+    if (!result.success) {
+      setScopeError(result.error instanceof SyntaxError
+        ? t('permissions.validation.invalidJson')
+        : formatScopeError(result.error, t));
+      return undefined;
     }
+    if (editingJson) changeScope(result.data);
+    return result.data;
   };
-  const selectMode = (mode: 'visual' | 'json') => {
-    if (mode === 'visual' && scopeMode === 'json' && commitJsonScope() === null) return;
-    if (mode === 'json') {
-      setDraft(current => ({ ...current, scopeJson: JSON.stringify(current.scope, null, 2) }));
-      setJsonTabMounted(true);
-    }
-    setScopeMode(mode);
+  const selectMode = (next: 'visual' | 'json') => {
+    if (next === 'visual' && editingJson && commitScope() === undefined) return;
+    // Keep the visual editor and tab selection together while Monaco loads.
+    startTransition(() => setMode(next));
   };
 
   const save = async () => {
     if (saving || principal === null) return;
-    const parsed = scopeMode === 'json' ? commitJsonScope() : { scope };
-    if (parsed === null) return;
-    if (parsed.scope === null) {
+    const finalScope = commitScope();
+    if (finalScope === undefined) return;
+    if (finalScope === null) {
       setScopeError(t('permissions.validation.scopeRequired'));
       return;
     }
-    const checked = accessScopeSchema.safeParse(parsed.scope);
-    if (!checked.success) {
-      setScopeError(formatScopeError(checked.error, t));
-      return;
-    }
-    const finalScope = checked.data;
     const finalValues = filterScopeValues(finalScope, values);
     if (Object.keys(finalValues).length === 0) {
       setError(t('permissions.validation.emptyRecord'));
@@ -140,7 +136,7 @@ export function AccessRecordDialog({ data, principalData, records, initialPrinci
 
   const renderScopeHeader: SlotRenderFunction<ComponentProps<typeof Label>> = (Component, labelProps) => <div className="floway-scope-editor-header" data-scope-editor-header="">
     <Component {...labelProps} style={{ ...labelProps.style, paddingBlock: 0, margin: 0 }}>{t('permissions.fields.scope')}</Component>
-    <TabList aria-label={t('permissions.fields.scope')} onTabSelect={(_, tab) => selectMode(tab.value === 'json' ? 'json' : 'visual')} selectedValue={scopeMode} size="small">
+    <TabList aria-label={t('permissions.fields.scope')} onTabSelect={(_, tab) => selectMode(tab.value === 'json' ? 'json' : 'visual')} selectedValue={editingJson ? 'json' : 'visual'} size="small">
       <Tab disabled={saving} value="visual">{t('permissions.scope.visual')}</Tab>
       <Tab disabled={saving} value="json">{t('permissions.scope.json')}</Tab>
     </TabList>
@@ -163,12 +159,10 @@ export function AccessRecordDialog({ data, principalData, records, initialPrinci
     {administratorBypass && <OutcomeMessageBar intent="info">{t('permissions.administratorBypass')}</OutcomeMessageBar>}
 
     <Field className="min-w-0" label={{ children: renderScopeHeader }} validationMessage={scopeError ?? undefined} validationState={scopeError ? 'error' : 'none'}>
-      <div className="min-w-0" hidden={scopeMode !== 'visual'}><ScopeEditor className="!w-full" data={data} onChange={next => changeScope(next)} readOnly={saving} value={scope} /></div>
-      {jsonTabMounted && <div className="min-w-0" hidden={scopeMode !== 'json'}>
-        <Suspense fallback={<div className="flex h-[240px] min-w-0 items-center justify-center border border-solid border-fui-divider rounded"><Spinner label={t('common.loading')} /></div>}>
-          <JsonEditor active={scopeMode === 'json'} invalid={scopeError !== null} label={t('permissions.scope.json')} onChange={changeScopeJson} readOnly={saving} value={scopeJson} />
-        </Suspense>
-      </div>}
+      <Suspense fallback={null}>
+        <div className="min-w-0" hidden={editingJson}><ScopeEditor className="!w-full" data={data} onChange={next => changeScope(next)} readOnly={saving} value={scope} /></div>
+        {mode !== 'initial' && <JsonEditor active={editingJson} invalid={scopeError !== null} label={t('permissions.scope.json')} onChange={changeScopeJson} readOnly={saving} value={scopeJson} />}
+      </Suspense>
     </Field>
 
     {permissions.length > 0 && <PermissionFields
