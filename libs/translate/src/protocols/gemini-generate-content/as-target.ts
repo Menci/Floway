@@ -1,9 +1,8 @@
 import type { TargetProtocol } from '../../composition/index.ts';
 import type { RestoredAssistantTurn } from '../../composition/reading.ts';
-import { assignCallIds, type IRInputToolResultItemWithCallId, type MatchedCall, type PendingCall } from '../../composition/request/call-ids.ts';
-import { allocateToolNames, type ToolNameContext } from '../../composition/request/tool-names.ts';
+import type { IRInputToolResultItemWithCallId, MatchedCall, PendingCall } from '../../composition/request/call-ids.ts';
+import { prepareFlatToolTarget, type FlatToolTargetContext } from '../../composition/request/tool-names.ts';
 import type { IRInputRequestHeader, IRInputTurn } from '../../ir/input/types.ts';
-import { envelopeRootToolSchemas } from '../../shared/tool-schema-envelope.ts';
 import type { TranslateOptions } from '../../types.ts';
 import type { GeminiGenerateContentInputAssistantTurn } from './as-target/assistant-turn.ts';
 import { readGeminiGenerateContentErrorBody } from './as-target/error.ts';
@@ -12,9 +11,8 @@ import { geminiGenerateContentPayloadFromIR, type GeminiGenerateContentMatchedCa
 import type { TextValue } from '@floway-dev/json-shared';
 import type { GeminiGenerateContentPayload, GeminiGenerateContentStreamEvent } from '@floway-dev/protocols/gemini-generate-content';
 
-interface GenerateContentTargetContext extends ToolNameContext {
+interface GenerateContentTargetContext extends FlatToolTargetContext {
   readonly fallbackModel?: string;
-  readonly envelopedFunctionToolNames: ReadonlySet<string>;
 }
 
 interface RestoredGenerateContentCall extends PendingCall {
@@ -58,7 +56,7 @@ export const geminiGenerateContentTargetProtocol: TargetProtocol<
   ) => {
     const restoredCallCounts = new Map<RestoredAssistantTurn<GeminiGenerateContentInputAssistantTurn<TextValue>>, number>();
     const matched = new Map<IRInputToolResultItemWithCallId, MatchedCall<RestoredGenerateContentCall>>();
-    const assigned = assignCallIds(turns, piece => {
+    const prepared = prepareFlatToolTarget(request, turns, piece => {
       const calls = restoredCallsOf(piece);
       restoredCallCounts.set(piece, calls.length);
       return calls;
@@ -67,14 +65,12 @@ export const geminiGenerateContentTargetProtocol: TargetProtocol<
         matched.set(result, match);
       },
     });
-    const flattened = allocateToolNames(request, assigned);
-    const enveloped = envelopeRootToolSchemas(flattened.request, flattened.turns);
     // Call positions stay invariant across `assignCallIds`, `allocateToolNames`,
     // and `envelopeRootToolSchemas`, so indexing non-restored calls by
     // `match.order` binds every `tool_result` to its allocated wire name.
     const assistantWireNameByOrder: (string | undefined)[] = [];
     let order = 0;
-    for (const piece of enveloped.turns) {
+    for (const piece of prepared.turns) {
       if (piece.kind === 'restored') {
         order += restoredCallCounts.get(piece)!;
       } else if (piece.kind === 'assistant') {
@@ -92,17 +88,16 @@ export const geminiGenerateContentTargetProtocol: TargetProtocol<
         : { name: assistantWireNameByOrder[match.order]!, wireId: match.callId, order: match.order });
     }
     const payload = geminiGenerateContentPayloadFromIR(
-      enveloped.request,
-      enveloped.turns,
+      prepared.request,
+      prepared.turns,
       matchedToolResults,
       options.geminiGenerateContentMissingThoughtSignature,
     );
     return {
       payload,
       context: {
-        ...flattened.context,
+        ...prepared.context,
         ...(options.fallbackModel === undefined ? {} : { fallbackModel: options.fallbackModel }),
-        envelopedFunctionToolNames: enveloped.names,
       },
     };
   },

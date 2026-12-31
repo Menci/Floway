@@ -60,3 +60,28 @@ export const resolveReading = async <AssistantTurn, Resolved>(
   }
   return turns;
 };
+
+/**
+ * Groups conversation items into contiguous client and assistant runs.
+ * When `mergeAdjacentAssistant` is false (Chat Completions), each assistant item
+ * forms its own single-item assistant turn while consecutive client items still coalesce.
+ */
+export const partitionConversationTurns = <Item, Assistant extends Item = Item>(
+  items: readonly Item[],
+  isAssistant: ((item: Item) => item is Assistant) | ((item: Item) => boolean),
+  mergeAdjacentAssistant = true,
+): Array<{ role: 'assistant'; items: Assistant[] } | { role: 'client'; items: Exclude<Item, Assistant>[] }> => {
+  const turns: Array<{ role: 'assistant' | 'client'; items: Item[] }> = [];
+  for (const item of items) {
+    if (isAssistant(item)) {
+      const previous = turns.at(-1);
+      if (mergeAdjacentAssistant && previous?.role === 'assistant') previous.items.push(item);
+      else turns.push({ role: 'assistant', items: [item] });
+      continue;
+    }
+    const previous = turns.at(-1);
+    if (previous?.role === 'client') previous.items.push(item);
+    else turns.push({ role: 'client', items: [item] });
+  }
+  return turns as Array<{ role: 'assistant'; items: Assistant[] } | { role: 'client'; items: Exclude<Item, Assistant>[] }>;
+};

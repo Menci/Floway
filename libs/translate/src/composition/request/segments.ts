@@ -38,3 +38,16 @@ export const segmentTurns = <Turn>(turns: readonly (IRInputTurnWithCallIds | Res
   flush();
   return segments;
 };
+
+export const forEachConversationSegment = <Turn>(
+  turns: readonly (IRInputTurnWithCallIds | RestoredAssistantTurn<Turn>)[],
+  handlers: {
+    readonly onRestored: (turn: Turn) => void;
+    readonly onIR: (turns: readonly IRInputTurnWithCallIds[], leading: boolean) => void;
+  },
+): void => {
+  for (const piece of segmentTurns(turns)) {
+    if (piece.kind === 'restored') handlers.onRestored(piece.turn);
+    else handlers.onIR(piece.turns, piece.leading);
+  }
+};

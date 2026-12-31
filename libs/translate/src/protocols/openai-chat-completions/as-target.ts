@@ -1,14 +1,14 @@
 import type { TargetProtocol } from '../../composition/index.ts';
 import type { RestoredAssistantTurn } from '../../composition/reading.ts';
-import { assignCallIds, type IRInputToolResultItemWithCallId, type PendingCall } from '../../composition/request/call-ids.ts';
-import { allocateToolNames, type ToolNameContext } from '../../composition/request/tool-names.ts';
+import type { IRInputToolResultItemWithCallId, PendingCall } from '../../composition/request/call-ids.ts';
+import { forEachConversationSegment } from '../../composition/request/segments.ts';
+import { prepareFlatToolTarget, type FlatToolTargetContext } from '../../composition/request/tool-names.ts';
 import type { InputAssistantTurnFor } from '../../round-trip/input-assistant-turn.ts';
-import { envelopeRootToolSchemas } from '../../shared/tool-schema-envelope.ts';
 import { readOpenAIChatCompletionsErrorBody } from './as-target/error.ts';
 import { readOpenAIChatCompletionsEvents } from './as-target/events.ts';
-import { openaiChatCompletionsPayloadFromSegments } from './as-target/segmented-request.ts';
+import { openaiChatCompletionsConversationFromIR, openaiChatCompletionsHeaderFromIR } from './as-target/input-from.ts';
 import type { TextValue } from '@floway-dev/json-shared';
-import type { OpenAIChatCompletionsPayloadEx, OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
+import type { OpenAIChatCompletionsMessageEx, OpenAIChatCompletionsPayloadEx, OpenAIChatCompletionsStreamEventEx } from '@floway-dev/protocols/openai-chat-completions';
 
 type ChatRestoredAssistantTurn = InputAssistantTurnFor<'openaiChatCompletions', TextValue>;
 
@@ -56,7 +56,7 @@ const callsOf = (piece: RestoredAssistantTurn<ChatRestoredAssistantTurn>): reado
 };
 
 export const openaiChatCompletionsTargetProtocol: TargetProtocol<
-  'openaiChatCompletions', OpenAIChatCompletionsPayloadEx<TextValue>, OpenAIChatCompletionsStreamEventEx, OpenAIChatCompletionsTargetContext
+  'openaiChatCompletions', OpenAIChatCompletionsPayloadEx<TextValue>, OpenAIChatCompletionsStreamEventEx, Pick<FlatToolTargetContext, 'originalToolNames' | 'envelopedFunctionToolNames'>
 > = {
   name: 'openaiChatCompletions',
   unspillLazy: { nonCanonicalDataUrls: 'audio' },
@@ -64,23 +64,23 @@ export const openaiChatCompletionsTargetProtocol: TargetProtocol<
   // declaration and call is stated under the flat spelling it computes.
   write: (request, turns, options) => {
     const legacyResults = new Map<IRInputToolResultItemWithCallId, string>();
-    const assigned = assignCallIds(turns, callsOf, {
+    const prepared = prepareFlatToolTarget(request, turns, callsOf, {
       onMatch: (result, match) => {
         if (match.restored?.legacy) legacyResults.set(result, match.name);
       },
     });
-    const flattened = allocateToolNames(request, assigned);
-    const enveloped = envelopeRootToolSchemas(flattened.request, flattened.turns);
+    const messages: OpenAIChatCompletionsMessageEx<TextValue>[] = [];
+    forEachConversationSegment(prepared.turns, {
+      onRestored: turn => { messages.push(turn); },
+      onIR: irTurns => {
+        messages.push(...openaiChatCompletionsConversationFromIR(irTurns, legacyResults, options.openaiChatCompletionsToolResultMedia));
+      },
+    });
     return {
-      payload: openaiChatCompletionsPayloadFromSegments(
-        enveloped.request,
-        enveloped.turns,
-        legacyResults,
-        options,
-      ),
+      payload: { ...openaiChatCompletionsHeaderFromIR(prepared.request, options.budgetToEffortThresholds), messages },
       context: {
-        originalToolNames: flattened.context.originalToolNames,
-        envelopedFunctionToolNames: enveloped.names,
+        originalToolNames: prepared.context.originalToolNames,
+        envelopedFunctionToolNames: prepared.context.envelopedFunctionToolNames,
       },
     };
   },
@@ -88,7 +88,3 @@ export const openaiChatCompletionsTargetProtocol: TargetProtocol<
     readOpenAIChatCompletionsEvents(frames, { ...context, roundTrip: roundTripReader }),
   readError: readOpenAIChatCompletionsErrorBody,
 };
-
-interface OpenAIChatCompletionsTargetContext extends Pick<ToolNameContext, 'originalToolNames'> {
-  readonly envelopedFunctionToolNames: ReadonlySet<string>;
-}

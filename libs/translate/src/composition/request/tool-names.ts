@@ -1,13 +1,43 @@
-import type { IRInputCustomToolCallItem, IRInputFunctionCallItem, IRInputRequestHeader, IRInputTool, IRInputToolChoice, IRInputToolSelector } from '../../ir/input/types.ts';
+import type { IRInputCustomToolCallItem, IRInputFunctionCallItem, IRInputRequestHeader, IRInputTool, IRInputToolChoice, IRInputToolSelector, IRInputTurn } from '../../ir/input/types.ts';
 import { TranslateInputException } from '../../shared/input-error.ts';
+import { envelopeRootToolSchemas } from '../../shared/tool-schema-envelope.ts';
 import type { RestoredAssistantTurn } from '../reading.ts';
-import type { IRInputTurnWithCallIds } from './call-ids.ts';
+import { assignCallIds, type AssignCallIdsOptions, type IRInputTurnWithCallIds, type PendingCall } from './call-ids.ts';
 
 /** Records allocated custom-call names and their original identities for the target event reader. */
 export interface ToolNameContext {
   readonly customToolNames: ReadonlySet<string>;
   readonly originalToolNames: ReadonlyMap<string, Pick<IRInputToolSelector, 'namespace' | 'name'>>;
 }
+
+export interface FlatToolTargetContext extends ToolNameContext {
+  readonly envelopedFunctionToolNames: ReadonlySet<string>;
+}
+
+/**
+ * Shared flat-tool target request preparation: assigns missing call IDs, flattens
+ * grouped/colliding callable names, and envelopes root combinator schemas while
+ * keeping the reader's restoration context synchronized with the wire request.
+ */
+export const prepareFlatToolTarget = <Restored, Call extends PendingCall = PendingCall>(
+  request: IRInputRequestHeader,
+  turns: readonly (IRInputTurn | RestoredAssistantTurn<Restored>)[],
+  restoredCalls: (piece: RestoredAssistantTurn<Restored>) => readonly Call[],
+  options?: AssignCallIdsOptions<Call>,
+): {
+  readonly request: IRInputRequestHeader;
+  readonly turns: readonly (IRInputTurnWithCallIds | RestoredAssistantTurn<Restored>)[];
+  readonly context: FlatToolTargetContext;
+} => {
+  const assigned = assignCallIds(turns, restoredCalls, options);
+  const flattened = allocateToolNames(request, assigned);
+  const enveloped = envelopeRootToolSchemas(flattened.request, flattened.turns);
+  return {
+    request: enveloped.request,
+    turns: enveloped.turns,
+    context: { ...flattened.context, envelopedFunctionToolNames: enveloped.names },
+  };
+};
 
 const customNamesOf = (request: IRInputRequestHeader): ReadonlySet<string> =>
   new Set((request.tools ?? [])

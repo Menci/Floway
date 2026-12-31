@@ -1,9 +1,10 @@
 import type { TargetProtocol } from '../../composition/index.ts';
 import type { RestoredAssistantTurn } from '../../composition/reading.ts';
 import { assignCallIds, type PendingCall } from '../../composition/request/call-ids.ts';
+import { forEachConversationSegment } from '../../composition/request/segments.ts';
 import { readOpenAIResponsesErrorBody } from './as-target/error.ts';
 import { readOpenAIResponsesEvents } from './as-target/events.ts';
-import { openaiResponsesPayloadFromSegments } from './as-target/segmented-request.ts';
+import { openaiResponsesConversationFromIR, openaiResponsesHeaderFromIR } from './as-target/input-from.ts';
 import type { TextValue } from '@floway-dev/json-shared';
 import type { CanonicalOpenAIResponsesPayload, CanonicalOpenAIResponsesInputItem, OpenAIResponsesStreamEventEx } from '@floway-dev/protocols/openai-responses';
 
@@ -23,14 +24,27 @@ export const openaiResponsesTargetProtocol: TargetProtocol<
   'openaiResponses', CanonicalOpenAIResponsesPayload<TextValue>, OpenAIResponsesStreamEventEx
 > = {
   name: 'openaiResponses',
-  write: (request, turns, options) => ({
-    payload: openaiResponsesPayloadFromSegments(
-      request,
-      assignCallIds(turns, callsOf, { maxGeneratedCallIdLength: RESPONSES_MAX_CALL_ID_LENGTH }),
-      options.budgetToEffortThresholds,
-    ),
-    context: undefined,
-  }),
+  write: (request, turns, options) => {
+    const assigned = assignCallIds(turns, callsOf, { maxGeneratedCallIdLength: RESPONSES_MAX_CALL_ID_LENGTH });
+    const input: CanonicalOpenAIResponsesInputItem<TextValue>[] = [];
+    let instructions: TextValue | undefined;
+    forEachConversationSegment(assigned, {
+      onRestored: turn => { input.push(...turn); },
+      onIR: (irTurns, leading) => {
+        const segment = openaiResponsesConversationFromIR(irTurns, leading);
+        if (segment.instructions != null) instructions = segment.instructions;
+        input.push(...segment.input);
+      },
+    });
+    return {
+      payload: {
+        ...openaiResponsesHeaderFromIR(request, options.budgetToEffortThresholds),
+        input,
+        ...(instructions === undefined ? {} : { instructions }),
+      },
+      context: undefined,
+    };
+  },
   readEvents: (frames, _context, roundTripReader) => readOpenAIResponsesEvents(frames, { roundTrip: roundTripReader }),
   readError: readOpenAIResponsesErrorBody,
 };

@@ -1,3 +1,4 @@
+import { partitionConversationTurns } from '../../../composition/reading.ts';
 import type { TextValue } from '@floway-dev/json-shared';
 import {
   geminiGenerateContentPartKind,
@@ -25,13 +26,10 @@ export const isGeminiFunctionResponseContent = (content: GeminiGenerateContentCo
   return sawFunctionResponse;
 };
 
-export const partitionGeminiGenerateContentTurns = (contents: readonly GeminiGenerateContentContent<TextValue>[]): GeminiGenerateContentConversationTurn[] => {
-  const turns: GeminiGenerateContentConversationTurn[] = [];
-  for (const content of contents) {
-    const role = content.role === 'model' && !isGeminiFunctionResponseContent(content) ? 'assistant' : 'client';
-    const previous = turns.at(-1);
-    if (previous?.role === role) previous.items.push(content);
-    else turns.push({ role, items: [content] });
-  }
-  return turns;
-};
+export const partitionGeminiGenerateContentTurns = (
+  contents: readonly GeminiGenerateContentContent<TextValue>[],
+): GeminiGenerateContentConversationTurn[] =>
+  partitionConversationTurns(
+    contents,
+    content => content.role === 'model' && !isGeminiFunctionResponseContent(content),
+  );
