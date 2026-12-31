@@ -96,6 +96,6 @@ export const buildSourceEventsFor = <
   // the same writing step the composed trip does.
   return (async function* () {
     const { context } = target.write(reading.request, await resolveReadingTurns(source, target, reading, options), options);
-    yield* source.writeEvents(payload, target.readEvents(frames, context, coordinator.reader), coordinator.writer);
+    yield* source.writeEvents(payload, target.readEvents(frames, context, coordinator.reader), coordinator.writer, options);
   })();
 };

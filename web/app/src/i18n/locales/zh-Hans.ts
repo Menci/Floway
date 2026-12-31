@@ -2485,6 +2485,32 @@ const zhHansCN = {
           auto: '自动',
           rulesHint: '每条规则从上到下完整匹配可见的模型 ID（支持精确 ID 或正则）。首个命中的模型会发给 Codex；若无匹配项，则由 Codex 自动选择。',
         },
+        openaiChatCompletionsReasoning: {
+          title: 'OpenAI Chat Completions 思考格式',
+          description: '控制返回给客户端的思考文本与多轮密文字段格式',
+          custom: '自定义',
+          presets: {
+            openrouter: 'OpenRouter / Cline',
+            deepseek: 'DeepSeek / Cherry Studio',
+            copilot: 'GitHub Copilot',
+            plain: '仅纯文本',
+          },
+          textField: {
+            title: '思考文本字段名',
+            description: '返回给客户端的思考文本字段名',
+          },
+          roundTripSidecar: {
+            title: '多轮思考密文与签名字段',
+            description: '多轮对话中携带加密思考状态与签名的字段格式',
+            options: {
+              off: '不输出',
+            },
+          },
+          normalizeSameProtocol: {
+            title: '规范化同协议思考字段',
+            description: '对同协议直通的上游响应，也按上方字段格式统一改写',
+          },
+        },
         protocols: {
           openaiResponses: 'OpenAI Responses',
           openaiChatCompletions: 'OpenAI Chat Completions',

@@ -34,6 +34,7 @@ import {
   TEST_SERVER_SECRET,
   withUpstreamRegistrations,
 } from '../../../common/test-fixtures.ts';
+import { resolveClientSettings } from '@floway-dev/gateway-contracts';
 import { decodeHex } from '@floway-dev/json-shared';
 import {
   compile,
@@ -507,10 +508,18 @@ describe('chat/common domain libraries', () => {
     });
   });
 
-  it('buildChatTranslateOptions resolves anthropicMessagesFallbackMaxTokens and forwards protocol translation options', () => {
+  it('buildChatTranslateOptions resolves anthropicMessagesFallbackMaxTokens and forwards protocol and client translation options', () => {
     const scope = {
       services: {
-        auth: { apiKey: { serverSecret: TEST_SERVER_SECRET } },
+        auth: {
+          apiKey: { serverSecret: TEST_SERVER_SECRET },
+          clientSettings: resolveClientSettings({
+            user: {
+              openaiChatCompletionsReasoningTextField: 'reasoning_content',
+              openaiChatCompletionsRoundTripSidecar: 'thinking_blocks',
+            },
+          }),
+        },
         fileStore: undefined,
       },
     } as unknown as StageScope<GatewayServices>;
@@ -528,6 +537,8 @@ describe('chat/common domain libraries', () => {
     expect(autoWithLimit.fallbackMaxOutputTokens).toBe(64000);
     expect(autoWithLimit.openaiChatCompletionsToolResultMedia).toBe('inline');
     expect(autoWithLimit.geminiGenerateContentMissingThoughtSignature).toBe('omit');
+    expect(autoWithLimit.openaiChatCompletionsReasoningTextField).toBe('reasoning_content');
+    expect(autoWithLimit.openaiChatCompletionsRoundTripSidecar).toBe('thinking_blocks');
 
     const autoWithoutLimit = buildChatTranslateOptions(
       makeTestUpstreamModel({ id: 'claude-sonnet', limits: {} }),

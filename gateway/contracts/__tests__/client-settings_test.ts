@@ -48,6 +48,18 @@ describe('client settings resolution', () => {
       value: [],
       source: 'default',
     });
+    expect(resolved.openaiChatCompletionsReasoningTextField).toEqual({
+      value: 'reasoning_text',
+      source: 'default',
+    });
+    expect(resolved.openaiChatCompletionsRoundTripSidecar).toEqual({
+      value: 'reasoning_details',
+      source: 'default',
+    });
+    expect(resolved.openaiChatCompletionsNormalizeSameProtocolReasoning).toEqual({
+      value: false,
+      source: 'default',
+    });
     expect(resolved.earlyStreamResponse.mode).toBe('all');
     if (resolved.earlyStreamResponse.mode === 'all') {
       expect(resolved.earlyStreamResponse.value).toBe(false);
@@ -136,6 +148,9 @@ describe('client settings resolution', () => {
         anthropicMessagesCacheTtl: '1h',
         anthropicMessagesSafeguardsModels: ['claude-haiku-.*', 'decision-guard'],
         codexAutoApprovalModels: ['gpt-.*-luna', 'codex-auto-review'],
+        openaiChatCompletionsReasoningTextField: 'reasoning_content',
+        openaiChatCompletionsRoundTripSidecar: 'reasoning_opaque',
+        openaiChatCompletionsNormalizeSameProtocolReasoning: true,
       },
       user: {
         openaiResponsesRetentionSeconds: 0,
@@ -143,12 +158,15 @@ describe('client settings resolution', () => {
         anthropicMessagesCacheTtl: 'off',
         anthropicMessagesSafeguardsModels: ['decision-guard'],
         codexAutoApprovalModels: [],
+        openaiChatCompletionsRoundTripSidecar: 'thinking_blocks',
       },
       key: {
         streamItemSerialization: 'always',
         openaiResponsesPingKeepAlive: false,
         anthropicMessagesCacheTtl: '5m',
         anthropicMessagesSafeguardsModels: [],
+        openaiChatCompletionsReasoningTextField: 'reasoning',
+        openaiChatCompletionsNormalizeSameProtocolReasoning: false,
       },
     });
     expect(resolved.randomizeUpstreams).toEqual({ value: true, source: 'global' });
@@ -158,6 +176,9 @@ describe('client settings resolution', () => {
     expect(resolved.anthropicMessagesCacheTtl).toEqual({ value: '5m', source: 'key' });
     expect(resolved.anthropicMessagesSafeguardsModels).toEqual({ value: [], source: 'key' });
     expect(resolved.codexAutoApprovalModels).toEqual({ value: [], source: 'user' });
+    expect(resolved.openaiChatCompletionsReasoningTextField).toEqual({ value: 'reasoning', source: 'key' });
+    expect(resolved.openaiChatCompletionsRoundTripSidecar).toEqual({ value: 'thinking_blocks', source: 'user' });
+    expect(resolved.openaiChatCompletionsNormalizeSameProtocolReasoning).toEqual({ value: false, source: 'key' });
   });
 });
 
@@ -217,6 +238,18 @@ describe('client settings parsing and serialization', () => {
     expect(() => parseClientSettingsOverrides({ streamItemSerialization: 'never' })).toThrow(TypeError);
     expect(() => parseClientSettingsOverrides({ openaiResponsesPingKeepAlive: 'yes' })).toThrow(TypeError);
     expect(() => parseClientSettingsOverrides({ anthropicMessagesCacheTtl: '30m' })).toThrow(TypeError);
+    expect(() => parseClientSettingsOverrides({ openaiChatCompletionsReasoningTextField: 'thinking' })).toThrow(TypeError);
+    expect(() => parseClientSettingsOverrides({ openaiChatCompletionsRoundTripSidecar: 'none' })).toThrow(TypeError);
+    expect(() => parseClientSettingsOverrides({ openaiChatCompletionsNormalizeSameProtocolReasoning: 'yes' })).toThrow(TypeError);
+    const chatReasoningOverrides = {
+      openaiChatCompletionsReasoningTextField: 'reasoning_content' as const,
+      openaiChatCompletionsRoundTripSidecar: 'thinking_blocks' as const,
+      openaiChatCompletionsNormalizeSameProtocolReasoning: true,
+    };
+    expect(parseClientSettingsOverrides(chatReasoningOverrides)).toEqual(chatReasoningOverrides);
+    const serializedChatReasoning = serializeClientSettingsOverrides(chatReasoningOverrides);
+    expect(serializedChatReasoning).not.toBeNull();
+    expect(parseStoredClientSettingsOverrides(serializedChatReasoning!, 'key chat')).toEqual(chatReasoningOverrides);
     expect(() => parseClientSettingsOverrides({ codexAutoApprovalModels: 'codex-auto-review' })).toThrow(TypeError);
     for (const invalid of ['[', '', '   ', 'a)|(?:b']) {
       expect(isValidModelPattern(invalid)).toBe(false);

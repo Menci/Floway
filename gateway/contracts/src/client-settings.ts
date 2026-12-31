@@ -32,6 +32,37 @@ export type AnthropicMessagesCacheTtl = (typeof ANTHROPIC_MESSAGES_CACHE_TTL_VAL
 const isAnthropicMessagesCacheTtl = (value: unknown): value is AnthropicMessagesCacheTtl =>
   typeof value === 'string' && (ANTHROPIC_MESSAGES_CACHE_TTL_VALUES as readonly string[]).includes(value);
 
+export const OPENAI_CHAT_COMPLETIONS_REASONING_TEXT_FIELD_VALUES = [
+  'reasoning_text',
+  'reasoning_content',
+  'reasoning',
+] as const;
+
+export type OpenAIChatCompletionsReasoningTextField =
+  (typeof OPENAI_CHAT_COMPLETIONS_REASONING_TEXT_FIELD_VALUES)[number];
+
+const isOpenAIChatCompletionsReasoningTextField = (
+  value: unknown,
+): value is OpenAIChatCompletionsReasoningTextField =>
+  typeof value === 'string'
+  && (OPENAI_CHAT_COMPLETIONS_REASONING_TEXT_FIELD_VALUES as readonly string[]).includes(value);
+
+export const OPENAI_CHAT_COMPLETIONS_ROUND_TRIP_SIDECAR_VALUES = [
+  'reasoning_details',
+  'reasoning_opaque',
+  'thinking_blocks',
+  'off',
+] as const;
+
+export type OpenAIChatCompletionsRoundTripSidecar =
+  (typeof OPENAI_CHAT_COMPLETIONS_ROUND_TRIP_SIDECAR_VALUES)[number];
+
+const isOpenAIChatCompletionsRoundTripSidecar = (
+  value: unknown,
+): value is OpenAIChatCompletionsRoundTripSidecar =>
+  typeof value === 'string'
+  && (OPENAI_CHAT_COMPLETIONS_ROUND_TRIP_SIDECAR_VALUES as readonly string[]).includes(value);
+
 export const OPENAI_RESPONSES_RETENTION_STEP_SECONDS = 86_400;
 export const OPENAI_RESPONSES_RETENTION_MIN_SECONDS = OPENAI_RESPONSES_RETENTION_STEP_SECONDS;
 export const OPENAI_RESPONSES_RETENTION_MAX_SECONDS = 10 * 365 * OPENAI_RESPONSES_RETENTION_STEP_SECONDS;
@@ -132,6 +163,9 @@ export interface ClientSettingsOverrides {
   readonly anthropicMessagesCacheTtl?: AnthropicMessagesCacheTtl;
   readonly anthropicMessagesSafeguardsModels?: readonly string[];
   readonly codexAutoApprovalModels?: readonly string[];
+  readonly openaiChatCompletionsReasoningTextField?: OpenAIChatCompletionsReasoningTextField;
+  readonly openaiChatCompletionsRoundTripSidecar?: OpenAIChatCompletionsRoundTripSidecar;
+  readonly openaiChatCompletionsNormalizeSameProtocolReasoning?: boolean;
 }
 
 const DEFAULT_CLIENT_SETTINGS = {
@@ -143,6 +177,9 @@ const DEFAULT_CLIENT_SETTINGS = {
   anthropicMessagesCacheTtl: 'off',
   anthropicMessagesSafeguardsModels: [] as readonly string[],
   codexAutoApprovalModels: [] as readonly string[],
+  openaiChatCompletionsReasoningTextField: 'reasoning_text',
+  openaiChatCompletionsRoundTripSidecar: 'reasoning_details',
+  openaiChatCompletionsNormalizeSameProtocolReasoning: false,
 } as const;
 
 export interface ResolvedClientSettings {
@@ -154,6 +191,9 @@ export interface ResolvedClientSettings {
   readonly anthropicMessagesCacheTtl: ResolvedSettingValue<AnthropicMessagesCacheTtl>;
   readonly anthropicMessagesSafeguardsModels: ResolvedSettingValue<readonly string[]>;
   readonly codexAutoApprovalModels: ResolvedSettingValue<readonly string[]>;
+  readonly openaiChatCompletionsReasoningTextField: ResolvedSettingValue<OpenAIChatCompletionsReasoningTextField>;
+  readonly openaiChatCompletionsRoundTripSidecar: ResolvedSettingValue<OpenAIChatCompletionsRoundTripSidecar>;
+  readonly openaiChatCompletionsNormalizeSameProtocolReasoning: ResolvedSettingValue<boolean>;
 }
 
 export interface ClientSettingsLayers {
@@ -263,6 +303,15 @@ export const normalizeClientSettingsOverrides = (
       : {}),
     ...(overrides.codexAutoApprovalModels !== undefined
       ? { codexAutoApprovalModels: [...overrides.codexAutoApprovalModels] }
+      : {}),
+    ...(overrides.openaiChatCompletionsReasoningTextField !== undefined
+      ? { openaiChatCompletionsReasoningTextField: overrides.openaiChatCompletionsReasoningTextField }
+      : {}),
+    ...(overrides.openaiChatCompletionsRoundTripSidecar !== undefined
+      ? { openaiChatCompletionsRoundTripSidecar: overrides.openaiChatCompletionsRoundTripSidecar }
+      : {}),
+    ...(overrides.openaiChatCompletionsNormalizeSameProtocolReasoning !== undefined
+      ? { openaiChatCompletionsNormalizeSameProtocolReasoning: overrides.openaiChatCompletionsNormalizeSameProtocolReasoning }
       : {}),
   };
 };
@@ -376,6 +425,31 @@ export const parseClientSettingsOverrides = (value: unknown): ClientSettingsOver
   const codexAutoApprovalModels = value.codexAutoApprovalModels === undefined
     ? undefined
     : parseModelPatternList(value.codexAutoApprovalModels, 'codexAutoApprovalModels');
+  let openaiChatCompletionsReasoningTextField: OpenAIChatCompletionsReasoningTextField | undefined;
+  if (value.openaiChatCompletionsReasoningTextField !== undefined) {
+    if (!isOpenAIChatCompletionsReasoningTextField(value.openaiChatCompletionsReasoningTextField)) {
+      throw new TypeError(
+        `clientSettings.openaiChatCompletionsReasoningTextField must be one of ${OPENAI_CHAT_COMPLETIONS_REASONING_TEXT_FIELD_VALUES.join(', ')}`,
+      );
+    }
+    openaiChatCompletionsReasoningTextField = value.openaiChatCompletionsReasoningTextField;
+  }
+  let openaiChatCompletionsRoundTripSidecar: OpenAIChatCompletionsRoundTripSidecar | undefined;
+  if (value.openaiChatCompletionsRoundTripSidecar !== undefined) {
+    if (!isOpenAIChatCompletionsRoundTripSidecar(value.openaiChatCompletionsRoundTripSidecar)) {
+      throw new TypeError(
+        `clientSettings.openaiChatCompletionsRoundTripSidecar must be one of ${OPENAI_CHAT_COMPLETIONS_ROUND_TRIP_SIDECAR_VALUES.join(', ')}`,
+      );
+    }
+    openaiChatCompletionsRoundTripSidecar = value.openaiChatCompletionsRoundTripSidecar;
+  }
+  let openaiChatCompletionsNormalizeSameProtocolReasoning: boolean | undefined;
+  if (value.openaiChatCompletionsNormalizeSameProtocolReasoning !== undefined) {
+    if (typeof value.openaiChatCompletionsNormalizeSameProtocolReasoning !== 'boolean') {
+      throw new TypeError('clientSettings.openaiChatCompletionsNormalizeSameProtocolReasoning must be a boolean');
+    }
+    openaiChatCompletionsNormalizeSameProtocolReasoning = value.openaiChatCompletionsNormalizeSameProtocolReasoning;
+  }
   return {
     ...(randomizeUpstreams !== undefined ? { randomizeUpstreams } : {}),
     ...(openaiResponsesRetentionSeconds !== undefined ? { openaiResponsesRetentionSeconds } : {}),
@@ -385,6 +459,15 @@ export const parseClientSettingsOverrides = (value: unknown): ClientSettingsOver
     ...(anthropicMessagesCacheTtl !== undefined ? { anthropicMessagesCacheTtl } : {}),
     ...(anthropicMessagesSafeguardsModels !== undefined ? { anthropicMessagesSafeguardsModels } : {}),
     ...(codexAutoApprovalModels !== undefined ? { codexAutoApprovalModels } : {}),
+    ...(openaiChatCompletionsReasoningTextField !== undefined
+      ? { openaiChatCompletionsReasoningTextField }
+      : {}),
+    ...(openaiChatCompletionsRoundTripSidecar !== undefined
+      ? { openaiChatCompletionsRoundTripSidecar }
+      : {}),
+    ...(openaiChatCompletionsNormalizeSameProtocolReasoning !== undefined
+      ? { openaiChatCompletionsNormalizeSameProtocolReasoning }
+      : {}),
   };
 };
 
@@ -471,6 +554,30 @@ export const resolveClientSettings = (layers: ClientSettingsLayers): ResolvedCli
       { scope: 'global', override: layers.global?.codexAutoApprovalModels },
       { scope: 'user', override: layers.user?.codexAutoApprovalModels },
       { scope: 'key', override: layers.key?.codexAutoApprovalModels },
+    ],
+  ),
+  openaiChatCompletionsReasoningTextField: resolveScalarOverridable(
+    DEFAULT_CLIENT_SETTINGS.openaiChatCompletionsReasoningTextField,
+    [
+      { scope: 'global', override: layers.global?.openaiChatCompletionsReasoningTextField },
+      { scope: 'user', override: layers.user?.openaiChatCompletionsReasoningTextField },
+      { scope: 'key', override: layers.key?.openaiChatCompletionsReasoningTextField },
+    ],
+  ),
+  openaiChatCompletionsRoundTripSidecar: resolveScalarOverridable(
+    DEFAULT_CLIENT_SETTINGS.openaiChatCompletionsRoundTripSidecar,
+    [
+      { scope: 'global', override: layers.global?.openaiChatCompletionsRoundTripSidecar },
+      { scope: 'user', override: layers.user?.openaiChatCompletionsRoundTripSidecar },
+      { scope: 'key', override: layers.key?.openaiChatCompletionsRoundTripSidecar },
+    ],
+  ),
+  openaiChatCompletionsNormalizeSameProtocolReasoning: resolveScalarOverridable(
+    DEFAULT_CLIENT_SETTINGS.openaiChatCompletionsNormalizeSameProtocolReasoning,
+    [
+      { scope: 'global', override: layers.global?.openaiChatCompletionsNormalizeSameProtocolReasoning },
+      { scope: 'user', override: layers.user?.openaiChatCompletionsNormalizeSameProtocolReasoning },
+      { scope: 'key', override: layers.key?.openaiChatCompletionsNormalizeSameProtocolReasoning },
     ],
   ),
 });

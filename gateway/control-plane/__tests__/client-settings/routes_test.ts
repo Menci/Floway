@@ -25,6 +25,9 @@ test('admin writes global client settings and non-admin reads global alongside o
       openaiResponsesPingKeepAlive: true,
       anthropicMessagesSafeguardsModels: ['decision-guard', 'claude-haiku-.*'],
       codexAutoApprovalModels: ['gpt-.*-luna', 'codex-auto-review'],
+      openaiChatCompletionsReasoningTextField: 'reasoning_content',
+      openaiChatCompletionsRoundTripSidecar: 'thinking_blocks',
+      openaiChatCompletionsNormalizeSameProtocolReasoning: true,
     }),
   });
   assertEquals(globalPut.status, 200);
@@ -37,6 +40,9 @@ test('admin writes global client settings and non-admin reads global alongside o
       openaiResponsesPingKeepAlive: true,
       anthropicMessagesSafeguardsModels: ['decision-guard', 'claude-haiku-.*'],
       codexAutoApprovalModels: ['gpt-.*-luna', 'codex-auto-review'],
+      openaiChatCompletionsReasoningTextField: 'reasoning_content',
+      openaiChatCompletionsRoundTripSidecar: 'thinking_blocks',
+      openaiChatCompletionsNormalizeSameProtocolReasoning: true,
     },
   });
 
@@ -51,6 +57,9 @@ test('admin writes global client settings and non-admin reads global alongside o
       openaiResponsesPingKeepAlive: false,
       anthropicMessagesSafeguardsModels: [],
       codexAutoApprovalModels: [],
+      openaiChatCompletionsReasoningTextField: 'reasoning',
+      openaiChatCompletionsRoundTripSidecar: 'off',
+      openaiChatCompletionsNormalizeSameProtocolReasoning: false,
     }),
   });
   assertEquals(userPut.status, 200);
@@ -63,6 +72,9 @@ test('admin writes global client settings and non-admin reads global alongside o
       openaiResponsesPingKeepAlive: false,
       anthropicMessagesSafeguardsModels: [],
       codexAutoApprovalModels: [],
+      openaiChatCompletionsReasoningTextField: 'reasoning',
+      openaiChatCompletionsRoundTripSidecar: 'off',
+      openaiChatCompletionsNormalizeSameProtocolReasoning: false,
     },
   });
 
@@ -79,6 +91,9 @@ test('admin writes global client settings and non-admin reads global alongside o
       openaiResponsesPingKeepAlive: true,
       anthropicMessagesSafeguardsModels: ['decision-guard', 'claude-haiku-.*'],
       codexAutoApprovalModels: ['gpt-.*-luna', 'codex-auto-review'],
+      openaiChatCompletionsReasoningTextField: 'reasoning_content',
+      openaiChatCompletionsRoundTripSidecar: 'thinking_blocks',
+      openaiChatCompletionsNormalizeSameProtocolReasoning: true,
     },
     user: {
       randomizeUpstreams: false,
@@ -88,6 +103,9 @@ test('admin writes global client settings and non-admin reads global alongside o
       openaiResponsesPingKeepAlive: false,
       anthropicMessagesSafeguardsModels: [],
       codexAutoApprovalModels: [],
+      openaiChatCompletionsReasoningTextField: 'reasoning',
+      openaiChatCompletionsRoundTripSidecar: 'off',
+      openaiChatCompletionsNormalizeSameProtocolReasoning: false,
     },
   });
 
@@ -154,4 +172,17 @@ test('PUT /api/users/me/client-settings allows admin key, rejects API key, and r
     body: JSON.stringify({ anthropicMessagesSafeguardsModels: ['('] }),
   });
   expect(invalidSafeguards.status).toBe(400);
+
+  for (const invalidPayload of [
+    { openaiChatCompletionsReasoningTextField: 'thinking' },
+    { openaiChatCompletionsRoundTripSidecar: 'none' },
+    { openaiChatCompletionsNormalizeSameProtocolReasoning: 'yes' },
+  ]) {
+    const res = await requestApp('/api/users/me/client-settings', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', 'x-floway-session': userSession },
+      body: JSON.stringify(invalidPayload),
+    });
+    expect(res.status).toBe(400);
+  }
 });

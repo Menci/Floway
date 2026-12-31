@@ -15,6 +15,38 @@ test('Chat enumerates encrypted details and removes only the chosen detail', () 
   expect(turn).toEqual(before);
 });
 
+test('Chat enumerates reasoning_opaque and thinking_blocks without mutating input or leaving empty thinking_blocks', () => {
+  const blocks = [
+    { type: 'thinking' as const, thinking: 'thought', signature: 'sig' },
+    { type: 'redacted_thinking' as const, data: 'tb-first' },
+    { type: 'redacted_thinking' as const, data: 'tb-second' },
+  ];
+  const turn = {
+    role: 'assistant' as const,
+    content: 'answer',
+    reasoning_opaque: 'op-data',
+    thinking_blocks: blocks,
+  };
+  const before = structuredClone(turn);
+  const candidates = findOpenAIChatCompletionsSidecarOccurrences(turn);
+  expect(candidates.map(candidate => candidate.data)).toEqual(['op-data', 'tb-first', 'tb-second']);
+  expect(candidates[0].withoutSidecar()).toEqual({ role: 'assistant', content: 'answer', thinking_blocks: blocks });
+  expect(candidates[1].withoutSidecar()).toEqual({ ...turn, thinking_blocks: [blocks[0], blocks[2]] });
+  expect(turn).toEqual(before);
+
+  const singleBlockTurn = {
+    role: 'assistant' as const,
+    content: 'answer',
+    thinking_blocks: [{ type: 'redacted_thinking' as const, data: 'only' }],
+  };
+  const singleBefore = structuredClone(singleBlockTurn);
+  const singleCandidates = findOpenAIChatCompletionsSidecarOccurrences(singleBlockTurn);
+  expect(singleCandidates.map(candidate => candidate.data)).toEqual(['only']);
+  expect(singleCandidates[0].withoutSidecar()).toEqual({ role: 'assistant', content: 'answer' });
+  expect('thinking_blocks' in singleCandidates[0].withoutSidecar()).toBe(false);
+  expect(singleBlockTurn).toEqual(singleBefore);
+});
+
 test('Messages enumerates every block across string and empty trailing messages', () => {
   const content = [
     { type: 'redacted_thinking' as const, data: 'before' }, { type: 'redacted_thinking' as const, data: 'chosen' },

@@ -2521,6 +2521,32 @@ const en = {
           auto: 'Auto',
           rulesHint: 'Each rule matches a full listed model ID (exact ID or regex) from top to bottom. The first matching model is sent to Codex; if none match, Codex chooses automatically.',
         },
+        openaiChatCompletionsReasoning: {
+          title: 'OpenAI Chat Completions reasoning format',
+          description: 'Configure reasoning text and multi-turn state fields returned to clients',
+          custom: 'Custom',
+          presets: {
+            openrouter: 'OpenRouter / Cline',
+            deepseek: 'DeepSeek / Cherry Studio',
+            copilot: 'GitHub Copilot',
+            plain: 'Plain text only',
+          },
+          textField: {
+            title: 'Reasoning text field',
+            description: 'Field name used for reasoning text returned to the client',
+          },
+          roundTripSidecar: {
+            title: 'Multi-turn reasoning state field',
+            description: 'Field format used to pass encrypted reasoning state and signatures across turns',
+            options: {
+              off: 'Off',
+            },
+          },
+          normalizeSameProtocol: {
+            title: 'Normalize same-protocol reasoning',
+            description: 'Also rewrite same-protocol upstream responses using the fields above',
+          },
+        },
         protocols: {
           openaiResponses: 'OpenAI Responses',
           openaiChatCompletions: 'OpenAI Chat Completions',

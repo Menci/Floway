@@ -13,6 +13,7 @@ import { useCallback, useId, useMemo } from 'react';
 import type { ApiResult } from '../../api/client';
 import type { ControlPlaneModel } from '../../api/types';
 import { useTranslation } from '../../i18n/translation';
+import { OpenAIChatCompletionsReasoningCard } from './chat-completions-reasoning-card';
 import type { ClientSettingsDraft, DraftOpenAIResponsesRetention } from './draft';
 import {
   ModelPatternListCard,
@@ -324,6 +325,13 @@ export function ClientSettingsCards({
         preview={codexPreview}
         rulesHint={t('settings.client.codexAutoApproval.rulesHint')}
         value={value.codexAutoApprovalModels}
+      />
+
+      <OpenAIChatCompletionsReasoningCard
+        disabled={disabled}
+        onChange={onChange}
+        parent={parent}
+        value={value}
       />
     </div>
   );

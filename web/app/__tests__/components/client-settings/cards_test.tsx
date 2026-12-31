@@ -20,6 +20,7 @@ import {
   type ClientSettingsOverrideScope,
   type ClientSettingsOverrides,
 } from '@floway-dev/gateway-contracts';
+import { OutcomeToastProvider } from '@floway-dev/web-ui';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
 beforeEach(async () => {
@@ -59,7 +60,11 @@ const renderCards = ({
     );
   }
 
-  const view = renderInApp(<Host />);
+  const view = renderInApp(
+    <OutcomeToastProvider>
+      <Host />
+    </OutcomeToastProvider>,
+  );
   return { view, getDraft: () => latestDraft };
 };
 
@@ -95,6 +100,10 @@ describe('ClientSettingsCards', () => {
       i18n.t('settings.client.anthropicMessagesCacheTtl.title'),
       i18n.t('settings.client.anthropicMessagesSafeguards.title'),
       i18n.t('settings.client.codexAutoApproval.title'),
+      i18n.t('settings.client.openaiChatCompletionsReasoning.title'),
+      i18n.t('settings.client.openaiChatCompletionsReasoning.textField.title'),
+      i18n.t('settings.client.openaiChatCompletionsReasoning.roundTripSidecar.title'),
+      i18n.t('settings.client.openaiChatCompletionsReasoning.normalizeSameProtocol.title'),
     ]);
 
     expect(comboboxes[0]!.textContent).toContain('On (Global)');
@@ -106,6 +115,10 @@ describe('ClientSettingsCards', () => {
     expect(comboboxes[5]!.textContent).toContain('Off (Default)');
     expect(comboboxes[6]!.textContent).toContain('Off (Default)');
     expect(comboboxes[7]!.textContent).toContain('Auto (Default)');
+    expect(comboboxes[8]!.textContent).toContain('OpenRouter / Cline (Default)');
+    expect(comboboxes[9]!.textContent).toContain('reasoning_text (Default)');
+    expect(comboboxes[10]!.textContent).toContain('reasoning_details (Default)');
+    expect(comboboxes[11]!.textContent).toContain('Off (Default)');
 
     fireEvent.click(comboboxes[4]!);
     fireEvent.click(await screen.findByRole('option', { name: 'Off' }));
@@ -428,5 +441,107 @@ describe('ClientSettingsCards', () => {
     const statuses = screen.getAllByRole('status').map(node => node.textContent);
     expect(statuses[0]).toBe('Fallback order: guard-decision, unlisted-decision, unlisted-chat (+1 more)');
     expect(statuses[1]).toBe('Matched: gpt-5.6-luna');
+  });
+
+  it('expands OpenAI Chat Completions reasoning settings to override and revert each field individually', async () => {
+    const { getDraft } = renderCards({
+      parentLayers: {
+        global: {
+          openaiChatCompletionsReasoningTextField: 'reasoning_content',
+          openaiChatCompletionsRoundTripSidecar: 'thinking_blocks',
+          openaiChatCompletionsNormalizeSameProtocolReasoning: true,
+        },
+      },
+      scope: 'key',
+    });
+
+    const headerTitle = i18n.t('settings.client.openaiChatCompletionsReasoning.title');
+    const headerCombo = screen.getByRole('combobox', { name: headerTitle });
+    expect(headerCombo.textContent).toContain('Custom (Global)');
+
+    const disclosure = screen.getByRole('button', { name: headerTitle });
+    expect(disclosure.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(disclosure);
+    expect(disclosure.getAttribute('aria-expanded')).toBe('true');
+
+    const fieldCombo = screen.getByRole('combobox', {
+      name: i18n.t('settings.client.openaiChatCompletionsReasoning.textField.title'),
+    });
+    expect(fieldCombo.textContent).toContain('reasoning_content (Global)');
+    fireEvent.click(fieldCombo);
+    fireEvent.click(await screen.findByRole('option', { name: 'reasoning' }));
+    expect(toClientSettingsOverrides(getDraft())).toEqual({
+      openaiChatCompletionsReasoningTextField: 'reasoning',
+    });
+    fireEvent.click(fieldCombo);
+    fireEvent.click(await screen.findByRole('option', { name: 'reasoning_content (Global)' }));
+    expect(toClientSettingsOverrides(getDraft())).toEqual({});
+
+    const sidecarCombo = screen.getByRole('combobox', {
+      name: i18n.t('settings.client.openaiChatCompletionsReasoning.roundTripSidecar.title'),
+    });
+    expect(sidecarCombo.textContent).toContain('thinking_blocks (Global)');
+    fireEvent.click(sidecarCombo);
+    fireEvent.click(await screen.findByRole('option', {
+      name: i18n.t('settings.client.openaiChatCompletionsReasoning.roundTripSidecar.options.off'),
+    }));
+    expect(toClientSettingsOverrides(getDraft())).toEqual({
+      openaiChatCompletionsRoundTripSidecar: 'off',
+    });
+    fireEvent.click(sidecarCombo);
+    fireEvent.click(await screen.findByRole('option', { name: 'thinking_blocks (Global)' }));
+    expect(toClientSettingsOverrides(getDraft())).toEqual({});
+
+    const normalizeCombo = screen.getByRole('combobox', {
+      name: i18n.t('settings.client.openaiChatCompletionsReasoning.normalizeSameProtocol.title'),
+    });
+    expect(normalizeCombo.textContent).toContain('On (Global)');
+    fireEvent.click(normalizeCombo);
+    fireEvent.click(await screen.findByRole('option', { name: 'Off' }));
+    expect(toClientSettingsOverrides(getDraft())).toEqual({
+      openaiChatCompletionsNormalizeSameProtocolReasoning: false,
+    });
+    fireEvent.click(normalizeCombo);
+    fireEvent.click(await screen.findByRole('option', { name: 'On (Global)' }));
+    expect(toClientSettingsOverrides(getDraft())).toEqual({});
+  });
+
+  it('applies presets, reveals child fields on Custom, and clears overrides via the header dropdown without touching unrelated settings', async () => {
+    const { getDraft } = renderCards({
+      initial: { randomizeUpstreams: true },
+      parentLayers: {
+        global: { openaiChatCompletionsReasoningTextField: 'reasoning' },
+      },
+      scope: 'key',
+    });
+
+    const headerTitle = i18n.t('settings.client.openaiChatCompletionsReasoning.title');
+    const headerCombo = screen.getByRole('combobox', { name: headerTitle });
+    const disclosure = screen.getByRole('button', { name: headerTitle });
+    const deepseekLabel = i18n.t('settings.client.openaiChatCompletionsReasoning.presets.deepseek');
+    const customLabel = i18n.t('settings.client.openaiChatCompletionsReasoning.custom');
+
+    expect(headerCombo.textContent).toContain('Custom (Global)');
+    expect(disclosure.getAttribute('aria-expanded')).toBe('false');
+
+    fireEvent.click(headerCombo);
+    fireEvent.click(await screen.findByRole('option', { name: customLabel }));
+    expect(disclosure.getAttribute('aria-expanded')).toBe('true');
+    expect(toClientSettingsOverrides(getDraft())).toEqual({ randomizeUpstreams: true });
+
+    fireEvent.click(headerCombo);
+    fireEvent.click(await screen.findByRole('option', { name: deepseekLabel }));
+    expect(headerCombo.textContent).toContain(deepseekLabel);
+    expect(toClientSettingsOverrides(getDraft())).toEqual({
+      randomizeUpstreams: true,
+      openaiChatCompletionsReasoningTextField: 'reasoning_content',
+      openaiChatCompletionsRoundTripSidecar: 'reasoning_details',
+      openaiChatCompletionsNormalizeSameProtocolReasoning: true,
+    });
+
+    fireEvent.click(headerCombo);
+    fireEvent.click(await screen.findByRole('option', { name: 'Custom (Global)' }));
+    expect(toClientSettingsOverrides(getDraft())).toEqual({ randomizeUpstreams: true });
+    expect(headerCombo.textContent).toContain('Custom (Global)');
   });
 });

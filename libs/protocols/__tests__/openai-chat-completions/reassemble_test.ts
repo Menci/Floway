@@ -229,3 +229,85 @@ test('replaces RawJsonNumber zero created and merges RawJsonNumber-indexed reaso
     { type: 'reasoning.text', index: rawJsonNumber('0.0'), text: 'hello' },
   ]);
 });
+
+test('concatenates reasoning_content and reasoning while merging thinking_blocks without corrupting type, indices, signatures, or non-array values', async () => {
+  const result = await reassembleOpenAIChatCompletionsEvents(makeEvents([
+    {
+      data: {
+        id: 'c_reason',
+        object: 'chat.completion.chunk',
+        created: 1,
+        model: 'm',
+        choices: [
+          {
+            index: 0,
+            delta: {
+              role: 'assistant',
+              reasoning_content: 'step 1 ',
+              reasoning: 'r1 ',
+              thinking_blocks: [{ type: 'thinking', index: 0, thinking: 'hel' }],
+            },
+            finish_reason: null,
+          },
+          {
+            index: 1,
+            delta: {
+              role: 'assistant',
+              thinking_blocks: 'raw-vendor-value',
+              content: 'passthrough',
+            },
+            finish_reason: 'stop',
+          },
+        ],
+      },
+    },
+    {
+      data: {
+        id: 'c_reason',
+        object: 'chat.completion.chunk',
+        created: 1,
+        model: 'm',
+        choices: [{
+          index: 0,
+          delta: {
+            reasoning_content: 'step 2',
+            reasoning: 'r2',
+            thinking_blocks: [{ type: 'thinking', index: 0, thinking: 'lo' }],
+          },
+          finish_reason: null,
+        }],
+      },
+    },
+    {
+      data: {
+        id: 'c_reason',
+        object: 'chat.completion.chunk',
+        created: 1,
+        model: 'm',
+        choices: [{
+          index: 0,
+          delta: {
+            thinking_blocks: [
+              { type: 'thinking', signature: 'sig_1' },
+              { type: 'thinking', index: 1, thinking: 'second' },
+              { type: 'redacted_thinking', data: 'opaque_1' },
+              { type: 'redacted_thinking', data: 'opaque_2' },
+            ],
+            content: 'done',
+          },
+          finish_reason: 'stop',
+        }],
+      },
+    },
+  ]));
+  const message = result.choices[0].message as OpenAIChatCompletionsAssistantOutputMessageEx;
+  assertEquals(message.reasoning_content, 'step 1 step 2');
+  assertEquals(message.reasoning, 'r1 r2');
+  assertEquals(message.thinking_blocks, [
+    { type: 'thinking', index: 0, thinking: 'hello', signature: 'sig_1' },
+    { type: 'thinking', index: 1, thinking: 'second' },
+    { type: 'redacted_thinking', data: 'opaque_1' },
+    { type: 'redacted_thinking', data: 'opaque_2' },
+  ]);
+  assertEquals((result.choices[1].message as OpenAIChatCompletionsAssistantOutputMessageEx).thinking_blocks, 'raw-vendor-value');
+});

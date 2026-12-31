@@ -32,7 +32,7 @@ type TriStateChoice = 'inherit' | 'on' | 'off';
 const triStateChoiceFor = (value: boolean | undefined): TriStateChoice =>
   value === undefined ? 'inherit' : value ? 'on' : 'off';
 
-function TriStateBooleanDropdown({
+export function TriStateBooleanDropdown({
   disabled,
   inheritLabel,
   label,
@@ -116,6 +116,49 @@ export function OverridableBooleanCard({
 
 const INHERIT_OPTION_VALUE = '__inherit__';
 
+export function OverridableSelectDropdown<T extends string>({
+  disabled,
+  label,
+  labels,
+  onChange,
+  options,
+  parent,
+  value,
+}: {
+  disabled: boolean;
+  label: string;
+  labels: Readonly<Record<T, string>>;
+  onChange: (next: T | undefined) => void;
+  options: readonly T[];
+  parent: ResolvedSettingValue<T>;
+  value: T | undefined;
+}) {
+  const { t } = useTranslation();
+  const inheritLabel = formatInheritedLabel(labels[parent.value], parent.source, t);
+  const selectedChoice = value ?? INHERIT_OPTION_VALUE;
+  const selectedLabel = value === undefined ? inheritLabel : labels[value];
+
+  return (
+    <Dropdown
+      aria-label={label}
+      disabled={disabled}
+      listWidth="content"
+      onOptionSelect={(_, data) => {
+        if (data.optionValue === undefined) return;
+        onChange(data.optionValue === INHERIT_OPTION_VALUE ? undefined : (data.optionValue as T));
+      }}
+      positioning={DROPDOWN_POSITIONING}
+      selectedOptions={[selectedChoice]}
+      value={selectedLabel}
+    >
+      <Option text={inheritLabel} value={INHERIT_OPTION_VALUE}>{inheritLabel}</Option>
+      {options.map(optionValue => (
+        <Option key={optionValue} text={labels[optionValue]} value={optionValue}>{labels[optionValue]}</Option>
+      ))}
+    </Dropdown>
+  );
+}
+
 export function OverridableSelectCard<T extends string>({
   description,
   disabled,
@@ -137,31 +180,18 @@ export function OverridableSelectCard<T extends string>({
   parent: ResolvedSettingValue<T>;
   value: T | undefined;
 }) {
-  const { t } = useTranslation();
-  const inheritLabel = formatInheritedLabel(labels[parent.value], parent.source, t);
-  const selectedChoice = value ?? INHERIT_OPTION_VALUE;
-  const selectedLabel = value === undefined ? inheritLabel : labels[value];
-
   return (
     <SettingsCard
       action={(
-        <Dropdown
-          aria-label={header}
+        <OverridableSelectDropdown
           disabled={disabled}
-          listWidth="content"
-          onOptionSelect={(_, data) => {
-            if (data.optionValue === undefined) return;
-            onChange(data.optionValue === INHERIT_OPTION_VALUE ? undefined : (data.optionValue as T));
-          }}
-          positioning={DROPDOWN_POSITIONING}
-          selectedOptions={[selectedChoice]}
-          value={selectedLabel}
-        >
-          <Option text={inheritLabel} value={INHERIT_OPTION_VALUE}>{inheritLabel}</Option>
-          {options.map(optionValue => (
-            <Option key={optionValue} text={labels[optionValue]} value={optionValue}>{labels[optionValue]}</Option>
-          ))}
-        </Dropdown>
+          label={header}
+          labels={labels}
+          onChange={onChange}
+          options={options}
+          parent={parent}
+          value={value}
+        />
       )}
       description={description}
       header={header}

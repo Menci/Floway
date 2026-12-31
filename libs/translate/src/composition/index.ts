@@ -33,6 +33,7 @@ export interface SourceProtocol<Name extends AssistantTurnProtocol, Payload, Eve
     payload: Payload,
     records: AsyncIterable<IRRecord>,
     roundTrip: RoundTripWriter<Name>,
+    options: TranslateOptions,
   ) => AsyncIterable<ProtocolFrame<Event>>;
 }
 
@@ -91,7 +92,7 @@ export const composeTranslation = <
       },
       events: frames => {
         const coordinator = createRoundTripCoordinator(source.name, target.name, options.sidecarCodec);
-        return source.writeEvents(sourcePayload, target.readEvents(frames, context, coordinator.reader), coordinator.writer);
+        return source.writeEvents(sourcePayload, target.readEvents(frames, context, coordinator.reader), coordinator.writer, options);
       },
     };
   } catch (error) {
