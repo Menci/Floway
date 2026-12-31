@@ -3,12 +3,43 @@ import type { Context } from 'hono';
 import { resolveUpstreamAccesses } from '../access-control/upstream-edit.ts';
 import type { createProxyBody, proxyOptionsQuery, resetBackoffBody, testProxyBody, updateProxyBody } from '../schemas.ts';
 import { ANCHORS, isIpV4, isIpV6 } from './egress-probe.ts';
-import { backoffRowsToJson, proxyRecordToJson } from './serialize.ts';
+import type { SerializedBackoffRow, SerializedProxyRecord } from '@floway-dev/gateway-contracts';
+import type { BackoffRow, ProxyRecord } from '@floway-dev/gateway-repo';
 import { getRepo } from '@floway-dev/gateway-repo';
 import { type CtxWithJson, type CtxWithQuery, shortId, userFromContext } from '@floway-dev/gateway-runtime';
 import { getHttpContentDecoders, getSocketDial } from '@floway-dev/platform';
 import { ProxyDialError, runProxiedRequest, type ProxyRequestTarget } from '@floway-dev/proxy';
 import { parseProxyUri, type ProxyConfig } from '@floway-dev/proxy-shared';
+import type { UpstreamRecord } from '@floway-dev/upstream';
+
+const proxyRecordToJson = (record: ProxyRecord): SerializedProxyRecord => ({
+  id: record.id,
+  name: record.name,
+  url: record.url,
+  created_at: record.createdAt,
+  updated_at: record.updatedAt,
+  dial_timeout_seconds: record.dialTimeoutSeconds,
+});
+
+const backoffRowsToJson = (
+  rows: readonly BackoffRow[],
+  upstreams: readonly Pick<UpstreamRecord, 'id' | 'name' | 'kind' | 'hue'>[],
+): SerializedBackoffRow[] => {
+  const upstreamById = new Map(upstreams.map(upstream => [upstream.id, upstream]));
+  return rows.map(row => {
+    const upstream = upstreamById.get(row.upstreamId);
+    if (upstream === undefined) throw new Error(`Proxy backoff references missing upstream ${row.upstreamId}`);
+    return {
+      proxy_id: row.proxyId,
+      upstream_id: row.upstreamId,
+      upstream: { id: upstream.id, name: upstream.name, kind: upstream.kind, hue: upstream.hue },
+      fail_count: row.failCount,
+      expires_at: row.expiresAt,
+      last_error: row.lastError,
+      last_error_at: row.lastErrorAt,
+    };
+  });
+};
 
 const proxyUriValidationError = (err: unknown): string => {
   const raw = err instanceof Error ? err.message : String(err);

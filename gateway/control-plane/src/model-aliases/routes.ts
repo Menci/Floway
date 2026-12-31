@@ -5,10 +5,38 @@
 import type { Context } from 'hono';
 
 import type { createAliasBody, updateAliasBody } from '../schemas.ts';
-import { nextSortOrder } from '../shared/sort-order.ts';
-import { recordToWire, wireToRecord } from './serialize.ts';
+import type { ModelAlias } from '@floway-dev/gateway-contracts';
+import type { ModelAliasRecord } from '@floway-dev/gateway-repo';
 import { getRepo } from '@floway-dev/gateway-repo';
 import { type CtxWithJson, shortId } from '@floway-dev/gateway-runtime';
+
+const recordToWire = (record: ModelAliasRecord): ModelAlias => ({
+  id: record.id,
+  name: record.name,
+  kind: record.kind,
+  selection: record.selection,
+  display_name: record.displayName,
+  visible_in_models_list: record.visibleInModelsList,
+  targets: record.targets,
+  announced_metadata: record.announcedMetadata,
+  sort_order: record.sortOrder,
+  created_at: record.createdAt,
+  updated_at: record.updatedAt,
+});
+
+const wireToRecord = (
+  wire: Omit<ModelAlias, 'id' | 'sort_order' | 'created_at' | 'updated_at'>,
+  meta: { id: string; sortOrder: number; createdAt: string; updatedAt: string },
+): ModelAliasRecord => ({
+  ...meta,
+  name: wire.name,
+  kind: wire.kind,
+  selection: wire.selection,
+  displayName: wire.display_name,
+  visibleInModelsList: wire.visible_in_models_list,
+  targets: wire.targets,
+  announcedMetadata: wire.announced_metadata,
+});
 
 // Both D1 and node:sqlite raise a UNIQUE-constraint error naming the column;
 // the repo layer's alias INSERT / UPDATE lets that bubble up so the route can
@@ -30,7 +58,7 @@ export const createAlias = async (c: CtxWithJson<typeof createAliasBody>) => {
   const now = new Date().toISOString();
   const record = wireToRecord(body, {
     id: shortId('alias'),
-    sortOrder: body.sort_order ?? nextSortOrder(existing),
+    sortOrder: body.sort_order ?? (existing.reduce((highest, item) => Math.max(highest, item.sortOrder), -1) + 1),
     createdAt: now,
     updatedAt: now,
   });

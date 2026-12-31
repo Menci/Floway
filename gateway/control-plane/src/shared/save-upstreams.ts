@@ -241,10 +241,3 @@ export const appendUpstream = async (
   },
 ): Promise<StoredUpstreamRecord> =>
   await insertUpstream('end', next, options.manualModels, options.refreshContext, options.withPluginLease);
-
-export const saveUpstreams = async (
-  changes: readonly UpstreamChange[],
-  withPluginLease?: WithPluginLease,
-): Promise<void> => {
-  for (const change of changes) await saveUpstream(change, withPluginLease);
-};

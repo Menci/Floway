@@ -1,4 +1,5 @@
 import type { Context } from 'hono';
+import type { ZodType } from 'zod';
 
 import { checkMany } from '../access-control/check.ts';
 import {
@@ -11,6 +12,7 @@ import {
 } from '@floway-dev/gateway-contracts';
 import { type ApiKey, type OverviewBucket, overviewBucketId, type StoredUpstreamMeta, type User, getRepo } from '@floway-dev/gateway-repo';
 import { userFromContext } from '@floway-dev/gateway-runtime';
+import type { CtxWithQuery } from '@floway-dev/gateway-runtime';
 
 interface MonitoringOverviewQuery {
   start?: string;
@@ -200,4 +202,92 @@ export const monitoringIdentityMetadata = (
       .map(key => ({ id: key.id, name: key.name, createdAt: key.createdAt }))
       .sort(compareApiKeysByName),
   };
+};
+
+interface RecordUsageQuery {
+  start?: string;
+  end?: string;
+  key_id?: string;
+  include_key_metadata?: string;
+  include_user_metadata?: string;
+  view: 'all-by-user' | 'self-by-key';
+}
+
+export const runRecordUsageEndpoint = async <
+  Schema extends ZodType<RecordUsageQuery>,
+  RawRecord extends { keyId: string },
+  ByKeyRecord extends { keyId: string },
+  ByUserRecord extends { userId: number },
+>(
+  c: CtxWithQuery<Schema>,
+  options: {
+    label: string;
+    validateQuery?: (query: ReturnType<CtxWithQuery<Schema>['req']['valid']>) => string | null;
+    loadAll: (start: string, end: string, query: ReturnType<CtxWithQuery<Schema>['req']['valid']>) => Promise<RawRecord[]>;
+    loadByKeys: (keyIds: readonly string[], explicitKeyId: string | undefined, start: string, end: string, query: ReturnType<CtxWithQuery<Schema>['req']['valid']>) => Promise<RawRecord[]>;
+    upstreamForVisibility: (record: RawRecord) => string | null;
+    aggregateByUser: (records: readonly RawRecord[], keyToUser: ReadonlyMap<string, number>) => ByUserRecord[];
+    aggregateByKey: (records: readonly RawRecord[]) => ByKeyRecord[];
+    attachKeyMetadataAlways?: boolean;
+  },
+) => {
+  const query = c.req.valid('query');
+  if (!query.start || !query.end) {
+    return c.json({ error: 'start and end query parameters are required (e.g. 2026-03-09T00)' }, 400);
+  }
+  const extraError = options.validateQuery?.(query) ?? null;
+  if (extraError !== null) return c.json({ error: extraError }, 400);
+  const { start, end } = query;
+  const repo = getRepo();
+
+  if (query.view === 'all-by-user') {
+    if (query.key_id !== undefined && query.key_id !== '') {
+      return c.json({ error: 'key_id is not allowed in all-by-user mode' }, 400);
+    }
+    const [rawRecords, keys, identity] = await Promise.all([
+      options.loadAll(start, end, query),
+      repo.apiKeys.listIncludingDeleted(),
+      loadMonitoringOverviewIdentity(c),
+    ]);
+    const keyToUser = new Map(keys.map(k => [k.id, k.userId] as const));
+    const visibleRecords = rawRecords.filter(r => monitoringRecordVisible(identity, r.keyId, options.upstreamForVisibility(r), keyToUser));
+    const records = options.aggregateByUser(visibleRecords, keyToUser);
+    if (query.include_user_metadata !== '1') return c.json(records);
+    const users = monitoringIdentityMetadata(identity, records.map(r => r.userId)).users;
+    return c.json({ view: 'all-by-user' as const, records, users });
+  }
+
+  const scopeUserId = userFromContext(c).id;
+  const keys = await repo.apiKeys.listByUserIdIncludingDeleted(scopeUserId);
+  const ownedSet = new Set(keys.map(k => k.id));
+  const explicitKeyId = query.key_id === '' ? undefined : query.key_id;
+  if (explicitKeyId !== undefined && !ownedSet.has(explicitKeyId)) {
+    return c.json({ error: 'Unknown key_id' }, 404);
+  }
+  const rawRecords = await options.loadByKeys(
+    explicitKeyId === undefined ? [...ownedSet] : [explicitKeyId],
+    explicitKeyId,
+    start,
+    end,
+    query,
+  );
+  const aggregated = options.aggregateByKey(rawRecords);
+  const keyMap = new Map(keys.map(k => [k.id, k]));
+  const attachKeyMetadata = () => aggregated.map(r => {
+    const k = keyMap.get(r.keyId);
+    if (!k) throw new Error(`${options.label} row references unknown key ${r.keyId} for user ${scopeUserId}`);
+    return { ...r, keyName: k.name, keyCreatedAt: k.createdAt };
+  });
+
+  if (query.include_key_metadata !== '1') {
+    return c.json(options.attachKeyMetadataAlways ? attachKeyMetadata() : aggregated);
+  }
+  const keyMetadata = keys
+    .map(k => ({ id: k.id, name: k.name, createdAt: k.createdAt }))
+    .sort(compareApiKeysByName);
+  return c.json({
+    view: 'self-by-key' as const,
+    records: attachKeyMetadata(),
+    keys: keyMetadata,
+  });
 };
