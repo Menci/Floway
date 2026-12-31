@@ -100,8 +100,14 @@ export const createScalarDialect = <Op extends ScalarOperation, Protocol extends
     shortCircuit: { response: required<Result<never, Failure>>() },
     execute: async (req, scope) => {
       const reasons = new Set<string>();
+      const compatibility = new Map<Protocol, string | null>();
       const candidates = req.candidates.filter(({ model }) => {
-        const reason = options.incompatible(options.target(model).protocol, req.payload);
+        const { protocol } = options.target(model);
+        let reason = compatibility.get(protocol);
+        if (reason === undefined) {
+          reason = options.incompatible(protocol, req.payload);
+          compatibility.set(protocol, reason);
+        }
         if (reason !== null) reasons.add(reason);
         return reason === null;
       });

@@ -7,6 +7,7 @@ import {
   parseSystemOneMultipartRequest,
   renderDecisionResponse,
   serializeDecisionRequest,
+  type CanonicalDecisionRequest,
 } from '../../src/decision/index.ts';
 import {
   createLazyText,
@@ -40,6 +41,33 @@ describe('decision request ingress', () => {
 });
 
 describe('decision request serialization', () => {
+  test('checks candidates without serializing structured state for every model', () => {
+    let reads = 0;
+    const state = { get value() { reads++; return 'example'; } };
+    const request: CanonicalDecisionRequest = {
+      state: { kind: 'json', value: state },
+      questions: [{ type: 'noul', name: 'q', instructions: { kind: 'text', value: 'Check' } }],
+    };
+    expect(decisionRequestIncompatibility('gemini-decisions', request)).toBeNull();
+    expect(reads).toBe(0);
+    expect(serializeDecisionRequest('gemini-decisions', 'target', request).input)
+      .toEqual({ type: 'text', text: '{"value":"example"}' });
+    expect(reads).toBe(1);
+  });
+
+  test('reports unsupported OpenAI instruction media when emitting the target request', () => {
+    const request: CanonicalDecisionRequest = {
+      state: { kind: 'text', value: 'x' },
+      questions: [{
+        type: 'noul',
+        name: 'q',
+        instructions: { kind: 'parts', parts: [{ type: 'audio', source: { uri: 'https://example.invalid/audio' } }] },
+      }],
+    };
+    expect(decisionRequestIncompatibility('openai-decisions', request)).toBeNull();
+    expect(() => serializeDecisionRequest('openai-decisions', 'target', request))
+      .toThrow('audio evidence cannot reach an OpenAI Decisions target');
+  });
 
   test('the OpenAI dialect renames noul to predicate and expands criteria', () => {
     const parsed = parseDecisionRequest('typesafe-systemone', {

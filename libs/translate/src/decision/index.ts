@@ -343,7 +343,7 @@ const systemOneAsset = (part: DecisionMediaPart, index: number): { readonly form
   const subtype = /^image\/(.+)$/i.exec(part.source.mimeType)?.[1]?.toLowerCase();
   const format = subtype === 'png' ? 'png' : subtype === 'jpeg' || subtype === 'jpg' ? 'jpeg' : undefined;
   if (format === undefined) return `image ${index} must be png or jpg to reach a System One target`;
-  return { format, dataBase64: isLazyText(part.source.data) ? part.source.data : part.source.data.replace(/\s+/g, '') };
+  return { format, dataBase64: part.source.data };
 };
 
 const openAIContent = (content: unknown, field: string): readonly DecisionContentPart[] | string => {
@@ -760,31 +760,117 @@ const levelEntry = (level: DecisionScoreLevel): DecisionDescription =>
 const geminiText = (entry: DecisionEntry): string =>
   typeof entry === 'string' ? entry : JSON.stringify(entry);
 
-class IncompatibilityError extends Error {}
+const geminiMediaBlock = (part: DecisionMediaPart): Record<string, unknown> =>
+  'data' in part.source
+    ? { type: part.type, data: part.source.data, mime_type: part.source.mimeType }
+    : { type: part.type, uri: part.source.uri };
 
-function compatible(condition: unknown, reason: string): asserts condition {
-  if (!condition) throw new IncompatibilityError(reason);
-}
+const geminiContentBlock = (part: DecisionContentPart): Record<string, unknown> =>
+  part.type === 'text'
+    ? { type: 'text', text: part.text }
+    : part.type === 'json'
+      ? { type: 'text', text: geminiText(part.data) }
+      : geminiMediaBlock(part);
 
-const openAIImageUrl = (part: DecisionMediaPart, index: number): TextValue => {
-  compatible(part.type === 'image', `${part.type} evidence cannot reach an OpenAI Decisions target`);
-  if ('data' in part.source) return lazy`data:${part.source.mimeType};base64,${part.source.data}`;
-  compatible(
-    /^https?:\/\//i.test(part.source.uri),
-    `image ${index} must be a base64 data URL or an HTTP(S) URL to reach an OpenAI Decisions target`,
-  );
-  return part.source.uri;
+const openAIMediaIncompatibility = (part: DecisionMediaPart, index: number): string | null => {
+  if (part.type !== 'image') return `${part.type} evidence cannot reach an OpenAI Decisions target`;
+  return 'uri' in part.source && !/^https?:\/\//i.test(part.source.uri)
+    ? `image ${index} must be a base64 data URL or an HTTP(S) URL to reach an OpenAI Decisions target`
+    : null;
 };
 
-const compileDecisionRequest = (protocol: DecisionProtocol, model: string, request: CanonicalDecisionRequest): Record<string, unknown> => {
-  if (request.sourceProtocol !== undefined && protocol === request.sourceProtocol && request.raw !== undefined) {
-    return { ...request.raw, model };
-  }
+const openAIImageUrl = (part: DecisionMediaPart, index: number): TextValue => {
+  const err = openAIMediaIncompatibility(part, index);
+  if (err !== null) throw new Error(err);
+  return 'data' in part.source ? lazy`data:${part.source.mimeType};base64,${part.source.data}` : part.source.uri;
+};
+
+const openAIContentParts = (parts: readonly DecisionContentPart[]): readonly Record<string, unknown>[] =>
+  parts.map((part, i) => part.type === 'text'
+    ? { type: 'input_text', text: part.text }
+    : part.type === 'json'
+      ? { type: 'input_json', data: part.data }
+      : { type: 'input_image', image_url: openAIImageUrl(part, i) });
+
+const stateParts = (state: DecisionState): readonly DecisionContentPart[] =>
+  state.kind === 'parts' ? state.parts : state.kind === 'json' ? state.images ?? [] : [];
+
+// Routing checks can run before a target is selected, so they must not serialize
+// structured state or materialize media just to reject a candidate.
+export const decisionRequestIncompatibility = (targetProtocol: DecisionProtocol, request: CanonicalDecisionRequest): string | null => {
+  if (request.sourceProtocol !== undefined && targetProtocol === request.sourceProtocol) return null;
   const uncarried = request.uncarriedAssetReferences?.[0];
   if (uncarried !== undefined) {
-    throw new IncompatibilityError(
-      `question ${uncarried.question} references the image asset ${JSON.stringify(uncarried.reference)}, which only System One can express`,
-    );
+    return `question ${uncarried.question} references the image asset ${JSON.stringify(uncarried.reference)}, which only System One can express`;
+  }
+  const checkMedia = (parts: readonly DecisionContentPart[], check: (part: DecisionMediaPart, index: number) => string | null): string | null => {
+    for (const [i, part] of parts.entries()) {
+      if (part.type === 'text' || part.type === 'json') continue;
+      const err = check(part, i);
+      if (err !== null) return err;
+    }
+    return null;
+  };
+  switch (targetProtocol) {
+  case 'openai-decisions':
+    for (const q of request.questions) {
+      if (q.type === 'noul' && q.criteria !== undefined) return `question ${q.name} defines noul criteria, which OpenAI Decisions cannot express`;
+      if (q.type === 'score' && q.levels.length > SCORE_MAX) return `score question ${q.name} has ${q.levels.length} levels, and OpenAI Decisions allows at most ${SCORE_MAX}`;
+    }
+    return checkMedia(stateParts(request.state), openAIMediaIncompatibility);
+  case 'typesafe-systemone': {
+    const sysErr = (part: DecisionMediaPart, i: number) => {
+      const a = systemOneAsset(part, i);
+      return typeof a === 'string' ? a : null;
+    };
+    for (const q of request.questions) {
+      if (q.type === 'choice') {
+        const collision = checkOptionKeys(q, 'System One label');
+        if (collision !== null) return collision;
+      }
+      if (q.instructions?.kind === 'parts') {
+        const err = checkMedia(q.instructions.parts, sysErr);
+        if (err !== null) return err;
+      }
+    }
+    return checkMedia(stateParts(request.state), sysErr);
+  }
+  case 'gemini-decisions': {
+    if (request.questions.length > GEMINI_QUESTION_MAX) {
+      return `the request has ${request.questions.length} questions, and Gemini Decisions allows at most ${GEMINI_QUESTION_MAX}`;
+    }
+    if (request.state.kind === 'text' && request.state.value === '') return 'empty text input cannot reach a Gemini Decisions target';
+    for (const part of stateParts(request.state)) {
+      if (part.type !== 'text' && part.type !== 'json' && 'uri' in part.source && !/^https?:\/\//i.test(part.source.uri)) {
+        return `${part.type} URI ${JSON.stringify(part.source.uri)} cannot reach a Gemini Decisions target`;
+      }
+    }
+    for (const q of request.questions) {
+      if (!GEMINI_KEY.test(q.name)) return `question name ${JSON.stringify(q.name)} is not a Gemini question key`;
+      if (q.instructions === undefined) return `question ${q.name} has no instructions, which Gemini Decisions requires`;
+      if (q.instructions.kind === 'parts') {
+        const media = q.instructions.parts.find(p => p.type !== 'text' && p.type !== 'json');
+        if (media !== undefined) return `question ${q.name} has ${media.type} instructions, which Gemini Decisions cannot express`;
+      }
+      if (q.type === 'choice') {
+        const issue = checkOptionKeys(q, 'Gemini option ID', isGeminiOptionKey);
+        if (issue !== null) return issue;
+      }
+      if (q.type === 'score' && q.levels.some(level => level.description === undefined && level.label === '')) {
+        return `score question ${q.name} has an empty level, which Gemini Decisions rejects`;
+      }
+    }
+    return null;
+  }
+  default: throw new Error(`Unhandled decision protocol: ${targetProtocol as string}`);
+  }
+};
+
+export const serializeDecisionRequest = (protocol: DecisionProtocol, model: string, request: CanonicalDecisionRequest): Record<string, unknown> => {
+  const incompatibility = decisionRequestIncompatibility(protocol, request);
+  if (incompatibility !== null) throw new Error(incompatibility);
+  if (request.sourceProtocol !== undefined && protocol === request.sourceProtocol && request.raw !== undefined) {
+    return { ...request.raw, model };
   }
   const { state } = request;
   const images = state.kind === 'json' ? state.images ?? [] : [];
@@ -796,19 +882,19 @@ const compileDecisionRequest = (protocol: DecisionProtocol, model: string, reque
       if (part.type === 'text') return part.text;
       if (part.type === 'json') return part.data;
       const asset = systemOneAsset(part, i);
-      if (typeof asset === 'string') throw new IncompatibilityError(asset);
+      if (typeof asset === 'string') throw new Error(asset);
       const ref = `image-${count++}`;
-      assets[ref] = { type: 'image', format: asset.format, data_base64: asset.dataBase64 };
+      assets[ref] = { type: 'image', format: asset.format, data_base64: isLazyText(asset.dataBase64) ? asset.dataBase64 : asset.dataBase64.replace(/\s+/g, '') };
       return ref;
     };
     const questions = Object.fromEntries(request.questions.map(q => {
-      if (q.type === 'choice') {
-        const err = checkOptionKeys(q, 'System One label');
-        if (err !== null) throw new IncompatibilityError(err);
-      }
       const inst = q.instructions === undefined
         ? {}
-        : { instructions: q.instructions.kind === 'parts' ? q.instructions.parts.map(reference) : q.instructions.value };
+        : {
+            instructions: q.instructions.kind === 'parts'
+              ? q.instructions.parts.map(reference)
+              : q.instructions.value,
+          };
       if (q.type === 'noul') return [q.name, { type: 'noul', ...inst, ...put('criteria', q.criteria) }];
       if (q.type === 'choice') {
         return [q.name, { type: 'choice', ...inst, criteria: Object.fromEntries(q.options.map(o => [String(o.value), o.description ?? null])) }];
@@ -824,112 +910,77 @@ const compileDecisionRequest = (protocol: DecisionProtocol, model: string, reque
   }
   case 'openai-decisions': {
     // https://developers.openai.com/api/docs/guides/decisions
-    const mapParts = (parts: readonly DecisionContentPart[]): Record<string, unknown>[] =>
-      parts.map((part, i) => part.type === 'text'
-        ? { type: 'input_text', text: part.text }
-        : part.type === 'json'
-          ? { type: 'input_json', data: part.data }
-          : { type: 'input_image', image_url: openAIImageUrl(part, i) });
-    for (const q of request.questions) {
-      compatible(!(q.type === 'noul' && q.criteria !== undefined), `question ${q.name} defines noul criteria, which OpenAI Decisions cannot express`);
-      if (q.type === 'score') {
-        compatible(q.levels.length <= SCORE_MAX, `score question ${q.name} has ${q.levels.length} levels, and OpenAI Decisions allows at most ${SCORE_MAX}`);
-      }
-    }
+    const instVal = (inst: DecisionInstructions): unknown =>
+      inst.kind === 'text' ? inst.value : inst.kind === 'json' ? JSON.stringify(inst.value) : openAIContentParts(inst.parts);
     const input = state.kind === 'text'
       ? state.value
       : state.kind === 'json'
-        ? (images.length === 0 ? state.value : [{ role: 'user', content: [...mapParts(images), { type: 'input_json', data: state.value }] }])
-        : [{ role: 'user', content: mapParts(state.parts) }];
-    const questions = request.questions.map(q => {
-      const inst = q.instructions === undefined
-        ? {}
-        : {
-            instructions: q.instructions.kind === 'text'
-              ? q.instructions.value
-              : q.instructions.kind === 'json'
-                ? JSON.stringify(q.instructions.value)
-                : mapParts(q.instructions.parts),
+        ? (images.length === 0
+            ? state.value
+            : [{ role: 'user', content: [...openAIContentParts(images), { type: 'input_json', data: state.value }] }])
+        : [{ role: 'user', content: openAIContentParts(state.parts) }];
+    return {
+      model,
+      input,
+      questions: request.questions.map(q => {
+        const inst = q.instructions === undefined ? {} : { instructions: instVal(q.instructions) };
+        if (q.type === 'noul') return { type: 'predicate', name: q.name, ...inst };
+        if (q.type === 'choice') {
+          return {
+            type: 'choice',
+            name: q.name,
+            ...inst,
+            choices: q.options.map(o => ({ value: o.value, ...put('description', o.description) })),
           };
-      if (q.type === 'noul') return { type: 'predicate', name: q.name, ...inst };
-      if (q.type === 'choice') {
-        return { type: 'choice', name: q.name, ...inst, choices: q.options.map(o => ({ value: o.value, ...put('description', o.description) })) };
-      }
-      return { type: 'score', name: q.name, ...inst, levels: q.levels.map(l => ({ label: l.label, ...put('description', l.description) })) };
-    });
-    return { model, input, questions };
+        }
+        return {
+          type: 'score',
+          name: q.name,
+          ...inst,
+          levels: q.levels.map(l => ({ label: l.label, ...put('description', l.description) })),
+        };
+      }),
+    };
   }
   case 'gemini-decisions': {
-    compatible(
-      request.questions.length <= GEMINI_QUESTION_MAX,
-      `the request has ${request.questions.length} questions, and Gemini Decisions allows at most ${GEMINI_QUESTION_MAX}`,
-    );
-    compatible(!(state.kind === 'text' && state.value === ''), 'empty text input cannot reach a Gemini Decisions target');
-    const geminiBlock = (part: DecisionContentPart): Record<string, unknown> => {
-      if (part.type === 'text') return { type: 'text', text: part.text };
-      if (part.type === 'json') return { type: 'text', text: geminiText(part.data) };
-      if ('data' in part.source) return { type: part.type, data: part.source.data, mime_type: part.source.mimeType };
-      compatible(/^https?:\/\//i.test(part.source.uri), `${part.type} URI ${JSON.stringify(part.source.uri)} cannot reach a Gemini Decisions target`);
-      return { type: part.type, uri: part.source.uri };
-    };
     const input = state.kind === 'text'
       ? state.value
       : state.kind === 'json'
-        ? (images.length === 0 ? { type: 'text', text: geminiText(state.value) } : [...images.map(geminiBlock), { type: 'text', text: geminiText(state.value) }])
-        : state.parts.map(geminiBlock);
-    const questions = Object.fromEntries(request.questions.map(q => {
-      compatible(GEMINI_KEY.test(q.name), `question name ${JSON.stringify(q.name)} is not a Gemini question key`);
-      compatible(q.instructions !== undefined, `question ${q.name} has no instructions, which Gemini Decisions requires`);
-      const instructions = q.instructions.kind === 'parts'
-        ? q.instructions.parts.map(p => {
-            compatible(p.type === 'text' || p.type === 'json', `question ${q.name} has ${p.type} instructions, which Gemini Decisions cannot express`);
-            return { type: 'text', text: p.type === 'text' ? p.text : geminiText(p.data) };
-          })
-        : (q.instructions.kind === 'text' ? q.instructions.value : geminiText(q.instructions.value));
-      if (q.type === 'noul') {
-        const criteria = q.criteria === undefined
-          ? {}
-          : {
-              ...(q.criteria.true === undefined ? {} : { true_description: geminiText(q.criteria.true) }),
-              ...(q.criteria.false === undefined ? {} : { false_description: geminiText(q.criteria.false) }),
-            };
-        return [q.name, { type: 'noul', instructions, ...(Object.keys(criteria).length === 0 ? {} : { criteria }) }];
-      }
-      if (q.type === 'choice') {
-        const err = checkOptionKeys(q, 'Gemini option ID', isGeminiOptionKey);
-        if (err !== null) throw new IncompatibilityError(err);
-        return [q.name, {
-          type: 'choice',
-          instructions,
-          criteria: Object.fromEntries(q.options.map(o => [String(o.value), o.description === undefined ? '' : geminiText(o.description)])),
-        }];
-      }
-      const criteria = q.levels.map(l => geminiText(levelEntry(l)));
-      compatible(!criteria.includes(''), `score question ${q.name} has an empty level, which Gemini Decisions rejects`);
-      return [q.name, { type: 'score', instructions, criteria }];
-    }));
-    return { model, input, questions };
+        ? (images.length === 0
+            ? { type: 'text', text: geminiText(state.value) }
+            : [...images.map(geminiMediaBlock), { type: 'text', text: geminiText(state.value) }])
+        : state.parts.map(geminiContentBlock);
+    return {
+      model,
+      input,
+      questions: Object.fromEntries(request.questions.map(q => {
+        if (q.instructions === undefined) throw new Error(`question ${q.name} has no instructions, which Gemini Decisions requires`);
+        const instructions = q.instructions.kind === 'text'
+          ? q.instructions.value
+          : q.instructions.kind === 'json'
+            ? geminiText(q.instructions.value)
+            : q.instructions.parts.map(geminiContentBlock);
+        if (q.type === 'noul') {
+          const criteria = q.criteria === undefined
+            ? {}
+            : {
+                ...(q.criteria.true === undefined ? {} : { true_description: geminiText(q.criteria.true) }),
+                ...(q.criteria.false === undefined ? {} : { false_description: geminiText(q.criteria.false) }),
+              };
+          return [q.name, { type: 'noul', instructions, ...(Object.keys(criteria).length === 0 ? {} : { criteria }) }];
+        }
+        if (q.type === 'choice') {
+          return [q.name, {
+            type: 'choice',
+            instructions,
+            criteria: Object.fromEntries(q.options.map(o => [String(o.value), o.description === undefined ? '' : geminiText(o.description)])),
+          }];
+        }
+        return [q.name, { type: 'score', instructions, criteria: q.levels.map(l => geminiText(levelEntry(l))) }];
+      })),
+    };
   }
-  }
-};
-
-export const decisionRequestIncompatibility = (targetProtocol: DecisionProtocol, request: CanonicalDecisionRequest): string | null => {
-  if (request.sourceProtocol !== undefined && targetProtocol === request.sourceProtocol) return null;
-  try {
-    compileDecisionRequest(targetProtocol, '', request);
-    return null;
-  } catch (error) {
-    if (error instanceof IncompatibilityError) return error.message;
-    throw error;
-  }
-};
-
-export const serializeDecisionRequest = (protocol: DecisionProtocol, model: string, request: CanonicalDecisionRequest): Record<string, unknown> => {
-  try {
-    return compileDecisionRequest(protocol, model, request);
-  } catch (error) {
-    if (error instanceof IncompatibilityError) throw new Error(error.message);
-    throw error;
+  default: throw new Error(`Unhandled decision protocol: ${protocol as string}`);
   }
 };
 
