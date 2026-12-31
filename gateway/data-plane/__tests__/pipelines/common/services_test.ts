@@ -276,6 +276,7 @@ describe('createOnDemandDialFactory & GatewayServices', () => {
       tavily: { apiKey: 'tvly-test-key' },
       microsoftWebIq: { apiKey: '' },
       jina: { apiKey: '' },
+      deepseek: { apiKey: '' },
       passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
     });
 

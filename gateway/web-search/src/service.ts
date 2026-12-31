@@ -22,9 +22,7 @@ export interface CreateLocalWebSearchServiceOptions {
   readonly repo: Repo;
 }
 
-// Per-request local web-search service running Tavily/Jina/Microsoft Web IQ
-// against explicit per-request `repo` bindings, memoizing config/backend
-// resolution across rounds within the run.
+// Share configuration across rounds, but keep page caches local to each session.
 export const createLocalWebSearchService = ({
   repo,
 }: CreateLocalWebSearchServiceOptions): LocalWebSearchService => {

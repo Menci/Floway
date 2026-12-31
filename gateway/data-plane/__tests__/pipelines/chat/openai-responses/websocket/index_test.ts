@@ -215,6 +215,7 @@ const DISABLED_WEB_SEARCH_CONFIG: WebSearchConfig = {
   tavily: { apiKey: '' },
   microsoftWebIq: { apiKey: '' },
   jina: { apiKey: '' },
+  deepseek: { apiKey: '' },
   passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
 };
 

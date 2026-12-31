@@ -1,5 +1,6 @@
 import { expect, test, vi } from 'vitest';
 
+import { createDeepSeekWebSearchBackend } from '../../src/backends/deepseek.ts';
 import { createJinaWebSearchBackend } from '../../src/backends/jina.ts';
 import { createMicrosoftWebIqWebSearchBackend } from '../../src/backends/microsoft-web-iq.ts';
 import { createTavilyWebSearchBackend } from '../../src/backends/tavily.ts';
@@ -246,6 +247,22 @@ test('checks redirect targets on fetch and cache hits for both open and find', a
   }
   expect(fetchPage).toHaveBeenCalledTimes(2);
   expect(await repo.webSearchUsage.listAll()).toMatchObject([{ action: 'fetch_page', requests: 2 }]);
+});
+
+test('DeepSeek rejects index-only queries and restricted reads even after an unrestricted fetch', async () => {
+  const fetch = vi.fn(async () => Response.json({ title: 'Guide', content: 'body' }));
+  const { session, repo } = sessionFor(createDeepSeekWebSearchBackend('test', { fetch }), 'deepseek');
+  const signal = new AbortController().signal;
+  const page = { kind: 'open', id: 1, url: 'https://example.com/' } as const;
+  const first = await session.execute({ operations: [page] }, signal);
+  expect(first.outcomes[0]).toMatchObject({ status: 'ok' });
+  const restricted = await session.execute({ operations: [page], filters: { allowedDomains: ['example.com'] } }, signal);
+  const indexed = await session.execute({ operations: [{ kind: 'search', id: 2, query: 'guide' }], filters: { indexOnly: true } }, signal);
+  for (const result of [restricted, indexed]) {
+    expect(result.outcomes[0]).toMatchObject({ status: 'failed', error: { code: 'unavailable' } });
+  }
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(await repo.webSearchUsage.listAll()).toMatchObject([{ backend: 'deepseek', action: 'fetch_page', requests: 1 }]);
 });
 
 test('find scans the truncated UTF-8 prefix and refetches for a larger byte limit', async () => {

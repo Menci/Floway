@@ -72,6 +72,8 @@ export type WebSearchFetchPageResult =
 // Searches must honor `request.indexOnly`. Whole-page retrieval without a live
 // fallback requires explicit support via `fetchIndexedPage`.
 export interface WebSearchBackend {
+  readonly supportsIndexOnly?: boolean;
+  readonly reportsFinalUrl?: boolean;
   search(request: WebSearchBackendRequest): Promise<WebSearchBackendResult>;
   searchImages(request: WebSearchBackendRequest): Promise<WebSearchImageBackendResult>;
   fetchPage(request: WebSearchFetchPageRequest): Promise<WebSearchFetchPageResult>;
