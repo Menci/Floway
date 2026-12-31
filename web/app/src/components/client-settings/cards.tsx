@@ -13,7 +13,14 @@ import { useId, useMemo, useState } from 'react';
 
 import type { ApiResult } from '../../api/client';
 import type { ControlPlaneModel } from '../../api/types';
-import { type TFunction, useTranslation } from '../../i18n/translation';
+import { useTranslation } from '../../i18n/translation';
+import {
+  ChoiceDropdown,
+  formatInheritedLabel,
+  INHERIT_CHOICE,
+  OverridableBooleanDropdown,
+  OverridableSelectDropdown,
+} from './controls';
 import type { ClientSettingsDraft, DraftOpenAIResponsesRetention } from './draft';
 import { ModelPatternListCard, type ModelPatternPreview } from './model-pattern-list-card';
 import {
@@ -41,8 +48,6 @@ import {
 } from '@floway-dev/gateway-contracts';
 import { modelSupportsDecision, modelSupportsTextChat } from '@floway-dev/upstream-shared';
 import {
-  Dropdown,
-  LISTBOX_POSITIONING,
   OutcomeMessageBar,
   RetentionCombobox,
   SettingsCard,
@@ -53,131 +58,19 @@ import {
   useFormatRetentionSeconds,
   type RetentionComboboxValue,
 } from '@floway-dev/web-ui';
-import { Option, Text } from '@floway-dev/web-winui';
-
-const DROPDOWN_POSITIONING = { ...LISTBOX_POSITIONING, align: 'end' } as const;
-const INHERIT_CHOICE = '__inherit__';
-
-export const formatInheritedLabel = (
-  valueLabel: string,
-  source: ClientSettingsScope,
-  t: TFunction,
-): string => t('settings.client.inheritedValue', {
-  value: valueLabel,
-  source: t(`settings.client.sources.${source}`),
-});
-
-export interface ChoiceOption<T extends string> {
-  readonly value: T;
-  readonly label: string;
-  readonly onClick?: (() => void) | undefined;
-}
-
-export function ChoiceDropdown<T extends string>({
-  disabled,
-  label,
-  onSelect,
-  options,
-  value,
-}: {
-  disabled: boolean;
-  label: string;
-  onSelect: (value: T) => void;
-  options: readonly ChoiceOption<T>[];
-  value: T;
-}) {
-  const selectedLabel = options.find(option => option.value === value)?.label ?? value;
-  return (
-    <Dropdown
-      aria-label={label}
-      disabled={disabled}
-      listWidth="content"
-      onOptionSelect={(_, data) => {
-        if (data.optionValue !== undefined) onSelect(data.optionValue as T);
-      }}
-      positioning={DROPDOWN_POSITIONING}
-      selectedOptions={[value]}
-      value={selectedLabel}
-    >
-      {options.map(option => (
-        <Option
-          key={option.value}
-          {...(option.onClick ? { onClick: option.onClick } : {})}
-          text={option.label}
-          value={option.value}
-        >
-          {option.label}
-        </Option>
-      ))}
-    </Dropdown>
-  );
-}
-
-function OverridableSelectDropdown<T extends string>({
-  disabled,
-  label,
-  labels,
-  onChange,
-  options,
-  parent,
-  value,
-}: {
-  disabled: boolean;
-  label: string;
-  labels?: Readonly<Partial<Record<T, string>>> | undefined;
-  onChange: (next: T | undefined) => void;
-  options: readonly T[];
-  parent: ResolvedSettingValue<T>;
-  value: T | undefined;
-}) {
-  const { t } = useTranslation();
-  const labelOf = (item: T): string => labels?.[item] ?? item;
-  const inheritLabel = formatInheritedLabel(labelOf(parent.value), parent.source, t);
-  return (
-    <ChoiceDropdown<T | typeof INHERIT_CHOICE>
-      disabled={disabled}
-      label={label}
-      onSelect={selected => onChange(selected === INHERIT_CHOICE ? undefined : selected)}
-      options={[
-        { value: INHERIT_CHOICE, label: inheritLabel },
-        ...options.map(option => ({ value: option, label: labelOf(option) })),
-      ]}
-      value={value ?? INHERIT_CHOICE}
-    />
-  );
-}
-
-function OverridableBooleanDropdown({
-  disabled,
-  label,
-  onChange,
-  parent,
-  value,
-}: {
-  disabled: boolean;
-  label: string;
-  onChange: (next: boolean | undefined) => void;
-  parent: ResolvedSettingValue<boolean>;
-  value: boolean | undefined;
-}) {
-  const { t } = useTranslation();
-  return (
-    <OverridableSelectDropdown<'on' | 'off'>
-      disabled={disabled}
-      label={label}
-      labels={{ on: t('ui.on'), off: t('ui.off') }}
-      onChange={next => onChange(next === undefined ? undefined : next === 'on')}
-      options={['on', 'off']}
-      parent={{ value: parent.value ? 'on' : 'off', source: parent.source }}
-      value={value === undefined ? undefined : (value ? 'on' : 'off')}
-    />
-  );
-}
+import { Text } from '@floway-dev/web-winui';
 
 const OPENAI_RESPONSES_RETENTION_PRESETS = [
   { seconds: 7 * OPENAI_RESPONSES_RETENTION_STEP_SECONDS },
   { seconds: 30 * OPENAI_RESPONSES_RETENTION_STEP_SECONDS },
 ] as const;
+
+const parseRetentionInput = (next: RetentionComboboxValue): DraftOpenAIResponsesRetention | undefined => {
+  if (next === 'inherit') return undefined;
+  if (next === 'off') return 0;
+  if (next === 'invalid') return 'invalid';
+  return isOpenAIResponsesRetentionSeconds(next) ? next : 'invalid';
+};
 
 function OverridableOpenAIResponsesRetentionCard({
   disabled,
@@ -228,15 +121,7 @@ function OverridableOpenAIResponsesRetentionCard({
           invalid={invalid}
           label={t('settings.client.openaiResponsesRetention.title')}
           offLabel={t('settings.client.openaiResponsesRetention.offPersist')}
-          onChange={raw => onChange(
-            raw === 'inherit'
-              ? undefined
-              : raw === 'off'
-                ? 0
-                : raw !== 'invalid' && isOpenAIResponsesRetentionSeconds(raw)
-                  ? raw
-                  : 'invalid',
-          )}
+          onChange={raw => onChange(parseRetentionInput(raw))}
           presets={OPENAI_RESPONSES_RETENTION_PRESETS}
           value={comboboxValue}
         />}
@@ -282,21 +167,35 @@ function EarlyStreamResponseCard({
   );
   const expandable = value?.mode === 'per-protocol' || (value === undefined && parent.mode === 'per-protocol');
 
+  const handleTopSelect = (selected: ProtocolTopChoice) => {
+    if (selected === 'per-protocol') {
+      setExplicitPerProtocol(true);
+      onChange({ mode: 'per-protocol', protocols: value?.mode === 'per-protocol' ? { ...value.protocols } : {} });
+      return;
+    }
+    setExplicitPerProtocol(false);
+    onChange(selected === 'inherit' ? undefined : { mode: 'all', value: selected === 'on' });
+  };
+
+  const handleProtocolChange = (protocol: StreamingHttpProtocol, nextValue: boolean | undefined) => {
+    const protocols: Partial<Record<StreamingHttpProtocol, boolean>> =
+      value?.mode === 'per-protocol' ? { ...value.protocols } : {};
+    if (nextValue === undefined) delete protocols[protocol];
+    else protocols[protocol] = nextValue;
+    if (!explicitPerProtocol && parent.mode === 'per-protocol' && Object.keys(protocols).length === 0) {
+      onChange(undefined);
+      return;
+    }
+    onChange({ mode: 'per-protocol', protocols });
+  };
+
   return (
     <SettingsExpander
       action={(
         <ChoiceDropdown<ProtocolTopChoice>
           disabled={disabled}
           label={header}
-          onSelect={selected => {
-            if (selected === 'per-protocol') {
-              setExplicitPerProtocol(true);
-              onChange({ mode: 'per-protocol', protocols: value?.mode === 'per-protocol' ? { ...value.protocols } : {} });
-              return;
-            }
-            setExplicitPerProtocol(false);
-            onChange(selected === 'inherit' ? undefined : { mode: 'all', value: selected === 'on' });
-          }}
+          onSelect={handleTopSelect}
           options={[
             { value: 'inherit', label: inheritTopLabel },
             { value: 'on', label: t('ui.on') },
@@ -323,17 +222,7 @@ function EarlyStreamResponseCard({
                   <OverridableBooleanDropdown
                     disabled={disabled}
                     label={`${header}: ${rowLabel}`}
-                    onChange={nextValue => {
-                      const protocols: Partial<Record<StreamingHttpProtocol, boolean>> =
-                        value?.mode === 'per-protocol' ? { ...value.protocols } : {};
-                      if (nextValue === undefined) delete protocols[protocol];
-                      else protocols[protocol] = nextValue;
-                      onChange(
-                        !explicitPerProtocol && parent.mode === 'per-protocol' && Object.keys(protocols).length === 0
-                          ? undefined
-                          : { mode: 'per-protocol', protocols },
-                      );
-                    }}
+                    onChange={nextValue => handleProtocolChange(protocol, nextValue)}
                     parent={parent.byProtocol[protocol]}
                     value={value?.mode === 'per-protocol' ? value.protocols[protocol] : undefined}
                   />
@@ -429,27 +318,29 @@ function OpenAIChatCompletionsReasoningCard({
     : (explicitCustom ? 'custom' : INHERIT_CHOICE);
   const headerTitle = t('settings.client.openaiChatCompletionsReasoning.title');
 
+  const handleHeaderSelect = (selected: ReasoningHeaderChoice) => {
+    if (selected === INHERIT_CHOICE) {
+      setExplicitCustom(false);
+      const next: Record<string, unknown> = { ...value };
+      for (const key of REASONING_KEYS) delete next[key];
+      onChange(next as ClientSettingsDraft);
+      return;
+    }
+    if (selected === 'custom') {
+      setExplicitCustom(true);
+      return;
+    }
+    setExplicitCustom(false);
+    onChange({ ...value, ...REASONING_PRESETS[selected] });
+  };
+
   return (
     <SettingsExpander
       action={(
         <ChoiceDropdown<ReasoningHeaderChoice>
           disabled={disabled}
           label={headerTitle}
-          onSelect={selected => {
-            if (selected === INHERIT_CHOICE) {
-              setExplicitCustom(false);
-              const next: Record<string, unknown> = { ...value };
-              for (const key of REASONING_KEYS) delete next[key];
-              onChange(next as ClientSettingsDraft);
-              return;
-            }
-            if (selected === 'custom') {
-              setExplicitCustom(true);
-              return;
-            }
-            setExplicitCustom(false);
-            onChange({ ...value, ...REASONING_PRESETS[selected] });
-          }}
+          onSelect={handleHeaderSelect}
           options={[
             { value: INHERIT_CHOICE, label: inheritLabel },
             ...REASONING_PRESET_IDS.map(id => ({

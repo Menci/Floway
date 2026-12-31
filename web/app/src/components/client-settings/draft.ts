@@ -14,27 +14,29 @@ export type ClientSettingsDraft = Omit<ClientSettingsOverrides, 'openaiResponses
   readonly openaiResponsesRetentionSeconds?: DraftOpenAIResponsesRetention;
 };
 
-const hasInvalidPatterns = (patterns: readonly string[] | undefined): boolean =>
+const hasInvalidModelPatternListDraft = (patterns: readonly string[] | undefined): boolean =>
   patterns?.some(pattern => !isValidModelPattern(pattern)) ?? false;
 
 export const hasInvalidClientSettingsDraft = (draft: ClientSettingsDraft): boolean =>
   draft.openaiResponsesRetentionSeconds === 'invalid'
-  || hasInvalidPatterns(draft.anthropicMessagesSafeguardsModels)
-  || hasInvalidPatterns(draft.codexAutoApprovalModels);
+  || hasInvalidModelPatternListDraft(draft.anthropicMessagesSafeguardsModels)
+  || hasInvalidModelPatternListDraft(draft.codexAutoApprovalModels);
 
 export const toClientSettingsOverrides = (draft: ClientSettingsDraft): ClientSettingsOverrides => {
   const { openaiResponsesRetentionSeconds, ...rest } = draft;
   if (openaiResponsesRetentionSeconds === 'invalid') {
     throw new TypeError('Unparseable OpenAI Responses retention reached the request body');
   }
-  if (hasInvalidPatterns(draft.anthropicMessagesSafeguardsModels)) {
+  if (hasInvalidModelPatternListDraft(draft.anthropicMessagesSafeguardsModels)) {
     throw new TypeError('Invalid Anthropic Messages safeguards regex reached the request body');
   }
-  if (hasInvalidPatterns(draft.codexAutoApprovalModels)) {
+  if (hasInvalidModelPatternListDraft(draft.codexAutoApprovalModels)) {
     throw new TypeError('Invalid Codex auto-approval regex reached the request body');
   }
   return normalizeClientSettingsOverrides(
-    openaiResponsesRetentionSeconds === undefined ? rest : { ...rest, openaiResponsesRetentionSeconds },
+    openaiResponsesRetentionSeconds === undefined
+      ? rest
+      : { ...rest, openaiResponsesRetentionSeconds },
   );
 };
 

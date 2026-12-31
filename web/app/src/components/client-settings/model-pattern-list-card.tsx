@@ -2,7 +2,7 @@ import { DeleteRegular, Info16Regular } from '@fluentui/react-icons';
 import { Fragment, type ReactNode, useRef, useState } from 'react';
 
 import { useTranslation } from '../../i18n/translation';
-import { ChoiceDropdown, formatInheritedLabel } from './cards';
+import { ChoiceDropdown, formatInheritedLabel } from './controls';
 import {
   isValidModelPattern,
   matchModelPatterns,
@@ -213,26 +213,50 @@ export function ModelPatternListCard({
   const showTrailingRow = effectiveRules.length === 0 || effectiveRules[effectiveRules.length - 1]!.trim() !== '';
   const actionsClass = `${styles.rowActions} ${effectiveRules.length > 1 ? 'w-[48px]' : 'w-[24px]'}`;
 
-  const visibleMatches = matchedEntries.slice(0, MAX_VISIBLE_MATCHED_SLUGS);
-  const overflowCount = matchedEntries.length - visibleMatches.length;
-  const statusContent = preview?.status === 'error'
-    ? t('settings.client.modelPatterns.previewUnavailable')
-    : preview?.status !== 'ready' || hasInvalid
-      ? t(matchMode === 'all' ? 'settings.client.modelPatterns.fallbackPending' : 'settings.client.modelPatterns.matchedPending')
-      : matchedEntries.length === 0
-        ? (noMatchLabel ?? t('settings.client.modelPatterns.noMatch'))
-        : (
-            <>
-              {t(matchMode === 'all' ? 'settings.client.modelPatterns.fallbackPrefix' : 'settings.client.modelPatterns.matchedPrefix')}
-              {visibleMatches.map((entry, idx) => (
-                <Fragment key={entry.modelId}>
-                  {idx > 0 && <span className="font-mono">, </span>}
-                  <code className="text-fui-fg1">{entry.modelId}</code>
-                </Fragment>
-              ))}
-              {overflowCount > 0 && t('settings.client.modelPatterns.matchedOverflow', { count: overflowCount })}
-            </>
-          );
+  const handleModeSelect = (selected: PatternListMode) => {
+    setTouched(new Set());
+    if (selected === 'inherit' || selected === 'empty') {
+      setExplicitCustom(false);
+      onChange(selected === 'inherit' ? undefined : []);
+      return;
+    }
+    setExplicitCustom(true);
+    if (value !== undefined && value.length > 0) return;
+    const seeded = value === undefined && parent.value.length > 0 ? [...parent.value] : [defaultSeed];
+    setRowIds(seeded.map(() => allocateRowKey()));
+    setTrailingKey(allocateRowKey());
+    onChange(seeded);
+  };
+
+  const renderStatusContent = (): ReactNode => {
+    if (preview?.status === 'error') {
+      return t('settings.client.modelPatterns.previewUnavailable');
+    }
+    if (preview?.status !== 'ready' || hasInvalid) {
+      return t(matchMode === 'all'
+        ? 'settings.client.modelPatterns.fallbackPending'
+        : 'settings.client.modelPatterns.matchedPending');
+    }
+    if (matchedEntries.length === 0) {
+      return noMatchLabel ?? t('settings.client.modelPatterns.noMatch');
+    }
+    const visibleMatches = matchedEntries.slice(0, MAX_VISIBLE_MATCHED_SLUGS);
+    const overflowCount = matchedEntries.length - visibleMatches.length;
+    return (
+      <>
+        {t(matchMode === 'all'
+          ? 'settings.client.modelPatterns.fallbackPrefix'
+          : 'settings.client.modelPatterns.matchedPrefix')}
+        {visibleMatches.map((entry, idx) => (
+          <Fragment key={entry.modelId}>
+            {idx > 0 && <span className="font-mono">, </span>}
+            <code className="text-fui-fg1">{entry.modelId}</code>
+          </Fragment>
+        ))}
+        {overflowCount > 0 && t('settings.client.modelPatterns.matchedOverflow', { count: overflowCount })}
+      </>
+    );
+  };
 
   return (
     <SettingsExpander
@@ -240,20 +264,7 @@ export function ModelPatternListCard({
         <ChoiceDropdown<PatternListMode>
           disabled={disabled}
           label={header}
-          onSelect={selected => {
-            setTouched(new Set());
-            if (selected === 'inherit' || selected === 'empty') {
-              setExplicitCustom(false);
-              onChange(selected === 'inherit' ? undefined : []);
-              return;
-            }
-            setExplicitCustom(true);
-            if (value !== undefined && value.length > 0) return;
-            const seeded = value === undefined && parent.value.length > 0 ? [...parent.value] : [defaultSeed];
-            setRowIds(seeded.map(() => allocateRowKey()));
-            setTrailingKey(allocateRowKey());
-            onChange(seeded);
-          }}
+          onSelect={handleModeSelect}
           options={[
             { value: 'inherit', label: inheritLabel },
             { value: 'empty', label: emptyLabel },
@@ -354,7 +365,7 @@ export function ModelPatternListCard({
                 type="button"
               />
             </Tooltip>
-            <Text className={styles.caption} role="status" size={200}>{statusContent}</Text>
+            <Text className={styles.caption} role="status" size={200}>{renderStatusContent()}</Text>
           </div>
         </div>
       )}
