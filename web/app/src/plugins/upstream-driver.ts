@@ -32,46 +32,19 @@ export interface UpstreamContributionDriverDeps {
   ) => AnyUpstreamWebRegistration;
 }
 
-interface AppliedLocaleOverlay {
-  readonly bundle: Readonly<Record<string, unknown>>;
-  readonly overwrite: boolean;
-}
-
 interface TrackedUpstreamPluginState {
   readonly kinds: readonly string[];
   readonly degradedKinds: readonly string[];
-  readonly appliedLocales: Map<string, AppliedLocaleOverlay>;
+  readonly locales: Map<string, { readonly bundle: Readonly<Record<string, unknown>>; readonly overwrite: boolean }>;
 }
-
-const clearDegradedKinds = (kinds: readonly string[]): void => {
-  for (const kind of kinds) {
-    upstreamWebRegistry.clearDegradedFallback(kind);
-  }
-};
 
 export const createUpstreamContributionDriver = (
   deps: UpstreamContributionDriverDeps,
 ): WebPluginContributionDriver => {
-  // Built-in `upstreamVendors.<kind>` snapshots keyed by language -> kind.
+  // Built-in `upstreamVendors.<kind>` snapshots keyed by "${language}\0${kind}".
   // `null` records that no built-in bundle existed before a plugin created it.
-  const baselineLocales = new Map<string, Map<string, Record<string, unknown> | null>>();
+  const baselineLocales = new Map<string, Record<string, unknown> | null>();
   const trackedByPlugin = new Map<string, TrackedUpstreamPluginState>();
-
-  const snapshotBaselineOnce = (language: string, kind: string): void => {
-    let byKind = baselineLocales.get(language);
-    if (byKind === undefined) {
-      byKind = new Map();
-      baselineLocales.set(language, byKind);
-    }
-    if (byKind.has(kind)) return;
-
-    const existing: unknown = i18n.getResource(language, 'translation', `upstreamVendors.${kind}`);
-    if (existing !== undefined && existing !== null && typeof existing === 'object' && !Array.isArray(existing)) {
-      byKind.set(kind, structuredClone(existing as Record<string, unknown>));
-    } else {
-      byKind.set(kind, null);
-    }
-  };
 
   const applyLocaleToKinds = (
     language: string,
@@ -81,16 +54,19 @@ export const createUpstreamContributionDriver = (
   ): void => {
     for (const kind of kinds) {
       if (isNamespacedUpstreamKind(kind)) {
-        i18n.addResourceBundle(
-          language,
-          upstreamVendorLocaleNamespace(kind),
-          structuredClone(bundle),
-          true,
-          overwrite,
-        );
+        i18n.addResourceBundle(language, upstreamVendorLocaleNamespace(kind), structuredClone(bundle), true, overwrite);
         continue;
       }
-      snapshotBaselineOnce(language, kind);
+      const baselineKey = `${language}\0${kind}`;
+      if (!baselineLocales.has(baselineKey)) {
+        const existing: unknown = i18n.getResource(language, 'translation', `upstreamVendors.${kind}`);
+        baselineLocales.set(
+          baselineKey,
+          existing !== null && typeof existing === 'object' && !Array.isArray(existing)
+            ? structuredClone(existing as Record<string, unknown>)
+            : null,
+        );
+      }
       i18n.addResourceBundle(
         language,
         'translation',
@@ -101,72 +77,50 @@ export const createUpstreamContributionDriver = (
     }
   };
 
-  const restoreLocaleKind = (language: string, kind: string): boolean => {
-    if (isNamespacedUpstreamKind(kind)) {
-      const ns = upstreamVendorLocaleNamespace(kind);
-      if (!i18n.hasResourceBundle(language, ns)) return false;
-      i18n.removeResourceBundle(language, ns);
-      return true;
-    }
-
-    const byKind = baselineLocales.get(language);
-    if (byKind === undefined || !byKind.has(kind)) return false;
-    const baseline = byKind.get(kind)!;
-    const translation = i18n.getResourceBundle(language, 'translation') as
-      | { upstreamVendors?: Record<string, unknown> }
-      | undefined;
-    if (translation?.upstreamVendors === undefined) return false;
-
-    if (baseline === null) {
-      if (!Object.hasOwn(translation.upstreamVendors, kind)) return false;
-      delete translation.upstreamVendors[kind];
-      return true;
-    }
-
-    translation.upstreamVendors[kind] = structuredClone(baseline);
-    return true;
-  };
-
-  const findOtherLocaleOwner = (
-    excludedPluginId: string,
-    kind: string,
-    language: string,
-  ): AppliedLocaleOverlay | null => {
-    const activeOwner = upstreamWebRegistry.getPluginOwner(kind);
-    if (activeOwner !== null && activeOwner !== excludedPluginId) {
-      const ownerOverlay = trackedByPlugin.get(activeOwner)?.appliedLocales.get(language);
-      if (ownerOverlay !== undefined) return ownerOverlay;
-    }
-    return null;
-  };
-
   const revertPluginLocales = (pluginId: string, refresh = true): boolean => {
     const previous = trackedByPlugin.get(pluginId);
-    if (previous === undefined || previous.appliedLocales.size === 0) return false;
+    if (previous === undefined || previous.locales.size === 0) return false;
 
     let changed = false;
-    for (const language of previous.appliedLocales.keys()) {
+    for (const language of previous.locales.keys()) {
+      const translation = i18n.getResourceBundle(language, 'translation') as
+        | { upstreamVendors?: Record<string, unknown> }
+        | undefined;
       for (const kind of previous.kinds) {
-        if (restoreLocaleKind(language, kind)) {
-          changed = true;
+        const baselineKey = `${language}\0${kind}`;
+        if (isNamespacedUpstreamKind(kind)) {
+          const ns = upstreamVendorLocaleNamespace(kind);
+          if (i18n.hasResourceBundle(language, ns)) {
+            i18n.removeResourceBundle(language, ns);
+            changed = true;
+          }
+        } else if (baselineLocales.has(baselineKey) && translation?.upstreamVendors !== undefined) {
+          const baseline = baselineLocales.get(baselineKey)!;
+          if (baseline === null) {
+            if (Object.hasOwn(translation.upstreamVendors, kind)) {
+              delete translation.upstreamVendors[kind];
+              changed = true;
+            }
+          } else {
+            translation.upstreamVendors[kind] = structuredClone(baseline);
+            changed = true;
+          }
         }
-        const remainingOwner = findOtherLocaleOwner(pluginId, kind, language);
-        if (remainingOwner !== null) {
+
+        const activeOwner = upstreamWebRegistry.getPluginOwner(kind);
+        const remainingOwner = activeOwner !== null && activeOwner !== pluginId
+          ? trackedByPlugin.get(activeOwner)?.locales.get(language)
+          : undefined;
+        if (remainingOwner !== undefined) {
           applyLocaleToKinds(language, [kind], remainingOwner.bundle, remainingOwner.overwrite);
           changed = true;
         } else {
-          const byKind = baselineLocales.get(language);
-          byKind?.delete(kind);
-          if (byKind?.size === 0) {
-            baselineLocales.delete(language);
-          }
+          baselineLocales.delete(baselineKey);
         }
       }
     }
 
-    if (changed && refresh) {
-      refreshTranslations();
-    }
+    if (changed && refresh) refreshTranslations();
     return changed;
   };
 
@@ -200,48 +154,39 @@ export const createUpstreamContributionDriver = (
           },
         },
         commit(locales: readonly StagedPluginLocaleEntry[]) {
-          const previous = trackedByPlugin.get(pluginId);
-          if (previous !== undefined) {
-            clearDegradedKinds(previous.degradedKinds);
+          for (const kind of trackedByPlugin.get(pluginId)?.degradedKinds ?? []) {
+            upstreamWebRegistry.clearDegradedFallback(kind);
           }
 
           for (const { registration } of staged) {
             upstreamWebRegistry.clearDegradedFallback(registration.kind);
           }
 
-          const wrapped = staged.map(({ registration, declaredDisplayName }) =>
-            deps.wrapRegistration(pluginId, entry.sha256, registration, declaredDisplayName));
-          upstreamWebRegistry.setPluginOverlay(pluginId, wrapped);
+          upstreamWebRegistry.setPluginOverlay(
+            pluginId,
+            staged.map(({ registration, declaredDisplayName }) =>
+              deps.wrapRegistration(pluginId, entry.sha256, registration, declaredDisplayName)),
+          );
 
           // Revert prior locale overlays from an older version of this plugin before
           // applying the new version's staged bundles so removed keys never linger.
           const revertedPreviousLocales = revertPluginLocales(pluginId, false);
-
-          const declaredKinds = (entry.contributions.upstreams ?? []).map(upstream => upstream.kind);
           const activeKinds = staged.length > 0
             ? staged.map(({ registration }) => registration.kind)
-            : declaredKinds;
-
-          const appliedLocales = new Map<string, AppliedLocaleOverlay>();
-          let appliedAny = false;
-          for (const localeEntry of locales) {
-            if (activeKinds.length > 0) {
-              applyLocaleToKinds(localeEntry.language, activeKinds, localeEntry.bundle, localeEntry.overwrite);
-              appliedAny = true;
+            : [...declaredByKind.keys()];
+          if (activeKinds.length > 0) {
+            for (const locale of locales) {
+              applyLocaleToKinds(locale.language, activeKinds, locale.bundle, locale.overwrite);
             }
-            appliedLocales.set(localeEntry.language, {
-              bundle: localeEntry.bundle,
-              overwrite: localeEntry.overwrite,
-            });
           }
-          if (revertedPreviousLocales && !appliedAny) {
+          if (revertedPreviousLocales && (activeKinds.length === 0 || locales.length === 0)) {
             refreshTranslations();
           }
 
           trackedByPlugin.set(pluginId, {
             kinds: activeKinds,
             degradedKinds: [],
-            appliedLocales,
+            locales: new Map(locales.map(l => [l.language, { bundle: l.bundle, overwrite: l.overwrite }])),
           });
         },
       };
@@ -252,15 +197,16 @@ export const createUpstreamContributionDriver = (
       upstreamWebRegistry.clearPluginOverlay(pluginId);
       revertPluginLocales(pluginId);
       if (previous !== undefined) {
-        clearDegradedKinds(previous.degradedKinds);
+        for (const kind of previous.degradedKinds) {
+          upstreamWebRegistry.clearDegradedFallback(kind);
+        }
         trackedByPlugin.delete(pluginId);
       }
     },
 
     markDegraded(pluginId, entry, diagnostics) {
-      const declared = entry.contributions.upstreams ?? [];
       const degradedKinds: string[] = [];
-      for (const upstream of declared) {
+      for (const upstream of entry.contributions.upstreams ?? []) {
         if (!upstreamWebRegistry.isBuiltin(upstream.kind)) {
           upstreamWebRegistry.setDegradedFallback(
             deps.createDegradedRegistration(upstream.kind, upstream.displayName, diagnostics),
@@ -268,31 +214,19 @@ export const createUpstreamContributionDriver = (
           degradedKinds.push(upstream.kind);
         }
       }
-      trackedByPlugin.set(pluginId, {
-        kinds: [],
-        degradedKinds,
-        appliedLocales: new Map(),
-      });
+      trackedByPlugin.set(pluginId, { kinds: [], degradedKinds, locales: new Map() });
     },
 
     handleLanguageChange(pluginId, language, bundle, overwrite) {
       const tracked = trackedByPlugin.get(pluginId)!;
       if (tracked.kinds.length === 0) return;
       applyLocaleToKinds(language, tracked.kinds, bundle, overwrite);
-      tracked.appliedLocales.set(language, { bundle, overwrite });
+      tracked.locales.set(language, { bundle, overwrite });
     },
 
-    hasContributions(entry) {
-      return (entry.contributions.upstreams?.length ?? 0) > 0;
-    },
-
-    declaresAnyId(entry, ids) {
-      return (entry.contributions.upstreams ?? []).some(upstream => ids.has(upstream.kind));
-    },
-
-    findMissingIds(ids) {
-      return ids.filter(kind => !upstreamWebRegistry.has(kind));
-    },
+    hasContributions: entry => (entry.contributions.upstreams?.length ?? 0) > 0,
+    declaresAnyId: (entry, ids) => (entry.contributions.upstreams ?? []).some(upstream => ids.has(upstream.kind)),
+    findMissingIds: ids => ids.filter(kind => !upstreamWebRegistry.has(kind)),
 
     registerUnknownDegradedFallback(kind) {
       if (!upstreamWebRegistry.has(kind)) {

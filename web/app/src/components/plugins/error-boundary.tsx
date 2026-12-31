@@ -45,31 +45,22 @@ function PluginRenderCrashFallback({
   showIssues: boolean;
 }) {
   const { t } = useTranslation();
-  const description = configPreview !== undefined
-    ? t('plugins.errorBoundary.description')
-    : t('plugins.errorBoundary.descriptionNoPreview');
-
   const banner = (
     <MessageBar intent="error">
       <MessageBarBody>
         <MessageBarTitle>{t('plugins.errorBoundary.title')}</MessageBarTitle>
-        {description}
+        {t(configPreview !== undefined ? 'plugins.errorBoundary.description' : 'plugins.errorBoundary.descriptionNoPreview')}
       </MessageBarBody>
     </MessageBar>
   );
-
-  if (!showIssues && configPreview === undefined) {
-    return banner;
-  }
+  if (!showIssues && configPreview === undefined) return banner;
 
   return (
     <div className="grid gap-3">
       {banner}
       <div className={SETTINGS_PAGE_CLASS}>
         {showIssues && <PluginIssuesExpander diagnostics={[diagnostic]} />}
-        {configPreview !== undefined && (
-          <PluginConfigPreview value={configPreview} />
-        )}
+        {configPreview !== undefined && <PluginConfigPreview value={configPreview} />}
       </div>
     </div>
   );
@@ -79,10 +70,7 @@ export class PluginErrorBoundary extends Component<PluginErrorBoundaryProps, Plu
   override state: PluginErrorBoundaryState = { diagnostic: null };
 
   static getDerivedStateFromError(error: unknown): PluginErrorBoundaryState {
-    const normalized = error instanceof Error ? error : new Error(String(error));
-    return {
-      diagnostic: buildRenderCrashDiagnostic(normalized),
-    };
+    return { diagnostic: buildRenderCrashDiagnostic(error instanceof Error ? error : new Error(String(error))) };
   }
 
   override componentDidCatch(error: Error, info: ErrorInfo): void {

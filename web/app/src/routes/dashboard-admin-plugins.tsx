@@ -2,23 +2,19 @@ import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 
 import { api, callApi } from '../api/client';
 import {
-  downloadPlugin,
+  syncAndReloadPlugins,
   togglePluginEnabled,
   uninstallPlugin,
-  type PluginActionContext,
 } from '../components/plugins/actions';
-import { archiveUploadOptions } from '../components/plugins/archive-io';
-import {
-  reloadPlugins,
-  usePluginsDataStore,
-} from '../components/plugins/data-store';
+import { archiveUploadOptions, downloadPluginArchive } from '../components/plugins/archive-io';
+import { usePluginsDataStore } from '../components/plugins/data-store';
 import { PluginDevelopmentSection } from '../components/plugins/development-section';
 import { pluginDisplayName } from '../components/plugins/format';
 import { PluginInstallDialog, type StagedPluginUpload } from '../components/plugins/install-dialog';
+import { PluginSyncErrorBanner } from '../components/plugins/issues-expander';
 import { PluginsList } from '../components/plugins/list';
 import { useTranslation } from '../i18n/translation';
 import { useWebPluginClientState } from '../plugins/client-state';
-import { syncWebPlugins } from '../plugins/loader';
 import type { Route } from './+types/dashboard-admin-plugins';
 import { requireDashboardAdmin } from './guards';
 import {
@@ -35,7 +31,6 @@ import {
   SETTINGS_PAGE_CLASS,
   useOutcomeToasts,
 } from '@floway-dev/web-ui';
-import { MessageBar, MessageBarBody, MessageBarTitle } from '@floway-dev/web-winui';
 
 export async function clientLoader({ request }: Route.ClientLoaderArgs) {
   await requireDashboardAdmin(request);
@@ -47,11 +42,8 @@ export default function DashboardAdminPlugins() {
   const toasts = useOutcomeToasts();
   const webClientState = useWebPluginClientState();
   const plugins = usePluginsDataStore(state => state.plugins);
-  const sdkMeta = usePluginsDataStore(state => state.sdkMeta);
-  const sdkError = usePluginsDataStore(state => state.sdkError);
   const pageError = usePluginsDataStore(state => state.error);
   const setPageError = usePluginsDataStore(state => state.setError);
-  const setSdkError = usePluginsDataStore(state => state.setSdkError);
   const upsertPluginLocal = usePluginsDataStore(state => state.upsertPluginLocal);
 
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -59,44 +51,37 @@ export default function DashboardAdminPlugins() {
   const [committing, setCommitting] = useState(false);
   const [commitError, setCommitError] = useState<string | null>(null);
   const installInputRef = useRef<HTMLInputElement>(null);
-  const validationSeqRef = useRef(0);
   const validationAbortRef = useRef<AbortController | null>(null);
 
   const cancelPendingValidation = () => {
-    validationSeqRef.current += 1;
     validationAbortRef.current?.abort();
     validationAbortRef.current = null;
   };
 
-  useEffect(() => () => {
-    cancelPendingValidation();
-  }, []);
+  useEffect(() => cancelPendingValidation, []);
 
-  const markBusy = (id: string, busy: boolean) => {
+  const runWithBusy = async <T,>(id: string, fn: () => Promise<T>): Promise<T> => {
     setBusyIds(current => {
       const next = new Set(current);
-      if (busy) next.add(id);
-      else next.delete(id);
+      next.add(id);
       return next;
     });
-  };
-
-  const actionContext: PluginActionContext = {
-    isBusy: id => busyIds.has(id),
-    setBusy: markBusy,
-    onError: setPageError,
-    language: i18n.language,
-    t,
-    toasts,
+    try {
+      return await fn();
+    } finally {
+      setBusyIds(current => {
+        const next = new Set(current);
+        next.delete(id);
+        return next;
+      });
+    }
   };
 
   const existingForStaged = stagedUpload?.phase === 'ready' && plugins !== null
     ? plugins.find(item => item.id === stagedUpload.report.id) ?? null
     : null;
 
-  const openInstallPicker = () => {
-    installInputRef.current?.click();
-  };
+  const openInstallPicker = () => installInputRef.current?.click();
 
   const closeInstallDialog = () => {
     cancelPendingValidation();
@@ -110,7 +95,6 @@ export default function DashboardAdminPlugins() {
     if (!file) return;
 
     cancelPendingValidation();
-    const seq = validationSeqRef.current;
     const controller = new AbortController();
     validationAbortRef.current = controller;
 
@@ -120,24 +104,23 @@ export default function DashboardAdminPlugins() {
     try {
       bytes = await file.arrayBuffer();
     } catch (error) {
-      if (validationSeqRef.current !== seq) return;
+      if (controller.signal.aborted) return;
       setStagedUpload({ phase: 'error', error: errorMessage(error) });
       return;
     }
 
-    if (validationSeqRef.current !== seq) return;
+    if (controller.signal.aborted) return;
     setStagedUpload({ phase: 'validating', fileName: file.name });
 
     const result = await callApi(() =>
       api.api.plugins.validate.$post(undefined, archiveUploadOptions(bytes, controller.signal)));
-    if (validationSeqRef.current !== seq) return;
+    if (controller.signal.aborted) return;
 
-    if (result.error) {
-      setStagedUpload({ phase: 'error', error: result.error.message });
-      return;
-    }
-
-    setStagedUpload({ phase: 'ready', bytes, report: result.data });
+    setStagedUpload(
+      result.error
+        ? { phase: 'error', error: result.error.message }
+        : { phase: 'ready', bytes, report: result.data },
+    );
   };
 
   const handleCommitInstall = async (upload: Extract<StagedPluginUpload, { phase: 'ready' }>) => {
@@ -149,10 +132,7 @@ export default function DashboardAdminPlugins() {
       isUpdate ? 'plugins.install.toast.updatePending' : 'plugins.install.toast.pending',
       { name: pluginDisplayName(upload.report, i18n.language) },
     ));
-    const result = await callApi(() => api.api.plugins.$post(
-      undefined,
-      archiveUploadOptions(upload.bytes),
-    ));
+    const result = await callApi(() => api.api.plugins.$post(undefined, archiveUploadOptions(upload.bytes)));
 
     if (result.error) {
       handle.settle();
@@ -162,12 +142,10 @@ export default function DashboardAdminPlugins() {
     }
 
     setStagedUpload(null);
-    await syncWebPlugins();
-    const refreshed = await reloadPlugins();
-    if (refreshed.error !== null) {
+    await syncAndReloadPlugins(error => {
       upsertPluginLocal(result.data);
-      setPageError(refreshed.error);
-    }
+      setPageError(error);
+    });
     setCommitting(false);
     handle.succeed(t(
       isUpdate ? 'plugins.install.toast.updateSuccess' : 'plugins.install.toast.success',
@@ -175,39 +153,36 @@ export default function DashboardAdminPlugins() {
     ));
   };
 
-  const handleToggleEnabled = (plugin: PluginRuntimeReport, enabled: boolean) =>
-    togglePluginEnabled(plugin, enabled, actionContext);
+  const handleToggleEnabled = async (plugin: PluginRuntimeReport, enabled: boolean) => {
+    if (busyIds.has(plugin.id)) return;
+    await runWithBusy(plugin.id, () =>
+      togglePluginEnabled(plugin, enabled, { language: i18n.language, t, toasts, onError: setPageError }));
+  };
 
-  const handleDownload = (plugin: PluginRuntimeReport) =>
-    downloadPlugin(plugin, actionContext);
+  const handleDownload = async (plugin: PluginRuntimeReport) => {
+    if (busyIds.has(plugin.id)) return;
+    await runWithBusy(plugin.id, async () => {
+      setPageError(null);
+      const err = await downloadPluginArchive(plugin);
+      if (err !== null) setPageError(err);
+    });
+  };
 
   const handleUninstall = async (plugin: PluginRuntimeReport): Promise<string | null> => {
-    const outcome = await uninstallPlugin(plugin, actionContext);
-    return outcome.status === 'error' ? outcome.error : null;
+    if (busyIds.has(plugin.id)) return null;
+    return await runWithBusy(plugin.id, () =>
+      uninstallPlugin(plugin, { language: i18n.language, t, toasts }));
   };
 
   return (
     <section className={`dashboard-page ${SETTINGS_COLUMN_MAX_WIDTH_CLASS}`}>
       <PageHeader className={SETTINGS_COLUMN_MAX_WIDTH_CLASS} title={t('plugins.title')} />
-
-      {webClientState.syncError !== null && (
-        <MessageBar intent="error">
-          <MessageBarBody>
-            <MessageBarTitle>{t('plugins.syncError.title')}</MessageBarTitle>
-            {t('plugins.syncError.detail', { message: webClientState.syncError })}
-          </MessageBarBody>
-        </MessageBar>
-      )}
-
-      {pageError && (
-        <OutcomeMessageBar onDismiss={() => setPageError(null)}>{pageError}</OutcomeMessageBar>
-      )}
+      <PluginSyncErrorBanner syncError={webClientState.syncError} />
+      {pageError && <OutcomeMessageBar onDismiss={() => setPageError(null)}>{pageError}</OutcomeMessageBar>}
 
       <div aria-label={t('plugins.list.ariaLabel')} className={SETTINGS_PAGE_CLASS} role="region">
         {plugins === null ? (
-          <Panel>
-            <EmptyStateLine>{t('common.errors.viewUnavailable')}</EmptyStateLine>
-          </Panel>
+          <Panel><EmptyStateLine>{t('common.errors.viewUnavailable')}</EmptyStateLine></Panel>
         ) : (
           <PluginsList
             busyIds={busyIds}
@@ -220,7 +195,7 @@ export default function DashboardAdminPlugins() {
           />
         )}
 
-        <PluginDevelopmentSection onError={setSdkError} sdkError={sdkError} sdkMeta={sdkMeta} />
+        <PluginDevelopmentSection />
       </div>
 
       <input

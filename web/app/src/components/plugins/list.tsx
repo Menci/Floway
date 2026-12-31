@@ -17,7 +17,7 @@ import {
   pluginProvidesText,
   sortPluginsByDisplayName,
 } from './format';
-import { usePluginSharedStyles } from './styles';
+import { pluginIconToneClass, usePluginSharedStyles } from './styles';
 import type { PluginRuntimeReport } from '@floway-dev/gateway-plugins-shared';
 import { slideForwardNavigation } from '@floway-dev/web-lib';
 import {
@@ -57,35 +57,14 @@ const useStyles = makeStyles({
     textOverflow: 'ellipsis',
     whiteSpace: 'nowrap',
   },
-  metaFixed: {
-    flexShrink: 0,
-    whiteSpace: 'nowrap',
-  },
-  trailing: {
-    alignItems: 'center',
-    columnGap: '16px',
-    display: 'flex',
-    flexShrink: 0,
-  },
-  tooltipGrid: {
-    display: 'grid',
-    gap: '6px',
-    maxWidth: '340px',
-    paddingBlock: '2px',
-  },
-  tooltipSection: {
-    display: 'grid',
-    gap: '2px',
-  },
-  tooltipList: {
-    display: 'grid',
-    gap: '1px',
-  },
+  metaFixed: { flexShrink: 0, whiteSpace: 'nowrap' },
+  trailing: { alignItems: 'center', columnGap: '16px', display: 'flex', flexShrink: 0 },
+  tooltipGrid: { display: 'grid', gap: '6px', maxWidth: '340px', paddingBlock: '2px' },
+  tooltipSection: { display: 'grid', gap: '2px' },
+  tooltipList: { display: 'grid', gap: '1px' },
   // DevHome ExperimentalFeaturesPage bare flush-left empty list message.
   // https://github.com/microsoft/devhome/blob/d52734ce0e33a82af3313d24c3c2979c37b68bab/settings/DevHome.Settings/Views/ExperimentalFeaturesPage.xaml#L62-L64
-  emptyInline: {
-    padding: '12px 2px',
-  },
+  emptyInline: { padding: '12px 2px' },
 });
 
 export function PluginsList({
@@ -172,34 +151,22 @@ function PluginCardRow({
   const displayName = pluginDisplayName(plugin, i18n.language);
   const author = plugin.manifest?.author?.trim() ?? '';
   const description = pluginDescription(plugin, i18n.language);
-
-  const iconClassName = !plugin.enabled
-    ? sharedStyles.disabledIcon
-    : issue?.tone === 'critical'
-      ? sharedStyles.criticalTone
-      : issue?.tone === 'caution'
-        ? sharedStyles.cautionTone
-        : undefined;
-
-  const parts: Array<{ key: string; node: ReactNode; fixed?: boolean }> = [];
-  if (issue !== null) {
-    parts.push({
-      key: 'issue',
-      fixed: true,
-      node: (
-        <span className={issue.tone === 'critical' ? sharedStyles.criticalTone : sharedStyles.cautionTone}>
-          {issue.shortLabel}
-        </span>
-      ),
-    });
-  }
-  parts.push({ key: 'version', fixed: true, node: plugin.version });
-  if (author.length > 0) {
-    parts.push({ key: 'author', fixed: true, node: author });
-  }
-  if (description.length > 0) {
-    parts.push({ key: 'description', node: description });
-  }
+  const parts: Array<{ key: string; node: ReactNode; fixed?: boolean }> = [
+    ...(issue !== null
+      ? [{
+          key: 'issue',
+          fixed: true,
+          node: (
+            <span className={issue.tone === 'critical' ? sharedStyles.criticalTone : sharedStyles.cautionTone}>
+              {issue.shortLabel}
+            </span>
+          ),
+        }]
+      : []),
+    { key: 'version', fixed: true, node: plugin.version },
+    ...(author.length > 0 ? [{ key: 'author', fixed: true, node: author }] : []),
+    ...(description.length > 0 ? [{ key: 'description', node: description }] : []),
+  ];
 
   const openDeleteFlyout = () => {
     // Open after Fluent's Menu completes its close transition and focus return
@@ -230,10 +197,7 @@ function PluginCardRow({
               </MenuTrigger>
               <MenuPopover>
                 <MenuList>
-                  <MenuItem
-                    icon={<ArrowDownloadRegular />}
-                    onClick={() => void onDownload(plugin)}
-                  >
+                  <MenuItem icon={<ArrowDownloadRegular />} onClick={() => void onDownload(plugin)}>
                     {t('plugins.actions.download')}
                   </MenuItem>
                   <MenuItem
@@ -283,7 +247,7 @@ function PluginCardRow({
         }
         header={<Text block truncate wrap={false}>{displayName}</Text>}
         icon={<PuzzlePiece24Regular />}
-        iconClassName={iconClassName}
+        iconClassName={pluginIconToneClass(sharedStyles, plugin.enabled, issue?.tone)}
         navigationOptions={slideForwardNavigation}
         to={detailPath}
       />
@@ -305,47 +269,41 @@ function PluginMetaTooltip({
   const uniqueUsage = dedupePluginUsageRefs(plugin.inUse);
   const author = plugin.manifest?.author?.trim() ?? '';
   const description = pluginDescription(plugin, i18n.language);
+  const rows: Array<{ readonly key: string; readonly label: string; readonly body: ReactNode }> = [
+    ...(issue !== null
+      ? [{
+          key: 'issue',
+          label: issue.title,
+          body: <Text className="text-fui-fg2" size={200}><InlineMarkdown>{issue.detail}</InlineMarkdown></Text>,
+        }]
+      : []),
+    { key: 'id', label: t('plugins.detail.pluginId'), body: <Text font="monospace" size={200}>{plugin.id}</Text> },
+    ...(author.length > 0 ? [{ key: 'author', label: t('plugins.detail.author'), body: <Text size={200}>{author}</Text> }] : []),
+    ...(description.length > 0 ? [{ key: 'desc', label: t('plugins.detail.description'), body: <Text size={200}>{description}</Text> }] : []),
+    ...(provides.length > 0 ? [{ key: 'provides', label: t('plugins.detail.provides'), body: <Text size={200}>{provides}</Text> }] : []),
+    ...(uniqueUsage.length > 0
+      ? [{
+          key: 'usedBy',
+          label: t('plugins.detail.usedBy'),
+          body: (
+            <div className={styles.tooltipList}>
+              {uniqueUsage.map(({ key, ref }) => (
+                <Text key={key} size={200}>{ref.resourceName}</Text>
+              ))}
+            </div>
+          ),
+        }]
+      : []),
+  ];
 
   return (
     <div className={styles.tooltipGrid}>
-      {issue !== null && (
-        <div className={styles.tooltipSection}>
-          <Text size={200} weight="semibold">{issue.title}</Text>
-          <Text className="text-fui-fg2" size={200}><InlineMarkdown>{issue.detail}</InlineMarkdown></Text>
+      {rows.map(row => (
+        <div className={styles.tooltipSection} key={row.key}>
+          <Text size={200} weight="semibold">{row.label}</Text>
+          {row.body}
         </div>
-      )}
-      <div className={styles.tooltipSection}>
-        <Text size={200} weight="semibold">{t('plugins.detail.pluginId')}</Text>
-        <Text font="monospace" size={200}>{plugin.id}</Text>
-      </div>
-      {author.length > 0 && (
-        <div className={styles.tooltipSection}>
-          <Text size={200} weight="semibold">{t('plugins.detail.author')}</Text>
-          <Text size={200}>{author}</Text>
-        </div>
-      )}
-      {description.length > 0 && (
-        <div className={styles.tooltipSection}>
-          <Text size={200} weight="semibold">{t('plugins.detail.description')}</Text>
-          <Text size={200}>{description}</Text>
-        </div>
-      )}
-      {provides.length > 0 && (
-        <div className={styles.tooltipSection}>
-          <Text size={200} weight="semibold">{t('plugins.detail.provides')}</Text>
-          <Text size={200}>{provides}</Text>
-        </div>
-      )}
-      {uniqueUsage.length > 0 && (
-        <div className={styles.tooltipSection}>
-          <Text size={200} weight="semibold">{t('plugins.detail.usedBy')}</Text>
-          <div className={styles.tooltipList}>
-            {uniqueUsage.map(({ key, ref }) => (
-              <Text key={key} size={200}>{ref.resourceName}</Text>
-            ))}
-          </div>
-        </div>
-      )}
+      ))}
     </div>
   );
 }

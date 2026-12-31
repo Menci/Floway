@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 
 import {
+  arePluginDiagnosticsEqual,
   mergePluginDiagnostics,
   type PluginDiagnosticItem,
   type PluginServerStatus,
@@ -22,25 +23,17 @@ export interface WebPluginClientState {
   readonly plugins: Readonly<Record<string, WebPluginClientEntryState>>;
 }
 
+const INITIAL_STATE: WebPluginClientState = { synced: false, syncError: null, plugins: {} };
 const listeners = new Set<() => void>();
-
-let currentState: WebPluginClientState = {
-  synced: false,
-  syncError: null,
-  plugins: {},
-};
+let currentState: WebPluginClientState = INITIAL_STATE;
 
 const emit = (): void => {
-  for (const listener of [...listeners]) {
-    listener();
-  }
+  for (const listener of [...listeners]) listener();
 };
 
 const subscribe = (listener: () => void): (() => void) => {
   listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
+  return () => listeners.delete(listener);
 };
 
 export const getWebPluginClientState = (): WebPluginClientState => currentState;
@@ -48,25 +41,44 @@ export const getWebPluginClientState = (): WebPluginClientState => currentState;
 export const useWebPluginClientState = (): WebPluginClientState =>
   useSyncExternalStore(subscribe, getWebPluginClientState, getWebPluginClientState);
 
+export const isSameWebPluginClientEntry = (
+  left: WebPluginClientEntryState | undefined,
+  right: WebPluginClientEntryState,
+): boolean =>
+  left !== undefined
+  && left.pluginId === right.pluginId
+  && left.sha256 === right.sha256
+  && left.status === right.status
+  && left.serverStatus === right.serverStatus
+  && arePluginDiagnosticsEqual(left.diagnostics, right.diagnostics);
+
 export const commitWebPluginClientState = (patch: Partial<WebPluginClientState>): void => {
-  const nextSynced = patch.synced ?? currentState.synced;
-  const nextSyncError = patch.syncError !== undefined ? patch.syncError : currentState.syncError;
-  const nextPlugins = patch.plugins ?? currentState.plugins;
-
-  if (
-    nextSynced === currentState.synced
-    && nextSyncError === currentState.syncError
-    && nextPlugins === currentState.plugins
-  ) {
-    return;
-  }
-
-  currentState = {
-    synced: nextSynced,
-    syncError: nextSyncError,
-    plugins: nextPlugins,
-  };
+  const synced = patch.synced ?? currentState.synced;
+  const syncError = patch.syncError !== undefined ? patch.syncError : currentState.syncError;
+  const plugins = patch.plugins ?? currentState.plugins;
+  if (synced === currentState.synced && syncError === currentState.syncError && plugins === currentState.plugins) return;
+  currentState = { synced, syncError, plugins };
   emit();
+};
+
+export const setWebPluginClientEntry = (entry: WebPluginClientEntryState): WebPluginClientEntryState => {
+  if (!isSameWebPluginClientEntry(currentState.plugins[entry.pluginId], entry)) {
+    commitWebPluginClientState({ plugins: { ...currentState.plugins, [entry.pluginId]: entry } });
+  }
+  return currentState.plugins[entry.pluginId]!;
+};
+
+export const deleteWebPluginClientEntry = (pluginId: string): void => {
+  if (!Object.hasOwn(currentState.plugins, pluginId)) return;
+  const { [pluginId]: _removed, ...rest } = currentState.plugins;
+  commitWebPluginClientState({ plugins: rest });
+};
+
+export const retainWebPluginClientEntries = (keepIds: ReadonlySet<string>): void => {
+  if (Object.keys(currentState.plugins).every(id => keepIds.has(id))) return;
+  commitWebPluginClientState({
+    plugins: Object.fromEntries(Object.entries(currentState.plugins).filter(([id]) => keepIds.has(id))),
+  });
 };
 
 export const recordWebPluginClientDiagnostic = (
@@ -75,29 +87,18 @@ export const recordWebPluginClientDiagnostic = (
 ): void => {
   const existing = currentState.plugins[pluginId];
   const existingDiagnostics = existing?.diagnostics ?? [];
-  const nextDiagnostics = mergePluginDiagnostics(existingDiagnostics, [diagnostic]);
-  if (nextDiagnostics.length === existingDiagnostics.length) return;
-  const nextStatus: WebPluginClientStatus =
-    diagnostic.severity === 'error' ? 'failed' : (existing?.status ?? 'loaded');
-  commitWebPluginClientState({
-    plugins: {
-      ...currentState.plugins,
-      [pluginId]: {
-        pluginId,
-        sha256: existing?.sha256 ?? null,
-        status: nextStatus,
-        serverStatus: existing?.serverStatus ?? null,
-        diagnostics: nextDiagnostics,
-      },
-    },
+  const diagnostics = mergePluginDiagnostics(existingDiagnostics, [diagnostic]);
+  if (diagnostics.length === existingDiagnostics.length) return;
+  setWebPluginClientEntry({
+    pluginId,
+    sha256: existing?.sha256 ?? null,
+    status: diagnostic.severity === 'error' ? 'failed' : (existing?.status ?? 'loaded'),
+    serverStatus: existing?.serverStatus ?? null,
+    diagnostics,
   });
 };
 
 export const resetWebPluginClientStateForTesting = (): void => {
-  currentState = {
-    synced: false,
-    syncError: null,
-    plugins: {},
-  };
+  currentState = INITIAL_STATE;
   emit();
 };

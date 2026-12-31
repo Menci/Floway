@@ -28,23 +28,15 @@ function DegradedConfigView({
   serverUnavailable: boolean;
 }) {
   const { t, i18n: activeI18n } = useTranslation();
-  const resolvedDisplayName = resolvePluginLocalizedText(displayName, activeI18n.language);
-
+  const name = resolvePluginLocalizedText(displayName, activeI18n.language);
   return (
     <div className="grid gap-3">
       <MessageBar intent={serverUnavailable ? 'error' : 'warning'}>
         <MessageBarBody>
           <MessageBarTitle>
-            {t(
-              serverUnavailable ? 'plugins.degraded.bannerTitle' : 'plugins.degraded.uiUnavailableBannerTitle',
-              { name: resolvedDisplayName },
-            )}
+            {t(serverUnavailable ? 'plugins.degraded.bannerTitle' : 'plugins.degraded.uiUnavailableBannerTitle', { name })}
           </MessageBarTitle>
-          {t(
-            serverUnavailable
-              ? 'plugins.degraded.bannerDescription'
-              : 'plugins.degraded.uiUnavailableBannerDescription',
-          )}
+          {t(serverUnavailable ? 'plugins.degraded.bannerDescription' : 'plugins.degraded.uiUnavailableBannerDescription')}
         </MessageBarBody>
       </MessageBar>
       <div className={SETTINGS_PAGE_CLASS}>
@@ -59,35 +51,31 @@ export const createDegradedUpstreamWebRegistration = (
   kind: UpstreamKind,
   displayName: PluginLocalizedText,
   diagnostics: readonly PluginDiagnosticItem[],
-): AnyUpstreamWebRegistration => {
-  const ConfigSection = ({ record }: UpstreamConfigSectionProps) => (
+): AnyUpstreamWebRegistration => ({
+  kind,
+  catalogMode: 'remote',
+  get defaultName() {
+    return resolvePluginLocalizedText(displayName, i18n.language);
+  },
+  get displayName() {
+    return resolvePluginLocalizedText(displayName, i18n.language);
+  },
+  icon: { kind: 'component', Component: PuzzlePieceRegular },
+  canFetchModelCatalog: () => false,
+  formatSummary: (_record, t) => t('plugins.degraded.uiUnavailableSummary'),
+  cloneForCopy: () => {
+    throw new Error(`Cannot copy upstream of kind "${kind}" while its plugin UI is unavailable.`);
+  },
+  prepareFormConfig: record => structuredClone(record.config),
+  ConfigSection: ({ record }: UpstreamConfigSectionProps) => (
     <DegradedConfigView
       config={record.config}
       diagnostics={diagnostics}
       displayName={displayName}
       serverUnavailable={record.pluginUnavailable === true}
     />
-  );
-
-  return {
-    kind,
-    catalogMode: 'remote',
-    get defaultName() {
-      return resolvePluginLocalizedText(displayName, i18n.language);
-    },
-    get displayName() {
-      return resolvePluginLocalizedText(displayName, i18n.language);
-    },
-    icon: { kind: 'component', Component: PuzzlePieceRegular },
-    canFetchModelCatalog: () => false,
-    formatSummary: (_record, t) => t('plugins.degraded.uiUnavailableSummary'),
-    cloneForCopy: () => {
-      throw new Error(`Cannot copy upstream of kind "${kind}" while its plugin UI is unavailable.`);
-    },
-    prepareFormConfig: record => structuredClone(record.config),
-    ConfigSection,
-  };
-};
+  ),
+});
 
 export const wrapPluginUpstreamRegistration = (
   pluginId: string,
@@ -96,47 +84,46 @@ export const wrapPluginUpstreamRegistration = (
   declaredDisplayName: PluginLocalizedText,
 ): AnyUpstreamWebRegistration => {
   const InnerConfigSection = registration.ConfigSection;
-  const WrappedConfigSection = (props: UpstreamConfigSectionProps) => {
-    const clientEntry = useWebPluginClientState().plugins[pluginId];
-    if (props.record.pluginUnavailable === true) {
-      return (
-        <DegradedConfigView
-          config={props.record.config}
-          diagnostics={clientEntry?.diagnostics ?? []}
-          displayName={declaredDisplayName}
-          serverUnavailable
-        />
-      );
-    }
-    return (
-      <PluginErrorBoundary
-        configPreview={props.record.config}
-        key={`${pluginId}:${sha256}:${registration.kind}:${props.record.id}:config`}
-        pluginId={pluginId}
-      >
-        <InnerConfigSection {...props} />
-      </PluginErrorBoundary>
-    );
-  };
-
   const InnerApiPathsSection = registration.ApiPathsSection;
-  const WrappedApiPathsSection = InnerApiPathsSection === undefined
-    ? undefined
-    : (props: { readonly readOnly: boolean }) => (
-        <PluginErrorBoundary
-          key={`${pluginId}:${sha256}:${registration.kind}:api-paths`}
-          pluginId={pluginId}
-        >
-          <InnerApiPathsSection {...props} />
-        </PluginErrorBoundary>
-      );
 
   return {
     ...registration,
     get displayName() {
       return resolvePluginLocalizedText(declaredDisplayName, i18n.language);
     },
-    ConfigSection: WrappedConfigSection,
-    ...(WrappedApiPathsSection !== undefined ? { ApiPathsSection: WrappedApiPathsSection } : {}),
+    ConfigSection: (props: UpstreamConfigSectionProps) => {
+      const clientEntry = useWebPluginClientState().plugins[pluginId];
+      if (props.record.pluginUnavailable === true) {
+        return (
+          <DegradedConfigView
+            config={props.record.config}
+            diagnostics={clientEntry?.diagnostics ?? []}
+            displayName={declaredDisplayName}
+            serverUnavailable
+          />
+        );
+      }
+      return (
+        <PluginErrorBoundary
+          configPreview={props.record.config}
+          key={`${pluginId}:${sha256}:${registration.kind}:${props.record.id}:config`}
+          pluginId={pluginId}
+        >
+          <InnerConfigSection {...props} />
+        </PluginErrorBoundary>
+      );
+    },
+    ...(InnerApiPathsSection !== undefined
+      ? {
+          ApiPathsSection: (props: { readonly readOnly: boolean }) => (
+            <PluginErrorBoundary
+              key={`${pluginId}:${sha256}:${registration.kind}:api-paths`}
+              pluginId={pluginId}
+            >
+              <InnerApiPathsSection {...props} />
+            </PluginErrorBoundary>
+          ),
+        }
+      : {}),
   };
 };

@@ -11,12 +11,6 @@ export interface PluginsSectionData {
   sdkError: string | null;
 }
 
-interface PluginPickerState {
-  pickerQuery: string;
-  pickerScrollTop: number;
-  pickerHasScroll: boolean;
-}
-
 const emptySectionData: PluginsSectionData = {
   plugins: null,
   sdkMeta: null,
@@ -24,13 +18,16 @@ const emptySectionData: PluginsSectionData = {
   sdkError: null,
 };
 
-const emptyPickerState: PluginPickerState = {
+const emptyPickerState = {
   pickerQuery: '',
   pickerScrollTop: 0,
   pickerHasScroll: false,
 };
 
-interface PluginsDataStore extends PluginsSectionData, PluginPickerState {
+interface PluginsDataStore extends PluginsSectionData {
+  pickerQuery: string;
+  pickerScrollTop: number;
+  pickerHasScroll: boolean;
   setSnapshot: (snapshot: PluginsSectionData) => void;
   setError: (error: string | null) => void;
   setSdkError: (sdkError: string | null) => void;
@@ -50,24 +47,19 @@ let pendingSectionLoad: Promise<PluginsSectionData> | null = null;
 export const usePluginsDataStore = create<PluginsDataStore>(set => ({
   ...emptySectionData,
   ...emptyPickerState,
-  setSnapshot: snapshot => set({
-    ...snapshot,
-    plugins: snapshot.plugins ? [...snapshot.plugins] : null,
-  }),
+  setSnapshot: snapshot => set({ ...snapshot, plugins: snapshot.plugins ? [...snapshot.plugins] : null }),
   setError: error => set({ error }),
   setSdkError: sdkError => set({ sdkError }),
   upsertPluginLocal: plugin => set(state => {
     if (state.plugins === null) return state;
-    const exists = state.plugins.some(item => item.id === plugin.id);
-    const next = exists
-      ? state.plugins.map(item => (item.id === plugin.id ? plugin : item))
-      : [...state.plugins, plugin];
-    return { plugins: next };
+    return {
+      plugins: state.plugins.some(item => item.id === plugin.id)
+        ? state.plugins.map(item => (item.id === plugin.id ? plugin : item))
+        : [...state.plugins, plugin],
+    };
   }),
   patchPluginLocal: (id, patch) => set(state => ({
-    plugins: state.plugins === null
-      ? null
-      : state.plugins.map(item => (item.id === id ? { ...item, ...patch } : item)),
+    plugins: state.plugins?.map(item => (item.id === id ? { ...item, ...patch } : item)) ?? null,
   })),
   removePluginLocal: id => set(state => ({
     plugins: state.plugins?.filter(item => item.id !== id) ?? null,
@@ -95,45 +87,28 @@ export const loadPluginsSection = (): Promise<PluginsSectionData> => {
     const sdkError = sdkResult.error !== undefined && sdkResult.error.status !== 404
       ? sdkResult.error.message
       : null;
-    const snapshot: PluginsSectionData = pluginsResult.error
-      ? { plugins: null, sdkMeta, error: pluginsResult.error.message, sdkError }
-      : { plugins: pluginsResult.data.plugins, sdkMeta, error: null, sdkError };
-    usePluginsDataStore.getState().setSnapshot(snapshot);
+    usePluginsDataStore.getState().setSnapshot(
+      pluginsResult.error
+        ? { plugins: null, sdkMeta, error: pluginsResult.error.message, sdkError }
+        : { plugins: pluginsResult.data.plugins, sdkMeta, error: null, sdkError },
+    );
     const { plugins, sdkMeta: storedSdkMeta, error, sdkError: storedSdkError } = usePluginsDataStore.getState();
     return { plugins, sdkMeta: storedSdkMeta, error, sdkError: storedSdkError };
   })().finally(() => {
-    if (pendingSectionLoad === task) {
-      pendingSectionLoad = null;
-    }
+    if (pendingSectionLoad === task) pendingSectionLoad = null;
   });
   pendingSectionLoad = task;
   return task;
 };
 
 export const awaitPendingPluginsSectionLoad = async (): Promise<void> => {
-  while (pendingSectionLoad !== null) {
-    const current = pendingSectionLoad;
-    await current;
-  }
+  while (pendingSectionLoad !== null) await pendingSectionLoad;
 };
 
-export const reloadPlugins = async (): Promise<
-  { data: PluginRuntimeReport[]; error: null }
-  | { data: null; error: string }
-> => {
+export const reloadPlugins = async (): Promise<{ data: PluginRuntimeReport[]; error: null } | { data: null; error: string }> => {
   const result = await callApi(() => api.api.plugins.$get());
-  if (result.error) {
-    return { data: null, error: result.error.message };
-  }
+  if (result.error) return { data: null, error: result.error.message };
   const { sdkMeta, sdkError } = usePluginsDataStore.getState();
-  usePluginsDataStore.getState().setSnapshot({
-    plugins: result.data.plugins,
-    sdkMeta,
-    error: null,
-    sdkError,
-  });
-  return {
-    data: usePluginsDataStore.getState().plugins!,
-    error: null,
-  };
+  usePluginsDataStore.getState().setSnapshot({ plugins: result.data.plugins, sdkMeta, error: null, sdkError });
+  return { data: usePluginsDataStore.getState().plugins!, error: null };
 };

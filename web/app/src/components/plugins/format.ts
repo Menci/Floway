@@ -6,21 +6,21 @@ import {
   type PluginUsageRef,
 } from '@floway-dev/gateway-plugins-shared';
 
-type PluginIssueKind =
-  | 'incompatible'
-  | 'failedToStart'
-  | 'uiUnavailable'
-  | 'updateRecommended'
-  | 'partial';
+type PluginIssueKind = 'incompatible' | 'failedToStart' | 'uiUnavailable' | 'updateRecommended' | 'partial';
+export type PluginIssueTone = 'critical' | 'caution';
 
-type PluginIssueTone = 'critical' | 'caution';
+export interface PluginIssueDescription {
+  readonly tone: PluginIssueTone;
+  readonly shortLabel: string;
+  readonly title: string;
+  readonly detail: string;
+}
 
 const classifyPluginIssue = (
   plugin: PluginRuntimeReport,
   clientStatus: WebPluginClientStatus | undefined,
 ): PluginIssueKind | null => {
   if (!plugin.enabled) return null;
-
   if (plugin.serverStatus === 'incompatible') return 'incompatible';
   if (plugin.serverStatus === 'failed') return 'failedToStart';
 
@@ -33,13 +33,8 @@ const classifyPluginIssue = (
   // where serverStatus is 'not-provided') before uiUnavailable, which assumes
   // a running server side ('active' or 'standby').
   if (plugin.status === 'incompatible') return 'incompatible';
-  if (plugin.serverStatus === 'not-provided' && displayedWebStatus === 'failed') {
-    return 'failedToStart';
-  }
-
-  if (displayedWebStatus === 'incompatible' || displayedWebStatus === 'failed') {
-    return 'uiUnavailable';
-  }
+  if (plugin.serverStatus === 'not-provided' && displayedWebStatus === 'failed') return 'failedToStart';
+  if (displayedWebStatus === 'incompatible' || displayedWebStatus === 'failed') return 'uiUnavailable';
   if (displayedWebStatus === 'warning') return 'updateRecommended';
   if (plugin.status === 'partial') return 'partial';
   return null;
@@ -60,7 +55,7 @@ export const describePluginIssue = (
   plugin: PluginRuntimeReport,
   clientStatus: WebPluginClientStatus | undefined,
   t: TFunction,
-) => {
+): PluginIssueDescription | null => {
   const kind = classifyPluginIssue(plugin, clientStatus);
   if (kind === null) return null;
   return {
@@ -126,4 +121,15 @@ export const dedupePluginUsageRefs = (refs: readonly PluginUsageRef[]): readonly
     unique.push({ key, isUpstream, ref });
   }
   return unique;
+};
+
+export const pluginUsedBySummary = (
+  uniqueUsage: readonly PluginUsageDisplayItem[],
+  t: TFunction,
+): string | null => {
+  if (uniqueUsage.length === 0) return null;
+  const names = uniqueUsage.map(item => item.ref.resourceName);
+  return names.length <= 2
+    ? names.join(', ')
+    : t('plugins.list.usedBySummary', { first: names.slice(0, 2).join(', '), count: names.length - 2 });
 };

@@ -8,14 +8,10 @@ import {
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { type TFunction, useTranslation } from '../../i18n/translation';
+import { useTranslation } from '../../i18n/translation';
 import { useWebPluginClientState } from '../../plugins/client-state';
-import {
-  downloadPlugin,
-  togglePluginEnabled,
-  uninstallPlugin,
-  type PluginActionContext,
-} from './actions';
+import { togglePluginEnabled, uninstallPlugin } from './actions';
+import { downloadPluginArchive } from './archive-io';
 import { usePluginsDataStore } from './data-store';
 import {
   dedupePluginUsageRefs,
@@ -24,12 +20,16 @@ import {
   pluginDisplayName,
   pluginIssueTone,
   pluginProvidesText,
+  pluginUsedBySummary,
   sortPluginsByDisplayName,
-  type PluginUsageDisplayItem,
 } from './format';
-import { PluginIssuesExpander } from './issues-expander';
+import {
+  PluginIssueBanner,
+  PluginIssuesExpander,
+  PluginSyncErrorBanner,
+} from './issues-expander';
 import { PluginPanelSection } from './panel-section';
-import { usePluginSharedStyles } from './styles';
+import { pluginIconToneClass, usePluginSharedStyles } from './styles';
 import {
   mergePluginDiagnostics,
   resolvePluginLocalizedText,
@@ -53,21 +53,7 @@ import {
   useOutcomeToasts,
 } from '@floway-dev/web-ui';
 import { InlineMarkdown } from '@floway-dev/web-ui/markdown';
-import { MessageBar, MessageBarBody, MessageBarTitle, Text } from '@floway-dev/web-winui';
-
-const pluginUsedBySummary = (
-  uniqueUsage: readonly PluginUsageDisplayItem[],
-  t: TFunction,
-): string | null => {
-  if (uniqueUsage.length === 0) return null;
-  const names = uniqueUsage.map(item => item.ref.resourceName);
-  return names.length <= 2
-    ? names.join(', ')
-    : t('plugins.list.usedBySummary', {
-        first: names.slice(0, 2).join(', '),
-        count: names.length - 2,
-      });
-};
+import { Text } from '@floway-dev/web-winui';
 
 export function PluginDetailPage({
   plugin,
@@ -106,32 +92,13 @@ export function PluginDetailPage({
 
   const switcherItems = useMemo(() =>
     sortPluginsByDisplayName(plugins, i18n.language).map(item => {
-      const tone = pluginIssueTone(item, clientState.plugins[item.id]?.status);
-      const iconCls = !item.enabled
-        ? sharedStyles.disabledIcon
-        : tone === 'critical'
-          ? sharedStyles.criticalTone
-          : tone === 'caution'
-            ? sharedStyles.cautionTone
-            : undefined;
+      const iconCls = pluginIconToneClass(sharedStyles, item.enabled, pluginIssueTone(item, clientState.plugins[item.id]?.status));
       return {
         id: item.id,
         label: pluginDisplayName(item, i18n.language),
-        icon: iconCls
-          ? <PuzzlePieceRegular className={iconCls} />
-          : <PuzzlePieceRegular />,
+        icon: iconCls ? <PuzzlePieceRegular className={iconCls} /> : <PuzzlePieceRegular />,
       };
-    }), [clientState.plugins, i18n.language, plugins, sharedStyles.cautionTone, sharedStyles.criticalTone, sharedStyles.disabledIcon]);
-
-  const actionContext: PluginActionContext = {
-    isBusy: () => busy,
-    setBusy: (_id, nextBusy) => setBusy(nextBusy),
-    onError: setError,
-    language: i18n.language,
-    t,
-    toasts,
-    preloadPanel: true,
-  };
+    }), [clientState.plugins, i18n.language, plugins, sharedStyles]);
 
   const handleSwitchPlugin = (item: { id: string }) => {
     if (item.id === plugin.id) return;
@@ -140,24 +107,53 @@ export function PluginDetailPage({
 
   const handleToggleEnabled = async (enabled: boolean) => {
     if (busy) return;
+    setBusy(true);
     if (enabled) setEnabling(true);
     try {
-      await togglePluginEnabled(plugin, enabled, actionContext);
+      await togglePluginEnabled(plugin, enabled, {
+        language: i18n.language,
+        t,
+        toasts,
+        onError: setError,
+        preloadPanel: true,
+      });
     } finally {
+      setBusy(false);
       if (enabled) setEnabling(false);
     }
   };
 
-  const handleDownload = () => downloadPlugin(plugin, actionContext);
+  const handleDownload = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const err = await downloadPluginArchive(plugin);
+      if (err !== null) setError(err);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleUninstall = async (): Promise<string | null> => {
-    const outcome = await uninstallPlugin(plugin, actionContext);
-    if (outcome.status === 'ok') {
-      void navigate('/dashboard/admin/plugins', slideBackNavigation);
-      return null;
+    if (busy) return null;
+    setBusy(true);
+    try {
+      const err = await uninstallPlugin(plugin, { language: i18n.language, t, toasts });
+      if (err === null) void navigate('/dashboard/admin/plugins', slideBackNavigation);
+      return err;
+    } finally {
+      setBusy(false);
     }
-    return outcome.status === 'error' ? outcome.error : null;
   };
+
+  const aboutRows: Array<{ readonly key: string; readonly header: string; readonly value: string; readonly mono?: boolean }> = [
+    { key: 'id', header: t('plugins.detail.pluginId'), value: plugin.id, mono: true },
+    { key: 'version', header: t('plugins.detail.version'), value: plugin.version },
+    ...(author.length > 0 ? [{ key: 'author', header: t('plugins.detail.author'), value: author }] : []),
+    ...(description.length > 0 ? [{ key: 'description', header: t('plugins.detail.description'), value: description }] : []),
+    ...(provides.length > 0 ? [{ key: 'provides', header: t('plugins.detail.provides'), value: provides }] : []),
+  ];
 
   return (
     <div className="grid gap-4 min-w-0">
@@ -191,27 +187,9 @@ export function PluginDetailPage({
         ]}
       />
 
-      {clientState.syncError !== null && (
-        <MessageBar intent="error">
-          <MessageBarBody>
-            <MessageBarTitle>{t('plugins.syncError.title')}</MessageBarTitle>
-            {t('plugins.syncError.detail', { message: clientState.syncError })}
-          </MessageBarBody>
-        </MessageBar>
-      )}
-
-      {error && (
-        <OutcomeMessageBar onDismiss={() => setError(null)}>{error}</OutcomeMessageBar>
-      )}
-
-      {issue !== null && (
-        <MessageBar intent={issue.tone === 'critical' ? 'error' : 'warning'}>
-          <MessageBarBody>
-            <MessageBarTitle>{issue.title}</MessageBarTitle>
-            <InlineMarkdown>{issue.detail}</InlineMarkdown>
-          </MessageBarBody>
-        </MessageBar>
-      )}
+      <PluginSyncErrorBanner syncError={clientState.syncError} />
+      {error && <OutcomeMessageBar onDismiss={() => setError(null)}>{error}</OutcomeMessageBar>}
+      <PluginIssueBanner issue={issue} />
 
       <div className={SETTINGS_PAGE_CLASS}>
         <SettingsCard
@@ -228,38 +206,18 @@ export function PluginDetailPage({
           icon={<PuzzlePiece24Regular />}
         />
 
-        <SettingsExpander
-          contentFlush
-          defaultOpen
-          header={t('plugins.detail.about')}
-          icon={<Info24Regular />}
-        >
-          <SettingsExpanderItem
-            action={<Text className="text-fui-fg2" font="monospace" size={300}>{plugin.id}</Text>}
-            header={t('plugins.detail.pluginId')}
-          />
-          <SettingsExpanderItem
-            action={<Text className="text-fui-fg2" size={300}>{plugin.version}</Text>}
-            header={t('plugins.detail.version')}
-          />
-          {author.length > 0 && (
+        <SettingsExpander contentFlush defaultOpen header={t('plugins.detail.about')} icon={<Info24Regular />}>
+          {aboutRows.map(row => (
             <SettingsExpanderItem
-              action={<Text className="text-fui-fg2" size={300}>{author}</Text>}
-              header={t('plugins.detail.author')}
+              action={
+                row.mono
+                  ? <Text className="text-fui-fg2" font="monospace" size={300}>{row.value}</Text>
+                  : <Text className="text-fui-fg2" size={300}>{row.value}</Text>
+              }
+              header={row.header}
+              key={row.key}
             />
-          )}
-          {description.length > 0 && (
-            <SettingsExpanderItem
-              action={<Text className="text-fui-fg2" size={300}>{description}</Text>}
-              header={t('plugins.detail.description')}
-            />
-          )}
-          {provides.length > 0 && (
-            <SettingsExpanderItem
-              action={<Text className="text-fui-fg2" size={300}>{provides}</Text>}
-              header={t('plugins.detail.provides')}
-            />
-          )}
+          ))}
           <SettingsExpanderItem
             action={
               uniqueUsage.length === 0 ? (
@@ -269,18 +227,11 @@ export function PluginDetailPage({
                   {uniqueUsage.map(({ key, isUpstream, ref }) => (
                     isUpstream
                       ? (
-                          <RouteLink
-                            key={key}
-                            to={`/dashboard/providers/upstreams/${encodeURIComponent(ref.resourceId)}`}
-                          >
+                          <RouteLink key={key} to={`/dashboard/providers/upstreams/${encodeURIComponent(ref.resourceId)}`}>
                             {ref.resourceName}
                           </RouteLink>
                         )
-                      : (
-                          <Text className="text-fui-fg2" key={key} size={300}>
-                            {ref.resourceName}
-                          </Text>
-                        )
+                      : <Text className="text-fui-fg2" key={key} size={300}>{ref.resourceName}</Text>
                   ))}
                 </div>
               )

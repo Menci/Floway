@@ -6,12 +6,6 @@ import {
 } from '@floway-dev/gateway-plugins-shared';
 import { errorMessage, errorMessageFromPayload } from '@floway-dev/web-lib';
 
-const filenameFromContentDisposition = (header: string | null, fallback: string): string => {
-  if (!header) return fallback;
-  const match = /filename="([^"]+)"/.exec(header);
-  return match?.[1] ?? fallback;
-};
-
 export const archiveUploadOptions = (bytes: ArrayBuffer, signal?: AbortSignal) => ({
   headers: { 'Content-Type': 'application/octet-stream' },
   init: { body: bytes, ...(signal !== undefined ? { signal } : {}) },
@@ -27,26 +21,25 @@ const downloadBlobResponse = async (
   } catch (error) {
     return errorMessage(error);
   }
-
   if (!response.ok) {
     let message = `HTTP ${response.status}`;
     try {
       const extracted = errorMessageFromPayload(await response.json());
-      if (extracted !== null && extracted.length > 0) message = extracted;
+      if (extracted) message = extracted;
     } catch {
       // Non-JSON error body; keep HTTP status summary.
     }
     return message;
   }
-
   let blob: Blob;
   try {
     blob = await response.blob();
   } catch (error) {
     return errorMessage(error);
   }
-
-  const filename = filenameFromContentDisposition(response.headers.get('content-disposition'), fallbackFilename);
+  const disposition = response.headers.get('content-disposition');
+  const matched = disposition !== null ? /filename="([^"]+)"/.exec(disposition)?.[1] : undefined;
+  const filename = matched !== undefined && matched.length > 0 ? matched : fallbackFilename;
   const url = URL.createObjectURL(blob);
   try {
     const link = document.createElement('a');

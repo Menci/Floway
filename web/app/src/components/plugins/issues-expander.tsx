@@ -1,26 +1,17 @@
 import { DismissCircle24Regular, ErrorCircle24Regular } from '@fluentui/react-icons';
 
 import { type TFunction, useTranslation } from '../../i18n/translation';
+import type { PluginIssueDescription } from './format';
 import { usePluginSharedStyles } from './styles';
 import type { PluginDiagnosticItem } from '@floway-dev/gateway-plugins-shared';
 import { SettingsExpander, SettingsExpanderItem } from '@floway-dev/web-ui';
-import { Text, makeStyles } from '@floway-dev/web-winui';
+import { InlineMarkdown } from '@floway-dev/web-ui/markdown';
+import { MessageBar, MessageBarBody, MessageBarTitle, Text, makeStyles } from '@floway-dev/web-winui';
 
 const useStyles = makeStyles({
-  metaBlock: {
-    display: 'grid',
-    gap: '6px',
-    marginTop: '2px',
-  },
-  metaRow: {
-    display: 'flex',
-    flexWrap: 'wrap',
-    alignItems: 'baseline',
-    rowGap: '2px',
-  },
-  code: {
-    wordBreak: 'break-word',
-  },
+  metaBlock: { display: 'grid', gap: '6px', marginTop: '2px' },
+  metaRow: { display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', rowGap: '2px' },
+  code: { wordBreak: 'break-word' },
   preCompact: {
     margin: 0,
     maxHeight: '160px',
@@ -31,35 +22,47 @@ const useStyles = makeStyles({
   },
 });
 
-const formatDiagnosticsSummary = (
-  diagnostics: readonly PluginDiagnosticItem[],
-  t: TFunction,
-): string => {
-  let errors = 0;
-  let warnings = 0;
-  for (const item of diagnostics) {
-    if (item.severity === 'error') errors += 1;
-    else warnings += 1;
-  }
-  const parts: string[] = [];
-  if (errors > 0) parts.push(t('plugins.diagnostics.errorCount', { count: errors }));
-  if (warnings > 0) parts.push(t('plugins.diagnostics.warningCount', { count: warnings }));
-  return parts.join(', ');
+export function PluginSyncErrorBanner({ syncError }: { readonly syncError: string | null }) {
+  const { t } = useTranslation();
+  if (syncError === null) return null;
+  return (
+    <MessageBar intent="error">
+      <MessageBarBody>
+        <MessageBarTitle>{t('plugins.syncError.title')}</MessageBarTitle>
+        {t('plugins.syncError.detail', { message: syncError })}
+      </MessageBarBody>
+    </MessageBar>
+  );
+}
+
+export function PluginIssueBanner({ issue }: { readonly issue: PluginIssueDescription | null }) {
+  if (issue === null) return null;
+  return (
+    <MessageBar intent={issue.tone === 'critical' ? 'error' : 'warning'}>
+      <MessageBarBody>
+        <MessageBarTitle>{issue.title}</MessageBarTitle>
+        <InlineMarkdown>{issue.detail}</InlineMarkdown>
+      </MessageBarBody>
+    </MessageBar>
+  );
+}
+
+const formatDiagnosticsSummary = (diagnostics: readonly PluginDiagnosticItem[], t: TFunction): string => {
+  const errors = diagnostics.filter(item => item.severity === 'error').length;
+  const warnings = diagnostics.length - errors;
+  return [
+    ...(errors > 0 ? [t('plugins.diagnostics.errorCount', { count: errors })] : []),
+    ...(warnings > 0 ? [t('plugins.diagnostics.warningCount', { count: warnings })] : []),
+  ].join(', ');
 };
 
-export function PluginIssuesExpander({
-  diagnostics,
-}: {
-  diagnostics: readonly PluginDiagnosticItem[];
-}) {
+export function PluginIssuesExpander({ diagnostics }: { readonly diagnostics: readonly PluginDiagnosticItem[] }) {
   const { t } = useTranslation();
   const styles = useStyles();
   const sharedStyles = usePluginSharedStyles();
-
   if (diagnostics.length === 0) return null;
 
   const hasErrors = diagnostics.some(item => item.severity === 'error');
-
   return (
     <SettingsExpander
       contentFlush
@@ -77,7 +80,6 @@ export function PluginIssuesExpander({
         const trimmedDetail = item.detail?.trim() ?? '';
         const hasMultilineDetail = trimmedDetail.includes('\n');
         const inlineDetail = trimmedDetail.length > 0 && !hasMultilineDetail ? trimmedDetail : null;
-
         return (
           <SettingsExpanderItem
             description={
@@ -85,15 +87,11 @@ export function PluginIssuesExpander({
                 <div className={styles.metaRow}>
                   <Text size={200}>{t(`plugins.diagnostics.side.${item.side}`)}</Text>
                   <span aria-hidden className={sharedStyles.metaPipe}>|</span>
-                  <Text className={styles.code} font="monospace" size={200}>
-                    {symbolRef ?? item.code}
-                  </Text>
+                  <Text className={styles.code} font="monospace" size={200}>{symbolRef ?? item.code}</Text>
                   {inlineDetail !== null && (
                     <>
                       <span aria-hidden className={sharedStyles.metaPipe}>|</span>
-                      <Text className={styles.code} font="monospace" size={200}>
-                        {inlineDetail}
-                      </Text>
+                      <Text className={styles.code} font="monospace" size={200}>{inlineDetail}</Text>
                     </>
                   )}
                 </div>

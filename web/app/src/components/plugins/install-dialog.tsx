@@ -4,17 +4,13 @@ import {
   pluginDescription,
   pluginDisplayName,
 } from './format';
-import { PluginIssuesExpander } from './issues-expander';
+import { PluginIssueBanner, PluginIssuesExpander } from './issues-expander';
 import type { PluginRuntimeReport } from '@floway-dev/gateway-plugins-shared';
 import { DialogShell, OutcomeMessageBar } from '@floway-dev/web-ui';
-import { InlineMarkdown } from '@floway-dev/web-ui/markdown';
 import {
   Button,
   DialogActions,
   DialogTitle,
-  MessageBar,
-  MessageBarBody,
-  MessageBarTitle,
   Spinner,
   Text,
 } from '@floway-dev/web-winui';
@@ -22,11 +18,7 @@ import {
 export type StagedPluginUpload =
   | { readonly phase: 'validating'; readonly fileName: string }
   | { readonly phase: 'error'; readonly error: string }
-  | {
-    readonly phase: 'ready';
-    readonly bytes: ArrayBuffer;
-    readonly report: PluginRuntimeReport;
-  };
+  | { readonly phase: 'ready'; readonly bytes: ArrayBuffer; readonly report: PluginRuntimeReport };
 
 export function PluginInstallDialog({
   commitError,
@@ -62,9 +54,7 @@ export function PluginInstallDialog({
     <DialogShell
       actions={
         <DialogActions>
-          <Button disabled={committing} onClick={onClose}>
-            {t('ui.cancel')}
-          </Button>
+          <Button disabled={committing} onClick={onClose}>{t('ui.cancel')}</Button>
           {staged?.phase === 'error' && (
             <Button appearance="primary" onClick={onChooseAnother}>
               {t('plugins.actions.chooseAnother')}
@@ -89,11 +79,7 @@ export function PluginInstallDialog({
         if (ready !== null && !committing) onCommit(ready.staged);
       }}
       open={staged !== null}
-      title={
-        <DialogTitle>
-          {t(isUpdate ? 'plugins.install.updateTitle' : 'plugins.install.title')}
-        </DialogTitle>
-      }
+      title={<DialogTitle>{t(isUpdate ? 'plugins.install.updateTitle' : 'plugins.install.title')}</DialogTitle>}
     >
       {staged?.phase === 'validating' && (
         <div className="inline-flex items-center gap-2">
@@ -114,28 +100,15 @@ export function PluginInstallDialog({
             <Text size={400} weight="semibold">{ready.displayName}</Text>
             <Text size={200} className="text-fui-fg2">
               {existingPlugin !== null
-                ? t('plugins.install.versionTransition', {
-                    from: existingPlugin.version,
-                    to: ready.staged.report.version,
-                  })
+                ? t('plugins.install.versionTransition', { from: existingPlugin.version, to: ready.staged.report.version })
                 : ready.staged.report.version}
             </Text>
             {ready.description.length > 0 && (
-              <Text size={200} className="text-fui-fg2">
-                {ready.description}
-              </Text>
+              <Text size={200} className="text-fui-fg2">{ready.description}</Text>
             )}
           </div>
 
-          {ready.issue !== null && (
-            <MessageBar intent={ready.issue.tone === 'critical' ? 'error' : 'warning'}>
-              <MessageBarBody>
-                <MessageBarTitle>{ready.issue.title}</MessageBarTitle>
-                <InlineMarkdown>{ready.issue.detail}</InlineMarkdown>
-              </MessageBarBody>
-            </MessageBar>
-          )}
-
+          <PluginIssueBanner issue={ready.issue} />
           <PluginIssuesExpander diagnostics={ready.staged.report.diagnostics} />
 
           {commitError && (

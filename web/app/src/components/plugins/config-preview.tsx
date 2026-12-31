@@ -24,14 +24,9 @@ const formatJsonPreview = (value: unknown): string => {
   }
 };
 
-export function PluginConfigPreview({
-  value,
-}: {
-  value: unknown;
-}) {
+export function PluginConfigPreview({ value }: { readonly value: unknown }) {
   const { t } = useTranslation();
   const styles = useStyles();
-
   return (
     <SettingsExpander contentFlush header={t('plugins.degraded.configPreview')} icon={<Code24Regular />}>
       <Text as="pre" block className={styles.preScrollbox} font="monospace" size={200}>
