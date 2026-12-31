@@ -206,10 +206,21 @@ describe('rerank response translation', () => {
     const canonical = parseRerankResponse('cohere-v2', {
       id: 'request', results: [{ index: 1, relevance_score: 0.9 }], meta: { billed_units: { search_units: 1 } },
     });
-    expect(renderRerankResponse('voyage-v1', 'cohere-v2', canonical, request)).toEqual({
+    const voyageRendered = renderRerankResponse('voyage-v1', 'cohere-v2', canonical, request);
+    expect(voyageRendered).toEqual({
       object: 'list',
       model: 'public',
       data: [{ index: 1, relevance_score: 0.9, document: 'two' }],
     });
+    expect(Object.keys(voyageRendered)).toEqual(['object', 'model', 'data']);
+
+    const jinaRequest = parseRerankRequest('jina-v1', {
+      model: 'public-jina', query: 'query', documents: ['one', 'two'], return_documents: true,
+    }).request;
+    const jinaCanonical = parseRerankResponse('cohere-v2', {
+      id: 'request', results: [{ index: 1, relevance_score: 0.9 }], meta: { tokens: { input_tokens: 7 } },
+    });
+    const jinaRendered = renderRerankResponse('jina-v1', 'cohere-v2', jinaCanonical, jinaRequest);
+    expect(Object.keys(jinaRendered)).toEqual(['model', 'object', 'usage', 'results']);
   });
 });

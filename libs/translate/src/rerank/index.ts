@@ -47,61 +47,67 @@ export interface ParsedRerankRequest {
   request: CanonicalRerankRequest;
 }
 
+function assert(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(message);
+}
+
+const put = <K extends string, V>(key: K, value: V | undefined): Partial<Record<K, V>> =>
+  value === undefined ? {} : { [key]: value } as Partial<Record<K, V>>;
+
 const requiredString = (value: unknown, field: string): string => {
-  if (typeof value !== 'string' || value.length === 0) {
-    throw new Error(`${field} must be a non-empty string`);
-  }
+  assert(typeof value === 'string' && value.length > 0, `${field} must be a non-empty string`);
   return value;
 };
 
 const optionalBoolean = (value: unknown, field: string, nullable = false): boolean | undefined => {
   if (value === undefined || (nullable && value === null)) return undefined;
-  if (typeof value !== 'boolean') {
-    throw new Error(`${field} must be a boolean`);
-  }
+  assert(typeof value === 'boolean', `${field} must be a boolean`);
   return value;
 };
 
 const optionalPositiveInteger = (value: unknown, field: string, nullable = false): number | undefined => {
   if (value === undefined || (nullable && value === null)) return undefined;
   const parsed = readSafeJsonInteger(value);
-  if (parsed === undefined || parsed < 1) {
-    throw new Error(`${field} must be a positive integer`);
-  }
+  assert(parsed !== undefined && parsed >= 1, `${field} must be a positive integer`);
+  return parsed;
+};
+
+const optionalNullableFiniteNumber = (value: unknown, field: string): number | undefined => {
+  if (value == null) return undefined;
+  const parsed = readFiniteJsonNumber(value);
+  assert(parsed !== undefined, `${field} must be a finite number`);
   return parsed;
 };
 
 const stringArray = (value: unknown, field: string): string[] => {
-  if (!Array.isArray(value) || value.length === 0 || value.some(item => typeof item !== 'string')) {
-    throw new Error(`${field} must be a non-empty array of strings`);
-  }
+  assert(
+    Array.isArray(value) && value.length > 0 && value.every(item => typeof item === 'string'),
+    `${field} must be a non-empty array of strings`,
+  );
   return value as string[];
 };
 
 const jinaInput = (value: unknown, field: string, keys: readonly ('text' | 'image')[]): RerankInput => {
   if (typeof value === 'string') return value;
-  if (!isJsonObject(value) || !keys.some(key => typeof value[key] === 'string')) {
-    throw new Error(`${field} must be a string or an object with a string ${keys.join(' or ')} field`);
-  }
+  assert(
+    isJsonObject(value) && keys.some(key => typeof value[key] === 'string'),
+    `${field} must be a string or an object with a string ${keys.join(' or ')} field`,
+  );
   return value;
 };
 
 const mapDocuments = <T>(value: unknown, map: (item: unknown, index: number) => T): T[] => {
-  if (!Array.isArray(value) || value.length === 0) {
-    throw new Error('documents must be a non-empty array');
-  }
+  assert(Array.isArray(value) && value.length > 0, 'documents must be a non-empty array');
   return value.map(map);
 };
 
 const rejectFields = (body: Record<string, unknown>, protocol: RerankSourceProtocol, fields: readonly string[]): void => {
   const unsupported = fields.filter(field => body[field] !== undefined);
-  if (unsupported.length > 0) {
-    throw new Error(`${protocol} does not support ${unsupported.join(', ')}`);
-  }
+  assert(unsupported.length === 0, `${protocol} does not support ${unsupported.join(', ')}`);
 };
 
 export const parseRerankRequest = (protocol: RerankSourceProtocol, value: unknown): ParsedRerankRequest => {
-  if (!isJsonObject(value)) throw new Error('Rerank request body must be an object');
+  assert(isJsonObject(value), 'Rerank request body must be an object');
   const model = requiredString(value.model, 'model');
   const base = { sourceProtocol: protocol, raw: value };
   switch (protocol) {
@@ -118,15 +124,16 @@ export const parseRerankRequest = (protocol: RerankSourceProtocol, value: unknow
         query: requiredString(value.query, 'query'),
         documents: mapDocuments(value.documents, (doc, i) => {
           if (typeof doc === 'string') return doc;
-          if (!isJsonObject(doc) || Object.values(doc).some(item => typeof item !== 'string')) {
-            throw new Error(`documents[${i}] must be a string or an object whose values are strings`);
-          }
+          assert(
+            isJsonObject(doc) && Object.values(doc).every(item => typeof item === 'string'),
+            `documents[${i}] must be a string or an object whose values are strings`,
+          );
           return doc;
         }),
-        ...(topN === undefined ? {} : { topN }),
-        ...(rankFields === undefined ? {} : { rankFields }),
-        ...(returnDocuments === undefined ? {} : { returnDocuments }),
-        ...(maxChunksPerDocument === undefined ? {} : { maxChunksPerDocument }),
+        ...put('topN', topN),
+        ...put('rankFields', rankFields),
+        ...put('returnDocuments', returnDocuments),
+        ...put('maxChunksPerDocument', maxChunksPerDocument),
       },
     };
   }
@@ -137,7 +144,7 @@ export const parseRerankRequest = (protocol: RerankSourceProtocol, value: unknow
     let priority: number | undefined;
     if (value.priority !== undefined) {
       priority = readSafeJsonInteger(value.priority);
-      if (priority === undefined) throw new Error('priority must be an integer');
+      assert(priority !== undefined, 'priority must be an integer');
     }
     return {
       model,
@@ -145,9 +152,9 @@ export const parseRerankRequest = (protocol: RerankSourceProtocol, value: unknow
         ...base,
         query: requiredString(value.query, 'query'),
         documents: stringArray(value.documents, 'documents'),
-        ...(topN === undefined ? {} : { topN }),
-        ...(maxTokensPerDocument === undefined ? {} : { maxTokensPerDocument }),
-        ...(priority === undefined ? {} : { priority }),
+        ...put('topN', topN),
+        ...put('maxTokensPerDocument', maxTokensPerDocument),
+        ...put('priority', priority),
       },
     };
   }
@@ -167,11 +174,11 @@ export const parseRerankRequest = (protocol: RerankSourceProtocol, value: unknow
         ...base,
         query: jinaInput(value.query, 'query', ['image']),
         documents: mapDocuments(value.documents, (doc, i) => jinaInput(doc, `documents[${i}]`, ['text', 'image'])),
-        ...(topN === undefined ? {} : { topN }),
+        ...put('topN', topN),
         returnDocuments,
-        ...(truncation === undefined ? {} : { truncation }),
-        ...(maxDocumentLength === undefined ? {} : { maxDocumentLength }),
-        ...(returnEmbeddings === undefined ? {} : { returnEmbeddings }),
+        ...put('truncation', truncation),
+        ...put('maxDocumentLength', maxDocumentLength),
+        ...put('returnEmbeddings', returnEmbeddings),
       },
     };
   }
@@ -188,7 +195,7 @@ export const parseRerankRequest = (protocol: RerankSourceProtocol, value: unknow
         ...base,
         query: requiredString(value.query, 'query'),
         documents: stringArray(value.documents, 'documents'),
-        ...(topN === undefined ? {} : { topN }),
+        ...put('topN', topN),
         returnDocuments,
         truncation,
       },
@@ -228,11 +235,11 @@ export const rerankRequestIncompatibility = (protocol: RerankProtocol, request: 
 
 export const serializeRerankRequest = (protocol: RerankProtocol, model: string, request: CanonicalRerankRequest): Record<string, unknown> => {
   const incompatibility = rerankRequestIncompatibility(protocol, request);
-  if (incompatibility !== null) throw new Error(incompatibility);
+  assert(incompatibility === null, incompatibility ?? '');
   if (protocol === request.sourceProtocol) return { ...request.raw, model };
   const strings = request.documents.map(stringInput);
-  const topN = request.topN === undefined ? {} : { top_n: request.topN };
-  const returnDocs = request.returnDocuments === undefined ? {} : { return_documents: request.returnDocuments };
+  const topN = put('top_n', request.topN);
+  const returnDocs = put('return_documents', request.returnDocuments);
   switch (protocol) {
   case 'cohere-v1':
     return {
@@ -240,9 +247,9 @@ export const serializeRerankRequest = (protocol: RerankProtocol, model: string, 
       query: stringInput(request.query),
       documents: request.documents.every(doc => typeof doc === 'string' || Object.values(doc).every(v => typeof v === 'string')) ? request.documents : strings,
       ...topN,
-      ...(request.rankFields === undefined ? {} : { rank_fields: request.rankFields }),
+      ...put('rank_fields', request.rankFields),
       ...returnDocs,
-      ...(request.maxChunksPerDocument === undefined ? {} : { max_chunks_per_doc: request.maxChunksPerDocument }),
+      ...put('max_chunks_per_doc', request.maxChunksPerDocument),
     };
   case 'cohere-v2':
     return {
@@ -250,8 +257,8 @@ export const serializeRerankRequest = (protocol: RerankProtocol, model: string, 
       query: stringInput(request.query),
       documents: strings,
       ...topN,
-      ...(request.maxTokensPerDocument === undefined ? {} : { max_tokens_per_doc: request.maxTokensPerDocument }),
-      ...(request.priority === undefined ? {} : { priority: request.priority }),
+      ...put('max_tokens_per_doc', request.maxTokensPerDocument),
+      ...put('priority', request.priority),
     };
   case 'jina-v1':
     return {
@@ -260,18 +267,18 @@ export const serializeRerankRequest = (protocol: RerankProtocol, model: string, 
       documents: request.documents,
       ...topN,
       ...returnDocs,
-      ...(request.truncation === undefined ? {} : { truncation: request.truncation }),
-      ...(request.maxDocumentLength === undefined ? {} : { max_doc_length: request.maxDocumentLength }),
-      ...(request.returnEmbeddings === undefined ? {} : { return_embeddings: request.returnEmbeddings }),
+      ...put('truncation', request.truncation),
+      ...put('max_doc_length', request.maxDocumentLength),
+      ...put('return_embeddings', request.returnEmbeddings),
     };
   case 'voyage-v1':
     return {
       model,
       query: stringInput(request.query),
       documents: strings,
-      ...(request.topN === undefined ? {} : { top_k: request.topN }),
+      ...put('top_k', request.topN),
       ...returnDocs,
-      ...(request.truncation === undefined ? {} : { truncation: request.truncation }),
+      ...put('truncation', request.truncation),
     };
   case 'dashscope-compatible':
     return { model, query: stringInput(request.query), documents: strings, ...topN };
@@ -287,21 +294,21 @@ export const serializeRerankRequest = (protocol: RerankProtocol, model: string, 
 };
 
 const resultsArray = (value: unknown, field: string): CanonicalRerankResult[] => {
-  if (!Array.isArray(value)) throw new Error(`${field} must be an array`);
+  assert(Array.isArray(value), `${field} must be an array`);
   return value.map((item, i) => {
     const f = `${field}[${i}]`;
-    if (!isJsonObject(item)) throw new Error(`${f} must be an object`);
+    assert(isJsonObject(item), `${f} must be an object`);
     const index = readSafeJsonInteger(item.index);
-    if (index === undefined || index < 0) {
-      throw new Error(`${f}.index must be a non-negative integer`);
-    }
+    assert(index !== undefined && index >= 0, `${f}.index must be a non-negative integer`);
     const relevanceScore = parseJsonNumber(item.relevance_score, `${f}.relevance_score`);
-    if (item.embedding != null && (!Array.isArray(item.embedding) || item.embedding.some(v => !isJsonNumber(v) || readFiniteJsonNumber(v) === undefined))) {
-      throw new Error(`${f}.embedding must be an array of finite numbers`);
-    }
-    if (item.document != null && typeof item.document !== 'string' && !isJsonObject(item.document)) {
-      throw new Error(`${f}.document must be a string or an object`);
-    }
+    assert(
+      item.embedding == null || (Array.isArray(item.embedding) && item.embedding.every(v => isJsonNumber(v) && readFiniteJsonNumber(v) !== undefined)),
+      `${f}.embedding must be an array of finite numbers`,
+    );
+    assert(
+      item.document == null || typeof item.document === 'string' || isJsonObject(item.document),
+      `${f}.document must be a string or an object`,
+    );
     return {
       index,
       relevanceScore,
@@ -311,51 +318,39 @@ const resultsArray = (value: unknown, field: string): CanonicalRerankResult[] =>
   });
 };
 
-const optionalFiniteNumber = (value: unknown, field: string): number | undefined => {
-  if (value == null) return undefined;
-  const parsed = readFiniteJsonNumber(value);
-  if (parsed === undefined) throw new Error(`${field} must be a finite number`);
-  return parsed;
-};
-
 const optionalRecord = (value: unknown, field: string): Record<string, unknown> | undefined => {
   if (value == null) return undefined;
-  if (!isJsonObject(value)) throw new Error(`${field} must be an object or null`);
+  assert(isJsonObject(value), `${field} must be an object or null`);
   return value;
 };
 
 export const parseRerankResponse = (protocol: RerankProtocol, value: unknown): CanonicalRerankResponse => {
-  if (!isJsonObject(value)) throw new Error('Rerank response body must be an object');
+  assert(isJsonObject(value), 'Rerank response body must be an object');
   if (protocol === 'cohere-v1' || protocol === 'cohere-v2') {
     const meta = optionalRecord(value.meta, 'meta');
     const billed = optionalRecord(meta?.billed_units, 'meta.billed_units');
     const tokens = optionalRecord(meta?.tokens, 'meta.tokens');
-    const searchUnits = optionalFiniteNumber(billed?.search_units, 'meta.billed_units.search_units');
-    const totalTokens = optionalFiniteNumber(tokens?.input_tokens, 'meta.tokens.input_tokens');
-    if (searchUnits !== undefined && searchUnits < 0) {
-      throw new Error('meta.billed_units.search_units must not be negative');
-    }
-    if (totalTokens !== undefined && totalTokens < 0) {
-      throw new Error('meta.tokens.input_tokens must not be negative');
-    }
+    const searchUnits = optionalNullableFiniteNumber(billed?.search_units, 'meta.billed_units.search_units');
+    const totalTokens = optionalNullableFiniteNumber(tokens?.input_tokens, 'meta.tokens.input_tokens');
+    assert(searchUnits === undefined || searchUnits >= 0, 'meta.billed_units.search_units must not be negative');
+    assert(totalTokens === undefined || totalTokens >= 0, 'meta.tokens.input_tokens must not be negative');
     return {
       raw: value,
       ...(typeof value.id === 'string' ? { id: value.id } : {}),
       results: resultsArray(value.results, 'results'),
-      ...(totalTokens === undefined ? {} : { totalTokens }),
-      ...(searchUnits === undefined ? {} : { searchUnits }),
+      ...put('totalTokens', totalTokens),
+      ...put('searchUnits', searchUnits),
     };
   }
   let totalTokens: number | undefined;
   if (value.usage !== undefined) {
-    const total = isJsonObject(value.usage) ? readFiniteJsonNumber(value.usage.total_tokens) : undefined;
-    if (total === undefined) throw new Error('usage.total_tokens must be a finite number');
-    if (total < 0) throw new Error('usage.total_tokens must not be negative');
-    totalTokens = total;
+    totalTokens = isJsonObject(value.usage) ? readFiniteJsonNumber(value.usage.total_tokens) : undefined;
+    assert(totalTokens !== undefined, 'usage.total_tokens must be a finite number');
+    assert(totalTokens >= 0, 'usage.total_tokens must not be negative');
   }
-  const usage = totalTokens === undefined ? {} : { totalTokens };
+  const usage = put('totalTokens', totalTokens);
   if (protocol === 'dashscope-native') {
-    if (!isJsonObject(value.output)) throw new Error('output must be an object');
+    assert(isJsonObject(value.output), 'output must be an object');
     return {
       raw: value,
       id: requiredString(value.request_id, 'request_id'),
@@ -363,7 +358,7 @@ export const parseRerankResponse = (protocol: RerankProtocol, value: unknown): C
       ...usage,
     };
   }
-  if (value.object !== 'list') throw new Error('object must be "list"');
+  assert(value.object === 'list', 'object must be "list"');
   const model = requiredString(value.model, 'model');
   return {
     raw: value,
@@ -376,9 +371,7 @@ export const parseRerankResponse = (protocol: RerankProtocol, value: unknown): C
 
 const sourceDocument = (request: CanonicalRerankRequest, result: CanonicalRerankResult): RerankInput => {
   const source = request.documents[result.index];
-  if (source === undefined) {
-    throw new Error(`Rerank response result index ${result.index} is outside the request documents array`);
-  }
+  assert(source !== undefined, `Rerank response result index ${result.index} is outside the request documents array`);
   return source;
 };
 
@@ -391,7 +384,7 @@ export const renderRerankResponse = (
   if (sourceProtocol === targetProtocol) return response.raw;
   if (sourceProtocol === 'cohere-v1' || sourceProtocol === 'cohere-v2') {
     return {
-      ...(response.id === undefined ? {} : { id: response.id }),
+      ...put('id', response.id),
       results: response.results.map(result => {
         const doc = sourceProtocol === 'cohere-v1' && request.returnDocuments === true ? sourceDocument(request, result) : undefined;
         return {
@@ -410,23 +403,24 @@ export const renderRerankResponse = (
           }),
     };
   }
-  const base = {
-    object: 'list',
-    model: response.model ?? request.raw.model,
-    ...(response.totalTokens === undefined ? {} : { usage: { total_tokens: response.totalTokens } }),
-  };
+  const model = response.model ?? request.raw.model;
+  const usage = response.totalTokens === undefined ? {} : { usage: { total_tokens: response.totalTokens } };
   return sourceProtocol === 'jina-v1'
     ? {
-        ...base,
+        model,
+        object: 'list',
+        ...usage,
         results: response.results.map(result => ({
           index: result.index,
           relevance_score: result.relevanceScore,
           ...(request.returnDocuments === true ? { document: sourceDocument(request, result) } : {}),
-          ...(result.embedding === undefined ? {} : { embedding: result.embedding }),
+          ...put('embedding', result.embedding),
         })),
       }
     : {
-        ...base,
+        object: 'list',
+        model,
+        ...usage,
         data: response.results.map(result => ({
           index: result.index,
           relevance_score: result.relevanceScore,

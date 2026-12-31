@@ -155,14 +155,36 @@ export interface ParsedDecisionRequest {
   request: CanonicalDecisionRequest;
 }
 
+function assert(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(message);
+}
+
+const put = <K extends string, V>(key: K, value: V | undefined): Partial<Record<K, V>> =>
+  value === undefined ? {} : { [key]: value } as Partial<Record<K, V>>;
+
+const requireObject = (value: unknown, message: string): Record<string, unknown> => {
+  assert(isJsonObject(value), message);
+  return value;
+};
+
+const requireArray = (value: unknown, message: string): unknown[] => {
+  assert(Array.isArray(value), message);
+  return value;
+};
+
 const requiredString = (value: unknown, field: string): string => {
-  if (typeof value !== 'string' || value.length === 0) throw new Error(`${field} must be a non-empty string`);
+  assert(typeof value === 'string' && value.length > 0, `${field} must be a non-empty string`);
   return value;
 };
 
 const optionalString = (value: unknown, field: string): string | undefined => {
   if (value === undefined) return undefined;
-  if (typeof value !== 'string') throw new Error(`${field} must be a string`);
+  assert(typeof value === 'string', `${field} must be a string`);
+  return value;
+};
+
+const requireStringOrBoolean = (value: unknown, field: string): string | boolean => {
+  assert(typeof value === 'string' || typeof value === 'boolean', `${field} must be a string or boolean`);
   return value;
 };
 
@@ -173,13 +195,51 @@ const isDecisionDescription = (value: unknown): value is DecisionDescription =>
   typeof value === 'string' || isStructuredJson(value);
 
 const bounded = <T>(items: T[], field: string, min: number, max: number): readonly T[] => {
-  if (items.length < min || items.length > max) throw new Error(`${field} must have ${min}-${max} entries`);
+  assert(items.length >= min && items.length <= max, `${field} must have ${min}-${max} entries`);
   return items;
 };
 
 const rejectUnknownTopLevel = (body: Record<string, unknown>, allowed: ReadonlySet<string>, label: string): void => {
   const unknown = Object.keys(body).filter(key => !allowed.has(key));
-  if (unknown.length > 0) throw new Error(`${label} does not support ${unknown.join(', ')}`);
+  assert(unknown.length === 0, `${label} does not support ${unknown.join(', ')}`);
+};
+
+const validateSystemOneAssetEntry = (ref: string, entry: unknown): Record<string, unknown> => {
+  assert(ref.trim().length > 0, 'assets reference key must be a non-empty string');
+  const asset = requireObject(entry, `assets.${ref} must be an object`);
+  assert(asset.type === undefined || asset.type === 'image', `assets.${ref}.type must be "image"`);
+  return asset;
+};
+
+const parseKeyedQuestions = (
+  rawQuestions: unknown,
+  parseEntry: (name: string, entry: Record<string, unknown>) => DecisionQuestion,
+): DecisionQuestion[] => {
+  const record = requireObject(rawQuestions, 'questions must be an object keyed by question name');
+  const questions = Object.entries(record).map(([name, rawEntry]) => {
+    const entry = requireObject(rawEntry, `questions.${name} must be an object`);
+    return parseEntry(name, entry);
+  });
+  assert(questions.length > 0, 'questions must contain at least one question');
+  return questions;
+};
+
+const checkOptionKeys = (
+  question: DecisionChoiceQuestion,
+  label: string,
+  validKey?: (key: string) => boolean,
+): string | null => {
+  const seen = new Set<string>();
+  for (const option of question.options) {
+    const key = String(option.value);
+    if (seen.has(key)) return `choice question ${question.name} has values that collapse to the same ${label}`;
+    seen.add(key);
+  }
+  if (validKey !== undefined) {
+    const invalid = question.options.find(opt => !validKey(String(opt.value)));
+    if (invalid !== undefined) return `choice question ${question.name} has option ${JSON.stringify(String(invalid.value))}, which is not a ${label}`;
+  }
+  return null;
 };
 
 // https://developers.openai.com/api/reference/resources/decisions/methods/create
@@ -288,28 +348,29 @@ const systemOneAsset = (part: DecisionMediaPart, index: number): { readonly form
 
 const openAIContent = (content: unknown, field: string): readonly DecisionContentPart[] | string => {
   if (typeof content === 'string') return content;
-  if (!Array.isArray(content) || content.length === 0) throw new Error(`${field} must be a string or a non-empty array of parts`);
+  assert(Array.isArray(content) && content.length > 0, `${field} must be a string or a non-empty array of parts`);
   return content.map((part, index) => {
     const f = `${field}[${index}]`;
-    if (!isJsonObject(part)) throw new Error(`${f} must be an object`);
-    if (part.type === 'input_text') return { type: 'text', text: requiredString(part.text, `${f}.text`) };
-    if (part.type === 'input_image') {
-      const d = part.detail ?? undefined;
-      if (d !== undefined && d !== 'low' && d !== 'high' && d !== 'auto' && d !== 'original') {
-        throw new Error(`${f}.detail must be one of low, high, auto, original`);
-      }
-      const url = requiredString(part.image_url, `${f}.image_url`);
+    const item = requireObject(part, `${f} must be an object`);
+    if (item.type === 'input_text') return { type: 'text', text: requiredString(item.text, `${f}.text`) };
+    if (item.type === 'input_image') {
+      const d = item.detail ?? undefined;
+      assert(
+        d === undefined || d === 'low' || d === 'high' || d === 'auto' || d === 'original',
+        `${f}.detail must be one of low, high, auto, original`,
+      );
+      const url = requiredString(item.image_url, `${f}.image_url`);
       if (!url.startsWith('data:')) return { type: 'image', source: { uri: url } };
       // https://www.rfc-editor.org/rfc/rfc2397
       const match = /^data:([^;,]+)(?:;[^;,]+)*;base64,(.*)$/is.exec(url);
-      if (match === null) throw new Error(`${f}.image_url must be a base64 data URL`);
+      assert(match !== null, `${f}.image_url must be a base64 data URL`);
       return { type: 'image', source: { data: match[2]!, mimeType: match[1]! } };
     }
-    if (part.type === 'input_json') {
-      if (!isStructuredJson(part.data)) throw new Error(`${f}.data must be an object or an array`);
-      return { type: 'json', data: part.data };
+    if (item.type === 'input_json') {
+      assert(isStructuredJson(item.data), `${f}.data must be an object or an array`);
+      return { type: 'json', data: item.data };
     }
-    throw new Error(`${f}.type ${JSON.stringify(part.type)} is not supported`);
+    throw new Error(`${f}.type ${JSON.stringify(item.type)} is not supported`);
   });
 };
 
@@ -334,28 +395,27 @@ const systemOneInstructions = (value: unknown, field: string, assets: SystemOneA
     const parts = splitSystemOneTextWithAssets(value, assets);
     return { instructions: parts === null ? { kind: 'text', value } : { kind: 'parts', parts } };
   }
-  if (isStructuredJson(value)) return { instructions: { kind: 'json', value } };
-  throw new Error(`${field} must be a string, an object, an array, or null`);
+  assert(isStructuredJson(value), `${field} must be a string, an object, an array, or null`);
+  return { instructions: { kind: 'json', value } };
 };
 
 const parseSystemOneRequest = (value: Record<string, unknown>): CanonicalDecisionRequest => {
   rejectUnknownTopLevel(value, SYSTEMONE_FIELDS, 'System One');
   if (value.assets !== undefined) {
-    if (!isJsonObject(value.assets)) throw new Error('assets must be an object keyed by reference');
-    for (const [ref, entry] of Object.entries(value.assets)) {
-      if (ref.trim().length === 0) throw new Error('assets reference key must be a non-empty string');
-      if (!isJsonObject(entry)) throw new Error(`assets.${ref} must be an object`);
-      if (entry.type !== undefined && entry.type !== 'image') throw new Error(`assets.${ref}.type must be "image"`);
-      if (entry.part !== undefined) throw new Error(`assets.${ref}.part requires a multipart/form-data request`);
+    const assets = requireObject(value.assets, 'assets must be an object keyed by reference');
+    for (const [ref, raw] of Object.entries(assets)) {
+      const entry = validateSystemOneAssetEntry(ref, raw);
+      assert(entry.part === undefined, `assets.${ref}.part requires a multipart/form-data request`);
     }
   }
-  if (value.state === undefined) throw new Error('state is required');
+  assert(value.state !== undefined, 'state is required');
   const assetIndex = buildSystemOneAssetIndex(value.assets);
   let state: DecisionState;
   if (typeof value.state === 'string') {
     const parts = splitSystemOneTextWithAssets(value.state, assetIndex);
     state = parts === null ? { kind: 'text', value: value.state } : { kind: 'parts', parts };
-  } else if (isStructuredJson(value.state)) {
+  } else {
+    assert(isStructuredJson(value.state), 'state must be a string, an object, or an array');
     const images: DecisionMediaPart[] = [];
     const seen = new Set<string>();
     walkAssetImages(value.state, assetIndex, (ref, img) => {
@@ -365,62 +425,54 @@ const parseSystemOneRequest = (value: Record<string, unknown>): CanonicalDecisio
       }
     });
     state = { kind: 'json', value: value.state, ...(images.length === 0 ? {} : { images }) };
-  } else {
-    throw new Error('state must be a string, an object, or an array');
   }
 
-  if (!isJsonObject(value.questions)) throw new Error('questions must be an object keyed by question name');
-  const questions: DecisionQuestion[] = Object.entries(value.questions).map(([name, entry]) => {
-    if (!isJsonObject(entry)) throw new Error(`questions.${name} must be an object`);
+  const questions = parseKeyedQuestions(value.questions, (name, entry) => {
     const inst = systemOneInstructions(entry.instructions, `questions.${name}.instructions`, assetIndex);
     if (entry.type === 'noul') {
       if (entry.criteria == null) return { type: 'noul', name, ...inst };
-      if (!isJsonObject(entry.criteria)) throw new Error(`questions.${name}.criteria must be an object`);
+      const criteria = requireObject(entry.criteria, `questions.${name}.criteria must be an object`);
       for (const k of ['true', 'false'] as const) {
-        if (entry.criteria[k] !== undefined && !isDecisionDescription(entry.criteria[k])) {
-          throw new Error(`questions.${name}.criteria.${k} must be a string, an object, or an array`);
-        }
+        assert(
+          criteria[k] === undefined || isDecisionDescription(criteria[k]),
+          `questions.${name}.criteria.${k} must be a string, an object, or an array`,
+        );
       }
       return {
         type: 'noul',
         name,
         ...inst,
         criteria: {
-          ...(entry.criteria.true === undefined ? {} : { true: entry.criteria.true as DecisionDescription }),
-          ...(entry.criteria.false === undefined ? {} : { false: entry.criteria.false as DecisionDescription }),
+          ...put('true', criteria.true as DecisionDescription | undefined),
+          ...put('false', criteria.false as DecisionDescription | undefined),
         },
       };
     }
     if (entry.type === 'choice') {
-      if (!isJsonObject(entry.criteria)) throw new Error(`questions.${name}.criteria must be an object`);
-      const options: DecisionChoiceOption[] = Object.entries(entry.criteria).map(([opt, desc]) => {
+      const criteria = requireObject(entry.criteria, `questions.${name}.criteria must be an object`);
+      const options: DecisionChoiceOption[] = Object.entries(criteria).map(([opt, desc]) => {
         if (desc === null) return { value: opt };
-        if (!isDecisionDescription(desc)) throw new Error(`questions.${name}.criteria.${opt} must be a string, an object, an array, or null`);
+        assert(isDecisionDescription(desc), `questions.${name}.criteria.${opt} must be a string, an object, an array, or null`);
         return { value: opt, description: desc };
       });
-      if (options.length < CHOICE_MIN || options.length > CHOICE_MAX) {
-        throw new Error(`questions.${name}.criteria must have ${CHOICE_MIN}-${CHOICE_MAX} options`);
-      }
+      assert(options.length >= CHOICE_MIN && options.length <= CHOICE_MAX, `questions.${name}.criteria must have ${CHOICE_MIN}-${CHOICE_MAX} options`);
       return { type: 'choice', name, ...inst, options };
     }
     if (entry.type === 'score') {
-      if (!Array.isArray(entry.criteria)) throw new Error(`questions.${name}.criteria must be an array of level descriptions`);
-      if (entry.criteria.length < SCORE_MIN || entry.criteria.length > SCORE_MAX) {
-        throw new Error(`questions.${name}.criteria must have ${SCORE_MIN}-${SCORE_MAX} levels`);
-      }
+      const criteria = requireArray(entry.criteria, `questions.${name}.criteria must be an array of level descriptions`);
+      assert(criteria.length >= SCORE_MIN && criteria.length <= SCORE_MAX, `questions.${name}.criteria must have ${SCORE_MIN}-${SCORE_MAX} levels`);
       return {
         type: 'score',
         name,
         ...inst,
-        levels: entry.criteria.map((level, i) => {
-          if (!isDecisionDescription(level)) throw new Error(`questions.${name}.criteria[${i}] must be a string, an object, or an array`);
+        levels: criteria.map((level, i) => {
+          assert(isDecisionDescription(level), `questions.${name}.criteria[${i}] must be a string, an object, or an array`);
           return { label: level };
         }),
       };
     }
     throw new Error(`questions.${name}.type must be one of noul, choice, score`);
   });
-  if (questions.length === 0) throw new Error('questions must contain at least one question');
 
   const uncarried = questions.flatMap(q => {
     const found = new Set<string>();
@@ -451,11 +503,12 @@ export const parseSystemOneMultipartRequest = async (
   fileStore?: LazyTextBlobStore,
 ): Promise<ParsedDecisionRequest> => {
   const first = parts[0];
-  if (first === undefined) throw new Error('System One multipart request must include a first part named "request"');
-  if (first.name !== 'request') throw new Error('System One multipart request first part must be named "request"');
-  if (first.contentType !== undefined && !isJsonMediaType(first.contentType)) {
-    throw new Error('System One multipart "request" part must have content type application/json');
-  }
+  assert(first !== undefined, 'System One multipart request must include a first part named "request"');
+  assert(first.name === 'request', 'System One multipart request first part must be named "request"');
+  assert(
+    first.contentType === undefined || isJsonMediaType(first.contentType),
+    'System One multipart "request" part must have content type application/json',
+  );
   let text: string;
   if (typeof first.value === 'string') {
     text = first.value;
@@ -475,19 +528,20 @@ export const parseSystemOneMultipartRequest = async (
   } catch {
     throw new Error('System One multipart "request" part must be valid JSON');
   }
-  if (!isJsonObject(parsed)) throw new Error('Decision request body must be an object');
+  const body = requireObject(parsed, 'Decision request body must be an object');
 
   const imageParts = new Map<string, { readonly kind: 'eager'; readonly bytes: Uint8Array } | { readonly kind: 'lazy'; readonly file: LazyUploadedFile }>();
   for (let index = 1; index < parts.length; index++) {
     const part = parts[index]!;
-    if (part.name.length === 0) throw new Error(`System One multipart image part ${index} must have a non-empty name`);
-    if (part.name === 'request') throw new Error('System One multipart part name "request" is reserved for the first part');
-    if (imageParts.has(part.name)) throw new Error(`System One multipart part name ${JSON.stringify(part.name)} is duplicated`);
+    assert(part.name.length > 0, `System One multipart image part ${index} must have a non-empty name`);
+    assert(part.name !== 'request', 'System One multipart part name "request" is reserved for the first part');
+    assert(!imageParts.has(part.name), `System One multipart part name ${JSON.stringify(part.name)} is duplicated`);
     if (part.contentType !== undefined) {
       const essence = mediaTypeEssence(part.contentType);
-      if (essence === null || !SYSTEMONE_MULTIPART_TYPES.has(essence)) {
-        throw new Error(`System One multipart part ${JSON.stringify(part.name)} has unsupported content type ${JSON.stringify(part.contentType)}`);
-      }
+      assert(
+        essence !== null && SYSTEMONE_MULTIPART_TYPES.has(essence),
+        `System One multipart part ${JSON.stringify(part.name)} has unsupported content type ${JSON.stringify(part.contentType)}`,
+      );
     }
     imageParts.set(
       part.name,
@@ -499,102 +553,98 @@ export const parseSystemOneMultipartRequest = async (
     );
   }
 
-  if (parsed.assets === undefined) {
+  if (body.assets === undefined) {
     const unused = imageParts.keys().next();
-    if (!unused.done) throw new Error(`System One multipart part ${JSON.stringify(unused.value)} is not referenced by any asset`);
-    return parseDecisionRequest('typesafe-systemone', parsed);
+    assert(Boolean(unused.done), `System One multipart part ${JSON.stringify(unused.value)} is not referenced by any asset`);
+    return parseDecisionRequest('typesafe-systemone', body);
   }
-  if (!isJsonObject(parsed.assets)) throw new Error('assets must be an object keyed by reference');
+  const rawAssets = requireObject(body.assets, 'assets must be an object keyed by reference');
 
   const claimed = new Set<string>();
   const normalizedAssets: [string, unknown][] = [];
-  for (const [ref, entry] of Object.entries(parsed.assets)) {
-    if (ref.trim().length === 0) throw new Error('assets reference key must be a non-empty string');
-    if (!isJsonObject(entry)) throw new Error(`assets.${ref} must be an object`);
-    if (entry.type !== undefined && entry.type !== 'image') throw new Error(`assets.${ref}.type must be "image"`);
+  for (const [ref, raw] of Object.entries(rawAssets)) {
+    const entry = validateSystemOneAssetEntry(ref, raw);
     if (entry.part === undefined) {
       normalizedAssets.push([ref, entry]);
       continue;
     }
-    if (typeof entry.part !== 'string' || entry.part.length === 0) throw new Error(`assets.${ref}.part must be a non-empty string`);
-    if (entry.format !== undefined && entry.format !== 'png' && entry.format !== 'jpg' && entry.format !== 'jpeg') {
-      throw new Error(`assets.${ref}.format must be one of png, jpg, jpeg`);
-    }
-    const image = imageParts.get(entry.part);
-    if (image === undefined) throw new Error(`assets.${ref} references missing multipart part ${JSON.stringify(entry.part)}`);
-    if (claimed.has(entry.part)) throw new Error(`System One multipart part ${JSON.stringify(entry.part)} is referenced by more than one asset`);
-    claimed.add(entry.part);
+    const partName = requiredString(entry.part, `assets.${ref}.part`);
+    assert(
+      entry.format === undefined || entry.format === 'png' || entry.format === 'jpg' || entry.format === 'jpeg',
+      `assets.${ref}.format must be one of png, jpg, jpeg`,
+    );
+    const image = imageParts.get(partName);
+    assert(image !== undefined, `assets.${ref} references missing multipart part ${JSON.stringify(partName)}`);
+    assert(!claimed.has(partName), `System One multipart part ${JSON.stringify(partName)} is referenced by more than one asset`);
+    claimed.add(partName);
 
     const header = image.kind === 'eager'
       ? image.bytes
       : await readLazyBase64PrefixBytes(image.file.lazyBase64, PNG_SIGNATURE.length, fileStore);
     const format = detectSystemOneImageFormat(header);
-    if (format === undefined) throw new Error(`System One multipart part ${JSON.stringify(entry.part)} must be a PNG or JPEG image`);
+    assert(format !== undefined, `System One multipart part ${JSON.stringify(partName)} must be a PNG or JPEG image`);
     // Per TypeSafe's contract, `part` takes precedence over `data_base64`.
     normalizedAssets.push([ref, { type: 'image', format, data_base64: image.kind === 'eager' ? encodeBase64(image.bytes) : image.file.lazyBase64 }]);
   }
   for (const name of imageParts.keys()) {
-    if (!claimed.has(name)) throw new Error(`System One multipart part ${JSON.stringify(name)} is not referenced by any asset`);
+    assert(claimed.has(name), `System One multipart part ${JSON.stringify(name)} is not referenced by any asset`);
   }
-  return parseDecisionRequest('typesafe-systemone', { ...parsed, assets: Object.fromEntries(normalizedAssets) });
+  return parseDecisionRequest('typesafe-systemone', { ...body, assets: Object.fromEntries(normalizedAssets) });
 };
 
 const parseOpenAIDecisionsRequest = (value: Record<string, unknown>): CanonicalDecisionRequest => {
   rejectUnknownTopLevel(value, OPENAI_FIELDS, 'OpenAI Decisions');
-  if (value.input === undefined) throw new Error('input is required');
+  assert(value.input !== undefined, 'input is required');
   let state: DecisionState;
   if (typeof value.input === 'string') {
     state = { kind: 'text', value: value.input };
   } else {
-    if (!Array.isArray(value.input) || value.input.length === 0) throw new Error('input must be a string or a non-empty array');
+    assert(Array.isArray(value.input) && value.input.length > 0, 'input must be a string or a non-empty array');
     const parts: DecisionContentPart[] = [];
-    for (const [index, item] of value.input.entries()) {
-      if (!isJsonObject(item)) throw new Error(`input[${index}] must be an object`);
-      if (!OPENAI_ROLES.has(String(item.role))) throw new Error(`input[${index}].role is not supported`);
+    for (const [index, rawItem] of value.input.entries()) {
+      const item = requireObject(rawItem, `input[${index}] must be an object`);
+      assert(OPENAI_ROLES.has(String(item.role)), `input[${index}].role is not supported`);
       const content = openAIContent(item.content, `input[${index}].content`);
       if (typeof content === 'string') parts.push({ type: 'text', text: content });
       else parts.push(...content);
     }
     state = parts.length === 1 && parts[0]?.type === 'json' ? { kind: 'json', value: parts[0].data } : { kind: 'parts', parts };
   }
-  if (!Array.isArray(value.questions)) throw new Error('questions must be an array');
-  const questions: DecisionQuestion[] = value.questions.map((entry, index) => {
+  const rawQuestions = requireArray(value.questions, 'questions must be an array');
+  const questions: DecisionQuestion[] = rawQuestions.map((rawEntry, index) => {
     const qf = `questions[${index}]`;
-    if (!isJsonObject(entry)) throw new Error(`${qf} must be an object`);
+    const entry = requireObject(rawEntry, `${qf} must be an object`);
     const name = requiredString(entry.name, `${qf}.name`);
     const content = openAIContent(entry.instructions, `${qf}.instructions`);
     const instructions: DecisionInstructions = typeof content === 'string' ? { kind: 'text', value: content } : { kind: 'parts', parts: content };
     if (entry.type === 'predicate') return { type: 'noul', name, instructions };
     if (entry.type === 'choice') {
-      if (!Array.isArray(entry.choices)) throw new Error(`${qf}.choices must be an array`);
-      const options = entry.choices.map((c, ci): DecisionChoiceOption => {
+      const choices = requireArray(entry.choices, `${qf}.choices must be an array`);
+      const options = choices.map((rawChoice, ci): DecisionChoiceOption => {
         const cf = `${qf}.choices[${ci}]`;
-        if (!isJsonObject(c)) throw new Error(`${cf} must be an object`);
-        if (typeof c.value !== 'string' && typeof c.value !== 'boolean') throw new Error(`${cf}.value must be a string or boolean`);
-        const desc = optionalString(c.description, `${cf}.description`);
-        return desc === undefined ? { value: c.value } : { value: c.value, description: desc };
+        const c = requireObject(rawChoice, `${cf} must be an object`);
+        const val = requireStringOrBoolean(c.value, `${cf}.value`);
+        return { value: val, ...put('description', optionalString(c.description, `${cf}.description`)) };
       });
       return { type: 'choice', name, instructions, options: bounded(options, `${qf}.choices`, CHOICE_MIN, CHOICE_MAX) };
     }
     if (entry.type === 'score') {
-      if (!Array.isArray(entry.levels)) throw new Error(`${qf}.levels must be an array`);
-      const levels = entry.levels.map((l, li): DecisionScoreLevel => {
+      const rawLevels = requireArray(entry.levels, `${qf}.levels must be an array`);
+      const levels = rawLevels.map((rawLevel, li): DecisionScoreLevel => {
         const lf = `${qf}.levels[${li}]`;
-        if (!isJsonObject(l)) throw new Error(`${lf} must be an object`);
-        const label = requiredString(l.label, `${lf}.label`);
-        const desc = optionalString(l.description, `${lf}.description`);
-        return desc === undefined ? { label } : { label, description: desc };
+        const l = requireObject(rawLevel, `${lf} must be an object`);
+        return { label: requiredString(l.label, `${lf}.label`), ...put('description', optionalString(l.description, `${lf}.description`)) };
       });
       return { type: 'score', name, instructions, levels: bounded(levels, `${qf}.levels`, SCORE_MIN, SCORE_MAX) };
     }
     throw new Error(`${qf}.type must be one of predicate, choice, score`);
   });
-  if (questions.length === 0) throw new Error('questions must contain at least one question');
+  assert(questions.length > 0, 'questions must contain at least one question');
   return { sourceProtocol: 'openai-decisions', raw: value, state, questions };
 };
 
 const geminiTextBlock = (block: unknown, field: string): string => {
-  if (!isJsonObject(block) || block.type !== 'text' || typeof block.text !== 'string') throw new Error(`${field} must be a text content block`);
+  assert(isJsonObject(block) && block.type === 'text' && typeof block.text === 'string', `${field} must be a text content block`);
   return block.text;
 };
 
@@ -602,16 +652,16 @@ const geminiTextBlock = (block: unknown, field: string): string => {
 // https://aistudio.google.com/docs/decisions-api#input
 const geminiInputState = (input: unknown): DecisionState => {
   if (typeof input === 'string') {
-    if (input === '') throw new Error('input must not be empty');
+    assert(input !== '', 'input must not be empty');
     return { kind: 'text', value: input };
   }
   const list = Array.isArray(input) ? input : isJsonObject(input) ? [input] : undefined;
-  if (list === undefined) throw new Error('input must be a string, a content block, or an array of content blocks');
-  if (list.length === 0) throw new Error('input must not be empty');
+  assert(list !== undefined, 'input must be a string, a content block, or an array of content blocks');
+  assert(list.length > 0, 'input must not be empty');
   const parts: DecisionContentPart[] = [];
-  for (const [index, block] of list.entries()) {
+  for (const [index, rawBlock] of list.entries()) {
     const f = `input[${index}]`;
-    if (!isJsonObject(block)) throw new Error(`${f} must be a content block`);
+    const block = requireObject(rawBlock, `${f} must be a content block`);
     if (block.type === 'text') {
       const text = geminiTextBlock(block, f);
       const prev = parts.at(-1);
@@ -619,10 +669,11 @@ const geminiInputState = (input: unknown): DecisionState => {
       else parts.push({ type: 'text', text });
       continue;
     }
-    if (block.type !== 'image' && block.type !== 'audio' && block.type !== 'video' && block.type !== 'document') {
-      throw new Error(`${f}.type ${JSON.stringify(block.type)} is not supported`);
-    }
-    if ((block.data !== undefined) === (block.uri !== undefined)) throw new Error(`${f} must carry exactly one of data or uri`);
+    assert(
+      block.type === 'image' || block.type === 'audio' || block.type === 'video' || block.type === 'document',
+      `${f}.type ${JSON.stringify(block.type)} is not supported`,
+    );
+    assert((block.data !== undefined) !== (block.uri !== undefined), `${f} must carry exactly one of data or uri`);
     parts.push({
       type: block.type,
       source: block.uri !== undefined
@@ -631,7 +682,7 @@ const geminiInputState = (input: unknown): DecisionState => {
     });
   }
   if (parts.length === 1 && parts[0]!.type === 'text') {
-    if (parts[0]!.text === '') throw new Error('input must not be empty');
+    assert(parts[0]!.text !== '', 'input must not be empty');
     return { kind: 'text', value: parts[0]!.text };
   }
   return { kind: 'parts', parts };
@@ -639,43 +690,41 @@ const geminiInputState = (input: unknown): DecisionState => {
 
 const parseGeminiDecisionsRequest = (value: Record<string, unknown>): CanonicalDecisionRequest => {
   rejectUnknownTopLevel(value, GEMINI_FIELDS, 'Gemini Decisions');
-  if (value.input === undefined) throw new Error('input is required');
+  assert(value.input !== undefined, 'input is required');
   const state = geminiInputState(value.input);
-  if (!isJsonObject(value.questions)) throw new Error('questions must be an object keyed by question name');
-  const questions: DecisionQuestion[] = Object.entries(value.questions).map(([name, entry]) => {
-    if (!GEMINI_KEY.test(name)) throw new Error(`questions key ${JSON.stringify(name)} must be 1-64 characters of A-Z, a-z, 0-9, _ or -`);
-    if (!isJsonObject(entry)) throw new Error(`questions.${name} must be an object`);
+  const questions = parseKeyedQuestions(value.questions, (name, entry) => {
+    assert(GEMINI_KEY.test(name), `questions key ${JSON.stringify(name)} must be 1-64 characters of A-Z, a-z, 0-9, _ or -`);
     // Instructions are text only; at least one block is required.
     // https://aistudio.google.com/api-reference/decisions#Resource:Question
     const instRaw = entry.instructions;
     const instField = `questions.${name}.instructions`;
-    if (instRaw == null) throw new Error(`${instField} is required`);
+    assert(instRaw != null, `${instField} is required`);
     let instText: string;
     if (typeof instRaw === 'string') instText = instRaw;
     else if (!Array.isArray(instRaw)) instText = geminiTextBlock(instRaw, instField);
     else {
-      if (instRaw.length === 0) throw new Error(`${instField} must contain at least one text block`);
+      assert(instRaw.length > 0, `${instField} must contain at least one text block`);
       instText = instRaw.map((b, i) => geminiTextBlock(b, `${instField}[${i}]`)).join('');
     }
     const instructions: DecisionInstructions = { kind: 'text', value: instText };
     const cf = `questions.${name}.criteria`;
     if (entry.type === 'noul') {
       if (entry.criteria === undefined) return { type: 'noul', name, instructions };
-      if (!isJsonObject(entry.criteria)) throw new Error(`${cf} must be an object`);
-      const t = optionalString(entry.criteria.true_description, `${cf}.true_description`);
-      const f = optionalString(entry.criteria.false_description, `${cf}.false_description`);
+      const criteria = requireObject(entry.criteria, `${cf} must be an object`);
+      const t = optionalString(criteria.true_description, `${cf}.true_description`);
+      const f = optionalString(criteria.false_description, `${cf}.false_description`);
       return {
         type: 'noul',
         name,
         instructions,
-        ...(t === undefined && f === undefined ? {} : { criteria: { ...(t === undefined ? {} : { true: t }), ...(f === undefined ? {} : { false: f }) } }),
+        ...(t === undefined && f === undefined ? {} : { criteria: { ...put('true', t), ...put('false', f) } }),
       };
     }
     if (entry.type === 'choice') {
-      if (!isJsonObject(entry.criteria)) throw new Error(`${cf} must be an object`);
-      const options = Object.entries(entry.criteria).map(([key, desc]): DecisionChoiceOption => {
-        if (!isGeminiOptionKey(key)) throw new Error(`${cf} key ${JSON.stringify(key)} is not a Gemini option ID`);
-        if (typeof desc !== 'string') throw new Error(`${cf}.${key} must be a string`);
+      const criteria = requireObject(entry.criteria, `${cf} must be an object`);
+      const options = Object.entries(criteria).map(([key, desc]): DecisionChoiceOption => {
+        assert(isGeminiOptionKey(key), `${cf} key ${JSON.stringify(key)} is not a Gemini option ID`);
+        assert(typeof desc === 'string', `${cf}.${key} must be a string`);
         // An empty description indicates that the option ID explains itself.
         // https://aistudio.google.com/docs/decisions-api#choice
         return desc === '' ? { value: key } : { value: key, description: desc };
@@ -683,24 +732,23 @@ const parseGeminiDecisionsRequest = (value: Record<string, unknown>): CanonicalD
       return { type: 'choice', name, instructions, options: bounded(options, cf, CHOICE_MIN, CHOICE_MAX) };
     }
     if (entry.type === 'score') {
-      if (!Array.isArray(entry.criteria)) throw new Error(`${cf} must be an array of level descriptions`);
-      const levels = entry.criteria.map((label, i): DecisionScoreLevel => ({ label: requiredString(label, `${cf}[${i}]`) }));
+      const criteria = requireArray(entry.criteria, `${cf} must be an array of level descriptions`);
+      const levels = criteria.map((label, i): DecisionScoreLevel => ({ label: requiredString(label, `${cf}[${i}]`) }));
       return { type: 'score', name, instructions, levels: bounded(levels, cf, SCORE_MIN, GEMINI_LEVEL_MAX) };
     }
     throw new Error(`questions.${name}.type must be one of noul, choice, score`);
   });
-  if (questions.length === 0) throw new Error('questions must contain at least one question');
-  if (questions.length > GEMINI_QUESTION_MAX) throw new Error(`questions must contain at most ${GEMINI_QUESTION_MAX} questions`);
+  assert(questions.length <= GEMINI_QUESTION_MAX, `questions must contain at most ${GEMINI_QUESTION_MAX} questions`);
   return { sourceProtocol: 'gemini-decisions', raw: value, state, questions };
 };
 
 export const parseDecisionRequest = (protocol: DecisionProtocol, value: unknown): ParsedDecisionRequest => {
-  if (!isJsonObject(value)) throw new Error('Decision request body must be an object');
-  const model = requiredString(value.model, 'model');
+  const body = requireObject(value, 'Decision request body must be an object');
+  const model = requiredString(body.model, 'model');
   switch (protocol) {
-  case 'typesafe-systemone': return { model, request: parseSystemOneRequest(value) };
-  case 'openai-decisions': return { model, request: parseOpenAIDecisionsRequest(value) };
-  case 'gemini-decisions': return { model, request: parseGeminiDecisionsRequest(value) };
+  case 'typesafe-systemone': return { model, request: parseSystemOneRequest(body) };
+  case 'openai-decisions': return { model, request: parseOpenAIDecisionsRequest(body) };
+  case 'gemini-decisions': return { model, request: parseGeminiDecisionsRequest(body) };
   }
 };
 
@@ -712,127 +760,34 @@ const levelEntry = (level: DecisionScoreLevel): DecisionDescription =>
 const geminiText = (entry: DecisionEntry): string =>
   typeof entry === 'string' ? entry : JSON.stringify(entry);
 
-const geminiMediaBlock = (part: DecisionMediaPart): Record<string, unknown> =>
-  'data' in part.source
-    ? { type: part.type, data: part.source.data, mime_type: part.source.mimeType }
-    : { type: part.type, uri: part.source.uri };
+class IncompatibilityError extends Error {}
 
-const geminiContentBlock = (part: DecisionContentPart): Record<string, unknown> =>
-  part.type === 'text'
-    ? { type: 'text', text: part.text }
-    : part.type === 'json'
-      ? { type: 'text', text: geminiText(part.data) }
-      : geminiMediaBlock(part);
-
-const openAIMediaIncompatibility = (part: DecisionMediaPart, index: number): string | null => {
-  if (part.type !== 'image') return `${part.type} evidence cannot reach an OpenAI Decisions target`;
-  return 'uri' in part.source && !/^https?:\/\//i.test(part.source.uri)
-    ? `image ${index} must be a base64 data URL or an HTTP(S) URL to reach an OpenAI Decisions target`
-    : null;
-};
+function compatible(condition: unknown, reason: string): asserts condition {
+  if (!condition) throw new IncompatibilityError(reason);
+}
 
 const openAIImageUrl = (part: DecisionMediaPart, index: number): TextValue => {
-  const err = openAIMediaIncompatibility(part, index);
-  if (err !== null) throw new Error(err);
-  return 'data' in part.source ? lazy`data:${part.source.mimeType};base64,${part.source.data}` : part.source.uri;
+  compatible(part.type === 'image', `${part.type} evidence cannot reach an OpenAI Decisions target`);
+  if ('data' in part.source) return lazy`data:${part.source.mimeType};base64,${part.source.data}`;
+  compatible(
+    /^https?:\/\//i.test(part.source.uri),
+    `image ${index} must be a base64 data URL or an HTTP(S) URL to reach an OpenAI Decisions target`,
+  );
+  return part.source.uri;
 };
 
-const openAIContentParts = (parts: readonly DecisionContentPart[]): readonly Record<string, unknown>[] =>
-  parts.map((part, i) => part.type === 'text'
-    ? { type: 'input_text', text: part.text }
-    : part.type === 'json'
-      ? { type: 'input_json', data: part.data }
-      : { type: 'input_image', image_url: openAIImageUrl(part, i) });
-
-const stateParts = (state: DecisionState): readonly DecisionContentPart[] =>
-  state.kind === 'parts' ? state.parts : state.kind === 'json' ? state.images ?? [] : [];
-
-const choiceKeyCollision = (question: DecisionChoiceQuestion, label: string): string | null => {
-  const seen = new Set<string>();
-  for (const option of question.options) {
-    const key = String(option.value);
-    if (seen.has(key)) return `choice question ${question.name} has values that collapse to the same ${label}`;
-    seen.add(key);
-  }
-  return null;
-};
-
-export const decisionRequestIncompatibility = (targetProtocol: DecisionProtocol, request: CanonicalDecisionRequest): string | null => {
-  if (request.sourceProtocol !== undefined && targetProtocol === request.sourceProtocol) return null;
-  const uncarried = request.uncarriedAssetReferences?.[0];
-  if (uncarried !== undefined) {
-    return `question ${uncarried.question} references the image asset ${JSON.stringify(uncarried.reference)}, which only System One can express`;
-  }
-  const checkMedia = (parts: readonly DecisionContentPart[], check: (part: DecisionMediaPart, index: number) => string | null): string | null => {
-    for (const [i, part] of parts.entries()) {
-      if (part.type === 'text' || part.type === 'json') continue;
-      const err = check(part, i);
-      if (err !== null) return err;
-    }
-    return null;
-  };
-  switch (targetProtocol) {
-  case 'openai-decisions':
-    for (const q of request.questions) {
-      if (q.type === 'noul' && q.criteria !== undefined) return `question ${q.name} defines noul criteria, which OpenAI Decisions cannot express`;
-      if (q.type === 'score' && q.levels.length > SCORE_MAX) return `score question ${q.name} has ${q.levels.length} levels, and OpenAI Decisions allows at most ${SCORE_MAX}`;
-    }
-    return checkMedia(stateParts(request.state), openAIMediaIncompatibility);
-  case 'typesafe-systemone': {
-    const sysErr = (part: DecisionMediaPart, i: number) => {
-      const a = systemOneAsset(part, i);
-      return typeof a === 'string' ? a : null;
-    };
-    for (const q of request.questions) {
-      if (q.type === 'choice') {
-        const collision = choiceKeyCollision(q, 'System One label');
-        if (collision !== null) return collision;
-      }
-      if (q.instructions?.kind === 'parts') {
-        const err = checkMedia(q.instructions.parts, sysErr);
-        if (err !== null) return err;
-      }
-    }
-    return checkMedia(stateParts(request.state), sysErr);
-  }
-  case 'gemini-decisions': {
-    if (request.questions.length > GEMINI_QUESTION_MAX) {
-      return `the request has ${request.questions.length} questions, and Gemini Decisions allows at most ${GEMINI_QUESTION_MAX}`;
-    }
-    if (request.state.kind === 'text' && request.state.value === '') return 'empty text input cannot reach a Gemini Decisions target';
-    for (const part of stateParts(request.state)) {
-      if (part.type !== 'text' && part.type !== 'json' && 'uri' in part.source && !/^https?:\/\//i.test(part.source.uri)) {
-        return `${part.type} URI ${JSON.stringify(part.source.uri)} cannot reach a Gemini Decisions target`;
-      }
-    }
-    for (const q of request.questions) {
-      if (!GEMINI_KEY.test(q.name)) return `question name ${JSON.stringify(q.name)} is not a Gemini question key`;
-      if (q.instructions === undefined) return `question ${q.name} has no instructions, which Gemini Decisions requires`;
-      if (q.instructions.kind === 'parts') {
-        const media = q.instructions.parts.find(p => p.type !== 'text' && p.type !== 'json');
-        if (media !== undefined) return `question ${q.name} has ${media.type} instructions, which Gemini Decisions cannot express`;
-      }
-      if (q.type === 'choice') {
-        const collision = choiceKeyCollision(q, 'Gemini option ID');
-        if (collision !== null) return collision;
-        const invalid = q.options.find(opt => !isGeminiOptionKey(String(opt.value)));
-        if (invalid !== undefined) return `choice question ${q.name} has option ${JSON.stringify(String(invalid.value))}, which is not a Gemini option ID`;
-      }
-      if (q.type === 'score' && q.levels.some(level => geminiText(levelEntry(level)) === '')) {
-        return `score question ${q.name} has an empty level, which Gemini Decisions rejects`;
-      }
-    }
-    return null;
-  }
-  }
-};
-
-export const serializeDecisionRequest = (protocol: DecisionProtocol, model: string, request: CanonicalDecisionRequest): Record<string, unknown> => {
-  const incompatibility = decisionRequestIncompatibility(protocol, request);
-  if (incompatibility !== null) throw new Error(incompatibility);
+const compileDecisionRequest = (protocol: DecisionProtocol, model: string, request: CanonicalDecisionRequest): Record<string, unknown> => {
   if (request.sourceProtocol !== undefined && protocol === request.sourceProtocol && request.raw !== undefined) {
     return { ...request.raw, model };
   }
+  const uncarried = request.uncarriedAssetReferences?.[0];
+  if (uncarried !== undefined) {
+    throw new IncompatibilityError(
+      `question ${uncarried.question} references the image asset ${JSON.stringify(uncarried.reference)}, which only System One can express`,
+    );
+  }
+  const { state } = request;
+  const images = state.kind === 'json' ? state.images ?? [] : [];
   switch (protocol) {
   case 'typesafe-systemone': {
     const assets: Record<string, unknown> = {};
@@ -841,122 +796,155 @@ export const serializeDecisionRequest = (protocol: DecisionProtocol, model: stri
       if (part.type === 'text') return part.text;
       if (part.type === 'json') return part.data;
       const asset = systemOneAsset(part, i);
-      if (typeof asset === 'string') throw new Error(asset);
+      if (typeof asset === 'string') throw new IncompatibilityError(asset);
       const ref = `image-${count++}`;
       assets[ref] = { type: 'image', format: asset.format, data_base64: asset.dataBase64 };
       return ref;
     };
     const questions = Object.fromEntries(request.questions.map(q => {
+      if (q.type === 'choice') {
+        const err = checkOptionKeys(q, 'System One label');
+        if (err !== null) throw new IncompatibilityError(err);
+      }
       const inst = q.instructions === undefined
         ? {}
-        : {
-            instructions: q.instructions.kind === 'parts'
-              ? q.instructions.parts.map((p, i) => reference(p, i))
-              : q.instructions.value,
-          };
-      if (q.type === 'noul') return [q.name, { type: 'noul', ...inst, ...(q.criteria === undefined ? {} : { criteria: q.criteria }) }];
+        : { instructions: q.instructions.kind === 'parts' ? q.instructions.parts.map(reference) : q.instructions.value };
+      if (q.type === 'noul') return [q.name, { type: 'noul', ...inst, ...put('criteria', q.criteria) }];
       if (q.type === 'choice') {
         return [q.name, { type: 'choice', ...inst, criteria: Object.fromEntries(q.options.map(o => [String(o.value), o.description ?? null])) }];
       }
       return [q.name, { type: 'score', ...inst, criteria: q.levels.map(levelEntry) }];
     }));
-    const { state } = request;
     const stateValue = state.kind === 'text'
       ? state.value
       : state.kind === 'json'
-        ? ((state.images?.length ?? 0) === 0 ? state.value : [...state.images!.map((img, i) => reference(img, i)), state.value])
-        : (state.parts.length === 1 ? reference(state.parts[0]!, 0) : state.parts.map((p, i) => reference(p, i)));
-    return { model, state: stateValue, questions, ...(Object.keys(assets).length === 0 ? {} : { assets }) };
+        ? (images.length === 0 ? state.value : [...images.map(reference), state.value])
+        : (state.parts.length === 1 ? reference(state.parts[0]!, 0) : state.parts.map(reference));
+    return { model, state: stateValue, questions, ...(count === 0 ? {} : { assets }) };
   }
   case 'openai-decisions': {
     // https://developers.openai.com/api/docs/guides/decisions
-    const instVal = (inst: DecisionInstructions): unknown =>
-      inst.kind === 'text' ? inst.value : inst.kind === 'json' ? JSON.stringify(inst.value) : openAIContentParts(inst.parts);
-    const { state } = request;
+    const mapParts = (parts: readonly DecisionContentPart[]): Record<string, unknown>[] =>
+      parts.map((part, i) => part.type === 'text'
+        ? { type: 'input_text', text: part.text }
+        : part.type === 'json'
+          ? { type: 'input_json', data: part.data }
+          : { type: 'input_image', image_url: openAIImageUrl(part, i) });
+    for (const q of request.questions) {
+      compatible(!(q.type === 'noul' && q.criteria !== undefined), `question ${q.name} defines noul criteria, which OpenAI Decisions cannot express`);
+      if (q.type === 'score') {
+        compatible(q.levels.length <= SCORE_MAX, `score question ${q.name} has ${q.levels.length} levels, and OpenAI Decisions allows at most ${SCORE_MAX}`);
+      }
+    }
     const input = state.kind === 'text'
       ? state.value
       : state.kind === 'json'
-        ? ((state.images?.length ?? 0) === 0
-            ? state.value
-            : [{ role: 'user', content: [...state.images!.map((img, i) => ({ type: 'input_image', image_url: openAIImageUrl(img, i) })), { type: 'input_json', data: state.value }] }])
-        : [{ role: 'user', content: openAIContentParts(state.parts) }];
-    return {
-      model,
-      input,
-      questions: request.questions.map(q => {
-        const inst = q.instructions === undefined ? {} : { instructions: instVal(q.instructions) };
-        if (q.type === 'noul') return { type: 'predicate', name: q.name, ...inst };
-        if (q.type === 'choice') {
-          return {
-            type: 'choice',
-            name: q.name,
-            ...inst,
-            choices: q.options.map(o => ({ value: o.value, ...(o.description === undefined ? {} : { description: o.description }) })),
+        ? (images.length === 0 ? state.value : [{ role: 'user', content: [...mapParts(images), { type: 'input_json', data: state.value }] }])
+        : [{ role: 'user', content: mapParts(state.parts) }];
+    const questions = request.questions.map(q => {
+      const inst = q.instructions === undefined
+        ? {}
+        : {
+            instructions: q.instructions.kind === 'text'
+              ? q.instructions.value
+              : q.instructions.kind === 'json'
+                ? JSON.stringify(q.instructions.value)
+                : mapParts(q.instructions.parts),
           };
-        }
-        return {
-          type: 'score',
-          name: q.name,
-          ...inst,
-          levels: q.levels.map(l => ({ label: l.label, ...(l.description === undefined ? {} : { description: l.description }) })),
-        };
-      }),
-    };
+      if (q.type === 'noul') return { type: 'predicate', name: q.name, ...inst };
+      if (q.type === 'choice') {
+        return { type: 'choice', name: q.name, ...inst, choices: q.options.map(o => ({ value: o.value, ...put('description', o.description) })) };
+      }
+      return { type: 'score', name: q.name, ...inst, levels: q.levels.map(l => ({ label: l.label, ...put('description', l.description) })) };
+    });
+    return { model, input, questions };
   }
   case 'gemini-decisions': {
-    const { state } = request;
+    compatible(
+      request.questions.length <= GEMINI_QUESTION_MAX,
+      `the request has ${request.questions.length} questions, and Gemini Decisions allows at most ${GEMINI_QUESTION_MAX}`,
+    );
+    compatible(!(state.kind === 'text' && state.value === ''), 'empty text input cannot reach a Gemini Decisions target');
+    const geminiBlock = (part: DecisionContentPart): Record<string, unknown> => {
+      if (part.type === 'text') return { type: 'text', text: part.text };
+      if (part.type === 'json') return { type: 'text', text: geminiText(part.data) };
+      if ('data' in part.source) return { type: part.type, data: part.source.data, mime_type: part.source.mimeType };
+      compatible(/^https?:\/\//i.test(part.source.uri), `${part.type} URI ${JSON.stringify(part.source.uri)} cannot reach a Gemini Decisions target`);
+      return { type: part.type, uri: part.source.uri };
+    };
     const input = state.kind === 'text'
       ? state.value
       : state.kind === 'json'
-        ? ((state.images?.length ?? 0) === 0
-            ? { type: 'text', text: geminiText(state.value) }
-            : [...state.images!.map(geminiMediaBlock), { type: 'text', text: geminiText(state.value) }])
-        : state.parts.map(geminiContentBlock);
-    return {
-      model,
-      input,
-      questions: Object.fromEntries(request.questions.map(q => {
-        if (q.instructions === undefined) throw new Error(`question ${q.name} has no instructions, which Gemini Decisions requires`);
-        const instructions = q.instructions.kind === 'text'
-          ? q.instructions.value
-          : q.instructions.kind === 'json'
-            ? geminiText(q.instructions.value)
-            : q.instructions.parts.map(geminiContentBlock);
-        if (q.type === 'noul') {
-          const criteria = q.criteria === undefined
-            ? {}
-            : {
-                ...(q.criteria.true === undefined ? {} : { true_description: geminiText(q.criteria.true) }),
-                ...(q.criteria.false === undefined ? {} : { false_description: geminiText(q.criteria.false) }),
-              };
-          return [q.name, { type: 'noul', instructions, ...(Object.keys(criteria).length === 0 ? {} : { criteria }) }];
-        }
-        if (q.type === 'choice') {
-          return [q.name, {
-            type: 'choice',
-            instructions,
-            criteria: Object.fromEntries(q.options.map(o => [String(o.value), o.description === undefined ? '' : geminiText(o.description)])),
-          }];
-        }
-        return [q.name, { type: 'score', instructions, criteria: q.levels.map(l => geminiText(levelEntry(l))) }];
-      })),
-    };
+        ? (images.length === 0 ? { type: 'text', text: geminiText(state.value) } : [...images.map(geminiBlock), { type: 'text', text: geminiText(state.value) }])
+        : state.parts.map(geminiBlock);
+    const questions = Object.fromEntries(request.questions.map(q => {
+      compatible(GEMINI_KEY.test(q.name), `question name ${JSON.stringify(q.name)} is not a Gemini question key`);
+      compatible(q.instructions !== undefined, `question ${q.name} has no instructions, which Gemini Decisions requires`);
+      const instructions = q.instructions.kind === 'parts'
+        ? q.instructions.parts.map(p => {
+            compatible(p.type === 'text' || p.type === 'json', `question ${q.name} has ${p.type} instructions, which Gemini Decisions cannot express`);
+            return { type: 'text', text: p.type === 'text' ? p.text : geminiText(p.data) };
+          })
+        : (q.instructions.kind === 'text' ? q.instructions.value : geminiText(q.instructions.value));
+      if (q.type === 'noul') {
+        const criteria = q.criteria === undefined
+          ? {}
+          : {
+              ...(q.criteria.true === undefined ? {} : { true_description: geminiText(q.criteria.true) }),
+              ...(q.criteria.false === undefined ? {} : { false_description: geminiText(q.criteria.false) }),
+            };
+        return [q.name, { type: 'noul', instructions, ...(Object.keys(criteria).length === 0 ? {} : { criteria }) }];
+      }
+      if (q.type === 'choice') {
+        const err = checkOptionKeys(q, 'Gemini option ID', isGeminiOptionKey);
+        if (err !== null) throw new IncompatibilityError(err);
+        return [q.name, {
+          type: 'choice',
+          instructions,
+          criteria: Object.fromEntries(q.options.map(o => [String(o.value), o.description === undefined ? '' : geminiText(o.description)])),
+        }];
+      }
+      const criteria = q.levels.map(l => geminiText(levelEntry(l)));
+      compatible(!criteria.includes(''), `score question ${q.name} has an empty level, which Gemini Decisions rejects`);
+      return [q.name, { type: 'score', instructions, criteria }];
+    }));
+    return { model, input, questions };
   }
+  }
+};
+
+export const decisionRequestIncompatibility = (targetProtocol: DecisionProtocol, request: CanonicalDecisionRequest): string | null => {
+  if (request.sourceProtocol !== undefined && targetProtocol === request.sourceProtocol) return null;
+  try {
+    compileDecisionRequest(targetProtocol, '', request);
+    return null;
+  } catch (error) {
+    if (error instanceof IncompatibilityError) return error.message;
+    throw error;
+  }
+};
+
+export const serializeDecisionRequest = (protocol: DecisionProtocol, model: string, request: CanonicalDecisionRequest): Record<string, unknown> => {
+  try {
+    return compileDecisionRequest(protocol, model, request);
+  } catch (error) {
+    if (error instanceof IncompatibilityError) throw new Error(error.message);
+    throw error;
   }
 };
 
 // Object.fromEntries defines own properties so keys like __proto__ do not invoke the inherited setter.
 const requiredNumberRecord = (value: unknown, field: string): Record<string, MaybeRaw<number>> => {
-  if (!isJsonObject(value)) throw new Error(`${field} must be an object`);
-  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, parseJsonNumber(v, `${field}.${k}`)]));
+  const record = requireObject(value, `${field} must be an object`);
+  return Object.fromEntries(Object.entries(record).map(([k, v]) => [k, parseJsonNumber(v, `${field}.${k}`)]));
 };
 
 const legendEntry = (legend: Record<string, DecisionEntry> | undefined, level: string): DecisionEntry | undefined =>
   legend !== undefined && Object.hasOwn(legend, level) ? legend[level] : undefined;
 
 // https://aistudio.google.com/api-reference/decisions#Resource:Answer
-const mapKeyedAnswer = (name: string, value: unknown, gemini: boolean): DecisionAnswer => {
-  if (!isJsonObject(value)) throw new Error(`answers.${name} must be an object`);
+const mapKeyedAnswer = (name: string, rawValue: unknown, gemini: boolean): DecisionAnswer => {
+  const value = requireObject(rawValue, `answers.${name} must be an object`);
   if (value.type === 'noul') {
     if (gemini) parseJsonNumber(value.confidence, `answers.${name}.confidence`);
     return { type: 'noul', name, noul: parseJsonNumber(value.noul, `answers.${name}.noul`) };
@@ -970,7 +958,7 @@ const mapKeyedAnswer = (name: string, value: unknown, gemini: boolean): Decision
   if (value.type === 'score') {
     const score = parseJsonNumber(value.score, `answers.${name}.score`);
     const legend = isJsonObject(value.legend) ? value.legend as Record<string, DecisionEntry> : undefined;
-    if (gemini && legend === undefined) throw new Error(`answers.${name}.legend must be an object`);
+    assert(!gemini || legend !== undefined, `answers.${name}.legend must be an object`);
     const record = requiredNumberRecord(value.probabilities, `answers.${name}.probabilities`);
     return {
       type: 'score',
@@ -981,7 +969,7 @@ const mapKeyedAnswer = (name: string, value: unknown, gemini: boolean): Decision
         const label = legendEntry(legend, lvl);
         return { value: Number(lvl), ...(typeof label === 'string' ? { label } : {}), probability };
       }),
-      ...(legend === undefined ? {} : { legend }),
+      ...put('legend', legend),
     };
   }
   throw new Error(`answers.${name}.type must be one of noul, choice, score`);
@@ -994,25 +982,18 @@ export const parseDecisionResponse = (protocol: DecisionProtocol, body: Record<s
   let usage: DecisionUsage = {};
   if (rawUsage !== undefined) {
     if (protocol === 'gemini-decisions') {
-      const inputTokens = readFiniteJsonNumber(rawUsage.total_input_tokens);
-      const cachedTokens = readFiniteJsonNumber(rawUsage.total_cached_tokens);
-      const outputTokens = readFiniteJsonNumber(rawUsage.total_output_tokens);
       usage = {
-        ...(inputTokens === undefined ? {} : { inputTokens }),
-        ...(cachedTokens === undefined ? {} : { cachedTokens }),
-        ...(outputTokens === undefined ? {} : { outputTokens }),
+        ...put('inputTokens', readFiniteJsonNumber(rawUsage.total_input_tokens)),
+        ...put('cachedTokens', readFiniteJsonNumber(rawUsage.total_cached_tokens)),
+        ...put('outputTokens', readFiniteJsonNumber(rawUsage.total_output_tokens)),
       };
     } else {
-      const inputTokens = readFiniteJsonNumber(rawUsage.input_tokens);
-      const outputTokens = readFiniteJsonNumber(rawUsage.output_tokens);
       const details = isJsonObject(rawUsage.input_tokens_details) ? rawUsage.input_tokens_details : undefined;
-      const cachedTokens = readFiniteJsonNumber(details?.cached_tokens);
-      const cacheWriteTokens = readFiniteJsonNumber(details?.cache_write_tokens);
       usage = {
-        ...(inputTokens === undefined ? {} : { inputTokens }),
-        ...(cachedTokens === undefined ? {} : { cachedTokens }),
-        ...(cacheWriteTokens === undefined ? {} : { cacheWriteTokens }),
-        ...(outputTokens === undefined ? {} : { outputTokens }),
+        ...put('inputTokens', readFiniteJsonNumber(rawUsage.input_tokens)),
+        ...put('cachedTokens', readFiniteJsonNumber(details?.cached_tokens)),
+        ...put('cacheWriteTokens', readFiniteJsonNumber(details?.cache_write_tokens)),
+        ...put('outputTokens', readFiniteJsonNumber(rawUsage.output_tokens)),
       };
     }
   }
@@ -1021,60 +1002,59 @@ export const parseDecisionResponse = (protocol: DecisionProtocol, body: Record<s
     const feedback = isJsonObject(body.prompt_feedback) ? body.prompt_feedback : undefined;
     const blockReason = optionalString(feedback?.block_reason, 'prompt_feedback.block_reason');
     if (blockReason !== undefined) {
-      if (body.answers !== undefined && (!isJsonObject(body.answers) || Object.keys(body.answers).length > 0)) {
-        throw new Error('answers must be empty when prompt_feedback.block_reason is set');
-      }
-      const message = optionalString(feedback?.block_reason_message, 'prompt_feedback.block_reason_message');
-      return { raw: body, answers: [], blocked: { reason: blockReason, ...(message === undefined ? {} : { message }) }, usage };
+      assert(
+        body.answers === undefined || (isJsonObject(body.answers) && Object.keys(body.answers).length === 0),
+        'answers must be empty when prompt_feedback.block_reason is set',
+      );
+      return { raw: body, answers: [], blocked: { reason: blockReason, ...put('message', optionalString(feedback?.block_reason_message, 'prompt_feedback.block_reason_message')) }, usage };
     }
-    if (!isJsonObject(body.answers)) throw new Error('answers must be an object keyed by question name');
-    return { raw: body, answers: Object.entries(body.answers).map(([name, entry]) => mapKeyedAnswer(name, entry, true)), usage };
+    const answers = requireObject(body.answers, 'answers must be an object keyed by question name');
+    return { raw: body, answers: Object.entries(answers).map(([name, entry]) => mapKeyedAnswer(name, entry, true)), usage };
   }
 
   if (protocol === 'typesafe-systemone') {
-    if (!isJsonObject(body.answers)) throw new Error('answers must be an object keyed by question name');
+    const answers = requireObject(body.answers, 'answers must be an object keyed by question name');
     return {
       raw: body,
       ...(typeof body.model === 'string' ? { model: body.model } : {}),
-      answers: Object.entries(body.answers).map(([name, entry]) => mapKeyedAnswer(name, entry, false)),
+      answers: Object.entries(answers).map(([name, entry]) => mapKeyedAnswer(name, entry, false)),
       usage,
     };
   }
 
-  if (!Array.isArray(body.answers)) throw new Error('answers must be an array');
-  const answers: DecisionAnswer[] = body.answers.map((entry, index) => {
-    if (!isJsonObject(entry)) throw new Error(`answers[${index}] must be an object`);
+  const rawAnswers = requireArray(body.answers, 'answers must be an array');
+  const answers: DecisionAnswer[] = rawAnswers.map((rawEntry, index) => {
+    const entry = requireObject(rawEntry, `answers[${index}] must be an object`);
     const name = requiredString(entry.name, 'answers[].name');
     if (entry.type === 'refusal') return { type: 'refusal', name };
     if (entry.type === 'predicate') return { type: 'noul', name, noul: parseJsonNumber(entry.probability, `answers.${name}.probability`) };
     const confidence = parseJsonNumber(entry.confidence, `answers.${name}.confidence`);
     const probField = `answers.${name}.probabilities`;
     if (entry.type === 'choice') {
-      if (typeof entry.choice !== 'string' && typeof entry.choice !== 'boolean') throw new Error(`answers.${name}.choice must be a string or boolean`);
-      if (!Array.isArray(entry.probabilities)) throw new Error(`${probField} must be an array`);
+      const choice = requireStringOrBoolean(entry.choice, `answers.${name}.choice`);
+      const probs = requireArray(entry.probabilities, `${probField} must be an array`);
       return {
         type: 'choice',
         name,
-        choice: entry.choice,
+        choice,
         confidence,
-        probabilities: entry.probabilities.map((p, pi) => {
-          if (!isJsonObject(p)) throw new Error(`${probField}[${pi}] must be an object`);
-          if (typeof p.value !== 'string' && typeof p.value !== 'boolean') throw new Error(`${probField}[${pi}].value must be a string or boolean`);
-          return { value: p.value, probability: parseJsonNumber(p.probability, `${probField}[${pi}].probability`) };
+        probabilities: probs.map((rawProb, pi) => {
+          const p = requireObject(rawProb, `${probField}[${pi}] must be an object`);
+          return { value: requireStringOrBoolean(p.value, `${probField}[${pi}].value`), probability: parseJsonNumber(p.probability, `${probField}[${pi}].probability`) };
         }),
       };
     }
     if (entry.type === 'score') {
-      if (!Array.isArray(entry.probabilities)) throw new Error(`${probField} must be an array`);
+      const probs = requireArray(entry.probabilities, `${probField} must be an array`);
       // Derive a legend from OpenAI's inline level labels so System One and Gemini targets receive level names.
       const legend: Record<string, string> = {};
-      const probabilities = entry.probabilities.map((p, pi) => {
-        if (!isJsonObject(p)) throw new Error(`${probField}[${pi}] must be an object`);
+      const probabilities = probs.map((rawProb, pi) => {
+        const p = requireObject(rawProb, `${probField}[${pi}] must be an object`);
         const val = readFiniteJsonNumber(p.value);
-        if (val === undefined) throw new Error(`${probField}[${pi}].value must be a number`);
+        assert(val !== undefined, `${probField}[${pi}].value must be a number`);
         const label = optionalString(p.label, `${probField}[${pi}].label`);
         if (label !== undefined) legend[String(val)] = label;
-        return { value: val, ...(label === undefined ? {} : { label }), probability: parseJsonNumber(p.probability, `${probField}[${pi}].probability`) };
+        return { value: val, ...put('label', label), probability: parseJsonNumber(p.probability, `${probField}[${pi}].probability`) };
       });
       return {
         type: 'score',
@@ -1106,34 +1086,34 @@ const renderUsage = ({ usage }: CanonicalDecisionResponse, protocol: DecisionPro
   if (protocol === 'gemini-decisions') {
     if (usage.inputTokens === undefined && usage.cachedTokens === undefined && usage.outputTokens === undefined) return undefined;
     return {
-      ...(usage.inputTokens === undefined ? {} : { total_input_tokens: usage.inputTokens }),
-      ...(usage.cachedTokens === undefined ? {} : { total_cached_tokens: usage.cachedTokens }),
-      ...(usage.outputTokens === undefined ? {} : { total_output_tokens: usage.outputTokens }),
+      ...put('total_input_tokens', usage.inputTokens),
+      ...put('total_cached_tokens', usage.cachedTokens),
+      ...put('total_output_tokens', usage.outputTokens),
     };
   }
   const details = protocol === 'openai-decisions' && (usage.cachedTokens !== undefined || usage.cacheWriteTokens !== undefined)
     ? {
-        ...(usage.cachedTokens === undefined ? {} : { cached_tokens: usage.cachedTokens }),
-        ...(usage.cacheWriteTokens === undefined ? {} : { cache_write_tokens: usage.cacheWriteTokens }),
+        ...put('cached_tokens', usage.cachedTokens),
+        ...put('cache_write_tokens', usage.cacheWriteTokens),
       }
     : undefined;
   if (usage.inputTokens === undefined && usage.outputTokens === undefined && details === undefined) return undefined;
   return {
-    ...(usage.inputTokens === undefined ? {} : { input_tokens: usage.inputTokens }),
-    ...(details === undefined ? {} : { input_tokens_details: details }),
-    ...(usage.outputTokens === undefined ? {} : { output_tokens: usage.outputTokens }),
+    ...put('input_tokens', usage.inputTokens),
+    ...put('input_tokens_details', details),
+    ...put('output_tokens', usage.outputTokens),
   };
 };
 
 export const renderDecisionResponse = (protocol: DecisionProtocol, response: CanonicalDecisionResponse): Record<string, unknown> => {
   const usage = renderUsage(response, protocol);
-  const usageField = usage === undefined ? {} : { usage };
+  const usageField = put('usage', usage);
   if (protocol === 'gemini-decisions' && response.blocked !== undefined) {
     return {
       answers: {},
       prompt_feedback: {
         block_reason: response.blocked.reason,
-        ...(response.blocked.message === undefined ? {} : { block_reason_message: response.blocked.message }),
+        ...put('block_reason_message', response.blocked.message),
       },
       ...usageField,
     };
@@ -1144,7 +1124,7 @@ export const renderDecisionResponse = (protocol: DecisionProtocol, response: Can
   }
   if (protocol === 'openai-decisions') {
     return {
-      ...(response.model === undefined ? {} : { model: response.model }),
+      ...put('model', response.model),
       answers: response.answers.map(a => {
         if (a.type === 'refusal') return { type: 'refusal', name: a.name };
         if (a.type === 'noul') return { type: 'predicate', name: a.name, probability: a.noul };
@@ -1156,7 +1136,7 @@ export const renderDecisionResponse = (protocol: DecisionProtocol, response: Can
           name: a.name,
           score: a.score,
           confidence: a.confidence,
-          probabilities: a.probabilities.map(e => ({ value: e.value, ...(e.label === undefined ? {} : { label: e.label }), probability: e.probability })),
+          probabilities: a.probabilities.map(e => ({ value: e.value, ...put('label', e.label), probability: e.probability })),
         };
       }),
       ...usageField,
@@ -1165,7 +1145,7 @@ export const renderDecisionResponse = (protocol: DecisionProtocol, response: Can
   const gemini = protocol === 'gemini-decisions';
   const dialect = gemini ? 'Gemini Decisions' : 'System One';
   const answers = Object.fromEntries(response.answers.map(a => {
-    if (a.type === 'refusal') throw new Error(`answers.${a.name} is a refusal, which ${dialect} cannot express`);
+    assert(a.type !== 'refusal', `answers.${a.name} is a refusal, which ${dialect} cannot express`);
     if (a.type === 'noul') {
       if (!gemini) return [a.name, { type: 'noul', noul: a.noul }];
       // https://aistudio.google.com/docs/decisions-api#confidence
@@ -1180,27 +1160,16 @@ export const renderDecisionResponse = (protocol: DecisionProtocol, response: Can
         probabilities: Object.fromEntries(a.probabilities.map(e => [String(e.value), e.probability])),
       }];
     }
+    const probabilities = Object.fromEntries(a.probabilities.map(e => [String(e.value), e.probability]));
     if (!gemini) {
-      return [a.name, {
-        type: 'score',
-        score: a.score,
-        confidence: a.confidence,
-        probabilities: Object.fromEntries(a.probabilities.map(e => [String(e.value), e.probability])),
-        ...(a.legend === undefined ? {} : { legend: a.legend }),
-      }];
+      return [a.name, { type: 'score', score: a.score, confidence: a.confidence, probabilities, ...put('legend', a.legend) }];
     }
-    const levels = a.probabilities.map(e => {
+    const legend = Object.fromEntries(a.probabilities.flatMap(e => {
       const level = String(e.value);
       const label = legendEntry(a.legend, level) ?? e.label;
-      return { level, probability: e.probability, ...(label === undefined ? {} : { label: geminiText(label) }) };
-    });
-    return [a.name, {
-      type: 'score',
-      score: a.score,
-      confidence: a.confidence,
-      probabilities: Object.fromEntries(levels.map(({ level, probability }) => [level, probability])),
-      legend: Object.fromEntries(levels.flatMap(({ level, label }) => label === undefined ? [] : [[level, label]])),
-    }];
+      return label === undefined ? [] : [[level, geminiText(label)]];
+    }));
+    return [a.name, { type: 'score', score: a.score, confidence: a.confidence, probabilities, legend }];
   }));
   return { ...(gemini || response.model === undefined ? {} : { model: response.model }), answers, ...usageField };
 };
