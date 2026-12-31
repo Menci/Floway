@@ -18,23 +18,19 @@
 //      bytes of the leaf's DER (the BIT STRING content of signatureValue) with
 //      the HMAC tag (XTLS/REALITY handshake_server_tls13.go:149-151). The
 //      client-side check matches Xray-core's certs[0].Signature ==
-//      hmac.Sum(nil) (Xray-core reality.go:84-87). Returning false from
-//      onRecvCertificateVerify skips reclaim-tls's standard transcript-
-//      signature check; verifyServerCertificate:false additionally suppresses
-//      chain validation. Both layers of the default cert-trust pipeline are
-//      replaced because REALITY's leaf cert is forged and its signatureValue
-//      slot holds an HMAC tag rather than a real signature.
+//      hmac.Sum(nil) (Xray-core reality.go:84-87). This replaces chain
+//      validation. TLS CertificateVerify is a separate Ed25519 signature
+//      over the handshake transcript and is still verified.
+//      https://github.com/XTLS/REALITY/blob/4bb46b2afd8b/handshake_server_tls13.go#L137-L161
+//      https://www.rfc-editor.org/rfc/rfc8446#section-4.4.3
 //
 // We layer this on top of @reclaimprotocol/tls via three patched hooks:
 //   - onKeyPairGenerated: capture the TLS keyshare X25519 private key so
 //     onClientHelloPack can derive authKey via the same ECDH the server runs.
 //   - onClientHelloPack: seal the session_id in-place after the ClientHello
 //     bytes are built; latch authKey for the cert-verify hook below.
-//   - onRecvCertificateVerify: replace the standard chain validation with
-//     the REALITY HMAC check over the leaf's DER tail, returning false to
-//     skip the default signature verify (the cert is forged so a public-key
-//     based signature check would always fail) and throwing on miss to
-//     abort the handshake.
+//   - onRecvCertificateVerify: authenticate the leaf before the library
+//     checks the transcript signature and accepts the server Finished.
 //
 // After REALITY auth completes, the inner protocol is VLESS by convention.
 
@@ -43,7 +39,7 @@ import { equalBytes } from '@noble/ciphers/utils.js';
 import { hkdf } from '@noble/hashes/hkdf.js';
 import { hmac } from '@noble/hashes/hmac.js';
 import { sha256, sha512 } from '@noble/hashes/sha2.js';
-import { setCryptoImplementation, makeTLSClient } from '@reclaimprotocol/tls';
+import { setCryptoImplementation, makeTLSClient, SUPPORTED_SIGNATURE_ALGS } from '@reclaimprotocol/tls';
 import { webcryptoCrypto } from '@reclaimprotocol/tls/webcrypto';
 
 import { copy, randomBytes } from '../bytes.ts';
@@ -174,6 +170,10 @@ const runRealityHandshake = async (
   const tlsClient = makeTLSClient(({
     host: config.serverName,
     namedCurves: ['X25519'],
+    supportedProtocolVersions: ['TLS1_3'],
+    // REALITY uses Ed25519, which is opt-in for the WebCrypto backend.
+    // https://github.com/XTLS/REALITY/blob/4bb46b2afd8b/handshake_server_tls13.go#L154
+    signatureAlgorithms: SUPPORTED_SIGNATURE_ALGS,
     verifyServerCertificate: false, // REALITY auth replaces chain validation
     write({ header, content }) {
       const out = new Uint8Array(header.byteLength + content.byteLength);
@@ -264,15 +264,10 @@ const runRealityHandshake = async (
         internal: { rawData: ArrayBuffer };
       }>;
     }) {
-      // The reclaim-tls hook also surfaces the TLS CertificateVerify
-      // signature over the transcript, but REALITY auth is a separate HMAC
-      // tag the server stamps into the leaf cert's signatureValue field
-      // — we ignore the transcript signature here and verify the cert tag.
       if (!authKey) throw new ProxyDialError('REALITY: authKey not derived before CertificateVerify', 'proxy-handshake');
       const leaf = args.certificates[0];
       if (!leaf) throw new ProxyDialError('REALITY: no leaf certificate', 'proxy-handshake');
       verifyRealityLeaf(authKey, new Uint8Array(leaf.internal.rawData), leaf.getPublicKey().buffer);
-      return false;
     },
   }) as Parameters<typeof makeTLSClient>[0]);
 
