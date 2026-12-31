@@ -5,7 +5,8 @@ import { requireKnownCustomToolFormat } from '../../../shared/custom-tool.ts';
 import { isDataURL, parseDataURL, toBase64DataURL } from '../../../shared/data-url.ts';
 import { DOCUMENT_CLOSE_TAG, documentImage, documentOpening } from '../../../shared/document.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
-import { reasoningEffortForBudget, type BudgetToEffortThresholds } from '../../../shared/reasoning-budget.ts';
+import { openAIOutputControls, writeCacheAndIdentity, writePersistence } from '../../../shared/openai-settings.ts';
+import type { BudgetToEffortThresholds } from '../../../shared/reasoning-budget.ts';
 import type { TranslateOptions } from '../../../types.ts';
 import {
   concatTextValues,
@@ -310,63 +311,45 @@ export const openaiChatCompletionsHeaderFromIR = (
   };
 };
 
-/** A numeric budget approximates effort only when the caller supplied no level. */
-const chatReasoningEffort = (
-  settings: IRInputSettings,
-  budgetToEffortThresholds?: BudgetToEffortThresholds,
-): string | undefined =>
-  settings.reasoning_effort
-  ?? (settings.reasoning_budget === undefined ? undefined : reasoningEffortForBudget(settings.reasoning_budget, budgetToEffortThresholds));
-
 export const openaiChatCompletionsSettingsFromIR = (
   settings: IRInputSettings,
   budgetToEffortThresholds?: BudgetToEffortThresholds,
 ): Partial<OpenAIChatCompletionsPayloadEx> => {
-  const ceiling = settings.max_output_tokens !== undefined ? settings.max_output_tokens : settings.max_visible_output_tokens;
+  const { ceiling, effort } = openAIOutputControls(settings, budgetToEffortThresholds);
   const format = settings.output_format;
-  const reasoningEffort = chatReasoningEffort(settings, budgetToEffortThresholds);
-
-  return {
-    // OpenAI replaces the deprecated `max_tokens` with `max_completion_tokens`,
-    // and compatible upstreams reject a request that carries both spellings.
-    // A target that only reads the legacy field renames this one at its own
-    // provider boundary.
-    // https://github.com/openai/openai-node/blob/61539248cbe04665de68a71e6fd878127ae4db87/src/resources/chat/completions/completions.ts
-    ...(ceiling === undefined ? {} : { max_completion_tokens: ceiling }),
-    ...(settings.temperature === undefined ? {} : { temperature: settings.temperature }),
-    ...(settings.top_p === undefined ? {} : { top_p: settings.top_p }),
-    ...(settings.stop === undefined ? {} : { stop: [...settings.stop] }),
-    ...(settings.seed === undefined ? {} : { seed: settings.seed }),
-    ...(settings.metadata === undefined ? {} : { metadata: settings.metadata === null ? null : { ...settings.metadata } }),
-    ...(settings.store === undefined ? {} : { store: settings.store }),
-    ...(settings.service_tier === undefined ? {} : { service_tier: settings.service_tier }),
-    ...(settings.parallel_tool_calls == null ? {} : { parallel_tool_calls: settings.parallel_tool_calls }),
-    ...(reasoningEffort === undefined ? {} : { reasoning_effort: reasoningEffort }),
-    ...(settings.prompt_cache_key === undefined ? {} : { prompt_cache_key: settings.prompt_cache_key }),
-    ...(settings.prompt_cache_retention === undefined ? {} : { prompt_cache_retention: settings.prompt_cache_retention }),
-    ...(settings.prompt_cache_options === undefined ? {} : { prompt_cache_options: { ...settings.prompt_cache_options } }),
-    ...(settings.safety_identifier === undefined ? {} : { safety_identifier: settings.safety_identifier }),
-    ...(settings.user === undefined ? {} : { user: settings.user }),
-    ...(settings.logprobs === undefined ? {} : { logprobs: settings.logprobs }),
-    ...(settings.top_logprobs === undefined ? {} : { top_logprobs: settings.top_logprobs }),
-    ...(settings.verbosity === undefined ? {} : { verbosity: settings.verbosity }),
-    ...(settings.choice_count === undefined ? {} : { n: settings.choice_count }),
-    ...(settings.presence_penalty === undefined ? {} : { presence_penalty: settings.presence_penalty }),
-    ...(settings.frequency_penalty === undefined ? {} : { frequency_penalty: settings.frequency_penalty }),
-    ...(format === undefined
-      ? {}
-      : format.type === 'json_schema'
-        ? {
-            response_format: {
-              type: 'json_schema' as const,
-              json_schema: {
-                name: format.name ?? 'response',
-                ...(format.description === undefined ? {} : { description: format.description }),
-                ...(format.schema === undefined ? {} : { schema: format.schema }),
-                ...(format.strict === undefined ? {} : { strict: format.strict }),
-              },
-            },
-          }
-        : { response_format: { type: format.type } }),
-  };
+  const target: Partial<OpenAIChatCompletionsPayloadEx> = {};
+  // OpenAI replaces the deprecated `max_tokens` with `max_completion_tokens`,
+  // and compatible upstreams reject a request that carries both spellings.
+  // A target that only reads the legacy field renames this one at its own
+  // provider boundary.
+  // https://github.com/openai/openai-node/blob/61539248cbe04665de68a71e6fd878127ae4db87/src/resources/chat/completions/completions.ts
+  if (ceiling !== undefined) target.max_completion_tokens = ceiling;
+  if (settings.temperature !== undefined) target.temperature = settings.temperature;
+  if (settings.top_p !== undefined) target.top_p = settings.top_p;
+  if (settings.stop !== undefined) target.stop = [...settings.stop];
+  if (settings.seed !== undefined) target.seed = settings.seed;
+  writePersistence(target, settings);
+  if (settings.parallel_tool_calls != null) target.parallel_tool_calls = settings.parallel_tool_calls;
+  if (effort !== undefined) target.reasoning_effort = effort;
+  writeCacheAndIdentity(target, settings);
+  if (settings.logprobs !== undefined) target.logprobs = settings.logprobs;
+  if (settings.top_logprobs !== undefined) target.top_logprobs = settings.top_logprobs;
+  if (settings.verbosity !== undefined) target.verbosity = settings.verbosity;
+  if (settings.choice_count !== undefined) target.n = settings.choice_count;
+  if (settings.presence_penalty !== undefined) target.presence_penalty = settings.presence_penalty;
+  if (settings.frequency_penalty !== undefined) target.frequency_penalty = settings.frequency_penalty;
+  if (format !== undefined) {
+    target.response_format = format.type === 'json_schema'
+      ? {
+          type: 'json_schema',
+          json_schema: {
+            name: format.name ?? 'response',
+            ...(format.description === undefined ? {} : { description: format.description }),
+            ...(format.schema === undefined ? {} : { schema: format.schema }),
+            ...(format.strict === undefined ? {} : { strict: format.strict }),
+          },
+        }
+      : { type: format.type };
+  }
+  return target;
 };

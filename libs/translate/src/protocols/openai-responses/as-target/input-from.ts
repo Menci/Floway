@@ -5,7 +5,8 @@ import { requireKnownCustomToolFormat } from '../../../shared/custom-tool.ts';
 import { isDataURL, toBase64DataURL } from '../../../shared/data-url.ts';
 import { DOCUMENT_CLOSE_TAG, documentImage, documentOpening } from '../../../shared/document.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
-import { reasoningEffortForBudget, type BudgetToEffortThresholds } from '../../../shared/reasoning-budget.ts';
+import { openAIOutputControls, writeCacheAndIdentity, writePersistence } from '../../../shared/openai-settings.ts';
+import type { BudgetToEffortThresholds } from '../../../shared/reasoning-budget.ts';
 import {
   concatTextValues,
   isTextValue,
@@ -281,54 +282,45 @@ export const openaiResponsesSettingsFromIR = (
   settings: IRInputSettings,
   budgetToEffortThresholds?: BudgetToEffortThresholds,
 ): Partial<CanonicalOpenAIResponsesPayload> => {
-  const ceiling = settings.max_output_tokens !== undefined ? settings.max_output_tokens : settings.max_visible_output_tokens;
+  const { ceiling, effort } = openAIOutputControls(settings, budgetToEffortThresholds);
   const format = settings.output_format;
-  const reasoningEffort = settings.reasoning_effort
-    ?? (settings.reasoning_budget === undefined ? undefined : reasoningEffortForBudget(settings.reasoning_budget, budgetToEffortThresholds));
-
-  return {
-    ...(ceiling === undefined ? {} : { max_output_tokens: ceiling }),
-    ...(settings.temperature === undefined ? {} : { temperature: settings.temperature }),
-    ...(settings.top_p === undefined ? {} : { top_p: settings.top_p }),
-    ...(settings.presence_penalty === undefined ? {} : { presence_penalty: settings.presence_penalty }),
-    ...(settings.frequency_penalty === undefined ? {} : { frequency_penalty: settings.frequency_penalty }),
-    ...(settings.metadata === undefined ? {} : { metadata: settings.metadata === null ? null : { ...settings.metadata } }),
-    ...(settings.store === undefined ? {} : { store: settings.store }),
-    ...(settings.service_tier === undefined ? {} : { service_tier: settings.service_tier }),
-    ...(settings.parallel_tool_calls === undefined ? {} : { parallel_tool_calls: settings.parallel_tool_calls }),
-    ...(reasoningEffort === undefined && settings.reasoning_summary === undefined ? {} : {
-      reasoning: {
-        ...(reasoningEffort === undefined ? {} : { effort: reasoningEffort }),
-        ...(settings.reasoning_summary === undefined ? {} : { summary: settings.reasoning_summary }),
-      },
-    }),
-    ...(settings.prompt_cache_key === undefined ? {} : { prompt_cache_key: settings.prompt_cache_key }),
-    ...(settings.prompt_cache_retention === undefined ? {} : { prompt_cache_retention: settings.prompt_cache_retention }),
-    ...(settings.prompt_cache_options === undefined ? {} : { prompt_cache_options: { ...settings.prompt_cache_options } }),
-    ...(settings.safety_identifier === undefined ? {} : { safety_identifier: settings.safety_identifier }),
-    ...(settings.user === undefined ? {} : { user: settings.user }),
-    // Responses requests token probabilities through its includable output data.
-    // https://github.com/openai/openai-node/blob/7423ac3e9351c46300cd094479cded5551a72eb4/src/resources/responses/responses.ts
-    ...(settings.logprobs === undefined ? {} : { include: settings.logprobs === null ? null : settings.logprobs ? ['message.output_text.logprobs'] : [] }),
-    ...(settings.top_logprobs === undefined ? {} : { top_logprobs: settings.top_logprobs }),
-    ...(format === undefined && settings.verbosity === undefined
-      ? {}
-      : {
-          text: {
-            ...(settings.verbosity === undefined ? {} : { verbosity: settings.verbosity }),
-            ...(format === undefined ? {} : {
-              format: format.type === 'json_schema'
-                ? {
-                    type: 'json_schema' as const,
-                    // Responses JSON Schema output requires a schema and a name; an omitted source name uses a stable fallback.
-                    name: format.name ?? 'response',
-                    schema: requireSchema(format),
-                    ...(format.description === undefined ? {} : { description: format.description }),
-                    ...(format.strict === undefined ? {} : { strict: format.strict }),
-                  }
-                : { type: format.type },
-            }),
-          },
-        }),
-  };
+  const target: Partial<CanonicalOpenAIResponsesPayload> = {};
+  if (ceiling !== undefined) target.max_output_tokens = ceiling;
+  if (settings.temperature !== undefined) target.temperature = settings.temperature;
+  if (settings.top_p !== undefined) target.top_p = settings.top_p;
+  if (settings.presence_penalty !== undefined) target.presence_penalty = settings.presence_penalty;
+  if (settings.frequency_penalty !== undefined) target.frequency_penalty = settings.frequency_penalty;
+  writePersistence(target, settings);
+  if (settings.parallel_tool_calls !== undefined) target.parallel_tool_calls = settings.parallel_tool_calls;
+  if (effort !== undefined || settings.reasoning_summary !== undefined) {
+    target.reasoning = {
+      ...(effort === undefined ? {} : { effort }),
+      ...(settings.reasoning_summary === undefined ? {} : { summary: settings.reasoning_summary }),
+    };
+  }
+  writeCacheAndIdentity(target, settings);
+  // Responses requests token probabilities through its includable output data.
+  // https://github.com/openai/openai-node/blob/7423ac3e9351c46300cd094479cded5551a72eb4/src/resources/responses/responses.ts
+  if (settings.logprobs !== undefined) {
+    target.include = settings.logprobs === null ? null : settings.logprobs ? ['message.output_text.logprobs'] : [];
+  }
+  if (settings.top_logprobs !== undefined) target.top_logprobs = settings.top_logprobs;
+  if (format !== undefined || settings.verbosity !== undefined) {
+    target.text = {
+      ...(settings.verbosity === undefined ? {} : { verbosity: settings.verbosity }),
+    };
+    if (format !== undefined) {
+      target.text.format = format.type === 'json_schema'
+        ? {
+            type: 'json_schema',
+            // Responses requires a schema and a name even when the source omits the name.
+            name: format.name ?? 'response',
+            schema: requireSchema(format),
+            ...(format.description === undefined ? {} : { description: format.description }),
+            ...(format.strict === undefined ? {} : { strict: format.strict }),
+          }
+        : { type: format.type };
+    }
+  }
+  return target;
 };
