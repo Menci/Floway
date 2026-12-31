@@ -50,6 +50,7 @@ export function ClientSettingsSectionHeader({ scope }: { scope: ClientSettingsOv
           content={<ClientSettingsScopeTooltip scope={scope} />}
           contentClassName="!max-w-[min(520px,calc(100vw-32px))]"
           label={t('settings.client.scopesInfo.label')}
+          positioning="above"
         />
       </div>
     </div>
