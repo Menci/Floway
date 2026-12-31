@@ -2,11 +2,12 @@ import { jsonrepair } from 'jsonrepair';
 
 import { internalDebugErrorFields, toInternalDebugError } from '../../../../../shared/internal-error.ts';
 import {
+  abortedFailure,
   isAbortedOperationStreamError,
   operationStreamErrorToError,
   type GatewayServices,
 } from '../../../../common/index.ts';
-import { sidecarCodecFactoryFor, SidecarDomain, type ChatTargetApi } from '../../../common/index.ts';
+import { hostedTurns, sidecarCodecFactoryFor, SidecarDomain, type ChatTargetApi } from '../../../common/index.ts';
 import {
   openaiResponsesInputError,
   openaiResponsesStreamErrorMessage,
@@ -776,9 +777,6 @@ const expandServerToolHistory = async (
   return result;
 };
 
-const abortedStreamErrorFromSignal = (signal: AbortSignal): OperationStreamError =>
-  (signal.reason === undefined ? { kind: 'aborted' } : { kind: 'aborted', reason: signal.reason });
-
 const deferHostedCallBatch = async function* (
   reader: StreamReader<OpenAIResponsesStreamEventEx, OperationStreamError>,
   dispatchers: ReadonlyMap<string, HostedToolDispatcher>,
@@ -1080,7 +1078,7 @@ const consumeTurnStreaming = async function* (args: {
       sawRejectedHostedCall,
       sawAnswerOutput,
       turnUsage,
-      terminalStatus: { kind: 'stream-error', error: abortedStreamErrorFromSignal(producerCtx.producer.signal) },
+      terminalStatus: { kind: 'stream-error', error: abortedFailure(producerCtx.producer.signal.reason) },
     };
   }
 
@@ -1452,7 +1450,8 @@ export const runOpenAIResponsesHostedToolsStage = defineStep({
     }
 
     const { active, canonicalInput, replayCodec, payload: turn1Payload } = prepared;
-    const turn1Req = { ...req, payload: turn1Payload };
+    const { payload: _original, ...requestBase } = req;
+    const turn1Req = { ...requestBase, payload: turn1Payload };
 
     // Native compaction returns a compacted snapshot that may echo recent
     // history items; only request-side hosted-tool rewriting applies.
@@ -1479,17 +1478,11 @@ export const runOpenAIResponsesHostedToolsStage = defineStep({
     );
     const initialRemainingToolCalls = readSafeJsonInteger(turn1Payload.max_tool_calls);
 
+    let currentPayload = turn1Payload;
     const wrappedStream = createStream(scope, producer =>
       (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> {
-        const turn1Reader = producer.open(firstStream);
-        const activeReaders = new Set<StreamReader<OpenAIResponsesStreamEventEx, OperationStreamError>>([turn1Reader]);
+        const turns = hostedTurns(producer, firstStream);
         const activeCalls = new Set<Promise<unknown>>();
-
-        const trackCall = <T>(call: Promise<T>): Promise<T> => {
-          activeCalls.add(call);
-          return call;
-        };
-
         const releaseCall = (call: Promise<unknown>): void => {
           if (!activeCalls.delete(call)) return;
           producer.cancel(call);
@@ -1499,9 +1492,8 @@ export const runOpenAIResponsesHostedToolsStage = defineStep({
           entry: CompiledPipeline<I, O, GatewayServices>,
           subReq: I,
         ): Promise<HostedToolSubRequestHandle<O>> => {
-          const call = trackCall(
-            producer.run(entry, subReq, producer.services.subRequestServices()),
-          );
+          const call = producer.run(entry, subReq, producer.services.subRequestServices());
+          activeCalls.add(call);
           try {
             const response = await call;
             return {
@@ -1527,26 +1519,20 @@ export const runOpenAIResponsesHostedToolsStage = defineStep({
           },
         };
 
-        const merge = createMergeState();
         const loopState: HostedToolLoopState = {
           iterationCount: 1,
           remainingToolCalls: initialRemainingToolCalls,
         };
-
-        let currentPayload = turn1Payload;
-        let currentReader: StreamReader<OpenAIResponsesStreamEventEx, OperationStreamError> | null = turn1Reader;
-        let currentNextCall: Promise<unknown> | null = null;
-        let isFirstTurn = true;
+        const merge = createMergeState();
 
         try {
           while (true) {
-            const activeTurnReader = currentReader!;
             let turn: TurnSummary;
             try {
               turn = yield* consumeTurnStreaming({
-                reader: activeTurnReader,
+                reader: turns.reader,
                 merge,
-                isFirstTurn,
+                isFirstTurn: loopState.iterationCount === 1,
                 dispatchers,
                 loopState,
                 active,
@@ -1555,17 +1541,10 @@ export const runOpenAIResponsesHostedToolsStage = defineStep({
                 producerCtx,
               });
             } finally {
-              if (currentNextCall !== null) {
-                releaseCall(currentNextCall);
-                currentNextCall = null;
-              }
-              activeTurnReader.discard();
-              activeReaders.delete(activeTurnReader);
-              currentReader = null;
+              turns.release();
             }
 
             merge.accumulatedUsage = sumOpenAIResponsesUsage(merge.accumulatedUsage, turn.turnUsage);
-            isFirstTurn = false;
 
             if (turn.terminalStatus.kind === 'stream-error') {
               const streamErr = turn.terminalStatus.error;
@@ -1591,34 +1570,18 @@ export const runOpenAIResponsesHostedToolsStage = defineStep({
             }
 
             if (producer.signal.aborted) {
-              yield err(abortedStreamErrorFromSignal(producer.signal));
+              yield err(abortedFailure(producer.signal.reason));
               return;
             }
 
-            if (turn.terminalStatus.kind === 'failed') {
-              if (turn.sawServerToolCall && (yield* materializeServerToolItems(turn.dispatchedSlots, merge, replayCodec))) {
-                return;
+            const terminal = turn.terminalStatus;
+            if (terminal.kind === 'failed' || terminal.kind === 'incomplete' || terminal.kind === 'error') {
+              if (turn.sawServerToolCall && (yield* materializeServerToolItems(turn.dispatchedSlots, merge, replayCodec))) return;
+              if (terminal.kind !== 'error') {
+                yield synthesizeTerminalEnvelope(merge, terminal.kind === 'failed'
+                  ? { kind: 'failed', error: terminal.response.error }
+                  : { kind: 'incomplete', incompleteDetails: terminal.response.incomplete_details }, active);
               }
-              yield synthesizeTerminalEnvelope(merge, {
-                kind: 'failed',
-                error: turn.terminalStatus.response.error,
-              }, active);
-              return;
-            }
-
-            if (turn.terminalStatus.kind === 'incomplete') {
-              if (turn.sawServerToolCall && (yield* materializeServerToolItems(turn.dispatchedSlots, merge, replayCodec))) {
-                return;
-              }
-              yield synthesizeTerminalEnvelope(merge, {
-                kind: 'incomplete',
-                incompleteDetails: turn.terminalStatus.response.incomplete_details,
-              }, active);
-              return;
-            }
-
-            if (turn.terminalStatus.kind === 'error') {
-              if (turn.sawServerToolCall) yield* materializeServerToolItems(turn.dispatchedSlots, merge, replayCodec);
               return;
             }
 
@@ -1685,38 +1648,13 @@ export const runOpenAIResponsesHostedToolsStage = defineStep({
             loopState.iterationCount += 1;
 
             if (producer.signal.aborted) {
-              yield err(abortedStreamErrorFromSignal(producer.signal));
+              yield err(abortedFailure(producer.signal.reason));
               return;
             }
-            const nextCall = trackCall(producer.next({ ...turn1Req, payload: nextPayload }));
-            currentNextCall = nextCall;
-            let nextRes: Awaited<typeof nextCall>;
-            try {
-              nextRes = await nextCall;
-            } catch (panic) {
-              // Explicitly cancel the rejected child call before propagating
-              // the later-round panic as a stream panic.
-              releaseCall(nextCall);
-              currentNextCall = null;
-              throw panic;
-            }
-
-            if (producer.signal.aborted) {
-              releaseCall(nextCall);
-              currentNextCall = null;
-              yield err(abortedStreamErrorFromSignal(producer.signal));
-              return;
-            }
-
-            if (!nextRes.response.ok) {
-              releaseCall(nextCall);
-              currentNextCall = null;
-              const opError = nextRes.response.error;
+            const opError = await turns.next(producer.next({ ...requestBase, payload: nextPayload }));
+            if (opError) {
               if (opError.kind === 'aborted') {
-                const abortedErr: OperationStreamError = opError.reason === undefined
-                  ? { kind: 'aborted' }
-                  : { kind: 'aborted', reason: opError.reason };
-                yield err(abortedErr);
+                yield err(abortedFailure(opError.reason));
                 return;
               }
               const event: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> = {
@@ -1730,21 +1668,10 @@ export const runOpenAIResponsesHostedToolsStage = defineStep({
               }, active);
               return;
             }
-
-            const nextReader = producer.open(nextRes.response.value.body);
-            activeReaders.add(nextReader);
-            currentReader = nextReader;
           }
         } finally {
-          // Cancel active child calls before discarding readers so leaf
-          // upstream I/O observes `signal.aborted === true` synchronously
-          // before stream teardown drains.
-          for (const call of [...activeCalls]) {
-            activeCalls.delete(call);
-            producer.cancel(call);
-          }
-          for (const r of activeReaders) r.discard();
-          activeReaders.clear();
+          for (const call of activeCalls) releaseCall(call);
+          turns.release();
         }
       })(), { moveResources: [firstStream] });
 

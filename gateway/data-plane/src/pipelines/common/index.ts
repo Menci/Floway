@@ -13,6 +13,7 @@ export {
   type GatewayHttpRoute,
 } from './lib/http-route.ts';
 export {
+  abortedFailure,
   abortedOperationStreamReason,
   bufferedBodyText,
   filterResponseHeaders,

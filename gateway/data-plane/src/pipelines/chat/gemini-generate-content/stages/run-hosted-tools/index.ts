@@ -1,8 +1,10 @@
 import {
+  abortedFailure,
   isAbortedOperationStreamError,
   type GatewayServices,
 } from '../../../../common/index.ts';
 import {
+  hostedTurns,
   sidecarCodecFactoryFor,
   SidecarDomain,
   type ChatTargetApi,
@@ -161,9 +163,6 @@ interface DispatchedSlot {
   readonly upstreamThoughtSignature?: string;
   readonly slot: HostedToolSlot;
 }
-
-const abortedStreamError = (reason?: unknown): OperationStreamError =>
-  (reason === undefined ? { kind: 'aborted' } : { kind: 'aborted', reason });
 
 const buildFunctionResponsePart = (
   call: { readonly name: string; readonly id?: string },
@@ -844,19 +843,12 @@ export const runGeminiGenerateContentHostedToolsStage = defineStep({
 
     const { head: firstHead, body: firstStream } = firstRes.response.value;
 
+    let currentPayload = turn1Payload;
     const wrappedStream = createStream(scope, producer =>
       (async function* (): AsyncGenerator<Result<GeminiGenerateContentStreamEvent, OperationStreamError>> {
-        let activeTurnReader = producer.open(firstStream);
-        let currentNextCall: Promise<unknown> | null = null;
-        const cancelNextCall = (): void => {
-          if (currentNextCall === null) return;
-          producer.cancel(currentNextCall);
-          currentNextCall = null;
-        };
-
+        const turns = hostedTurns(producer, firstStream);
         const loopState: HostedToolLoopState = { iterationCount: 1 };
         let accumulatedUsage: GeminiGenerateContentUsageMetadata | undefined;
-        let currentPayload = turn1Payload;
         let lastResponseId: string | undefined;
         let lastModelVersion: string | undefined;
 
@@ -884,16 +876,13 @@ export const runGeminiGenerateContentHostedToolsStage = defineStep({
             let turn: TurnSummary;
             try {
               turn = yield* consumeTurnStreaming({
-                reader: activeTurnReader,
+                reader: turns.reader,
                 dispatchers,
                 loopState,
                 producer,
               });
             } finally {
-              // Cancel the active downstream call before discarding the stream reader
-              // so upstream I/O observes `signal.aborted` before teardown drains.
-              cancelNextCall();
-              activeTurnReader.discard();
+              turns.release();
             }
 
             if (turn.lastResponseId !== undefined) lastResponseId = turn.lastResponseId;
@@ -906,14 +895,14 @@ export const runGeminiGenerateContentHostedToolsStage = defineStep({
                 isAbortedOperationStreamError(streamErr)
                   ? streamErr
                   : producer.signal.aborted
-                    ? abortedStreamError(producer.signal.reason)
+                    ? abortedFailure(producer.signal.reason)
                     : streamErr,
               );
               return;
             }
 
             if (producer.signal.aborted) {
-              yield err(abortedStreamError(producer.signal.reason));
+              yield err(abortedFailure(producer.signal.reason));
               return;
             }
 
@@ -941,7 +930,7 @@ export const runGeminiGenerateContentHostedToolsStage = defineStep({
             for (const { call, upstreamThoughtSignature, slot } of turn.dispatchedSlots) {
               const outcome = await slot.run();
               if ('aborted' in outcome) {
-                yield err(abortedStreamError(outcome.reason));
+                yield err(abortedFailure(outcome.reason));
                 return;
               }
               outcome.commitMetadata?.();
@@ -1012,23 +1001,12 @@ export const runGeminiGenerateContentHostedToolsStage = defineStep({
             loopState.iterationCount += 1;
 
             if (producer.signal.aborted) {
-              yield err(abortedStreamError(producer.signal.reason));
+              yield err(abortedFailure(producer.signal.reason));
               return;
             }
 
-            const nextCall = producer.next({ ...nextReqBase, payload: nextPayload });
-            currentNextCall = nextCall;
-            const nextRes = await nextCall;
-
-            if (producer.signal.aborted) {
-              cancelNextCall();
-              yield err(abortedStreamError(producer.signal.reason));
-              return;
-            }
-
-            if (!nextRes.response.ok) {
-              const nextError = nextRes.response.error;
-              cancelNextCall();
+            const nextError = await turns.next(producer.next({ ...nextReqBase, payload: nextPayload }));
+            if (nextError) {
               if (nextError.kind === 'aborted') {
                 yield err(nextError);
                 return;
@@ -1039,11 +1017,9 @@ export const runGeminiGenerateContentHostedToolsStage = defineStep({
               yield ok(operationErrorToGeminiGenerateContentErrorEvent(nextError));
               return;
             }
-
-            activeTurnReader = producer.open(nextRes.response.value.body);
           }
         } finally {
-          cancelNextCall();
+          turns.release();
         }
       })(), { moveResources: [firstStream] });
 
