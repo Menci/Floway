@@ -45,6 +45,27 @@ const useAreaBoundaryStyles = makeStyles({
 
 const TOKEN_CALLOUT_COLUMNS = ['requests', 'cost', 'total', 'cached', 'cachedRate', 'prefill', 'output'] as const;
 
+// A pointer callout cannot be scrolled. Wrap the row label above the
+// measurements and share column tracks so values stay aligned with headers.
+const useCalloutStyles = makeStyles({
+  tokens: {
+    '@media (max-width: 560px)': {
+      '& table': {
+        display: 'grid',
+        gridTemplateColumns: `repeat(${TOKEN_CALLOUT_COLUMNS.length}, auto)`,
+        columnGap: '4px',
+        width: 'calc(100vw - 48px)',
+        whiteSpace: 'normal',
+      },
+      '& :is(thead, tbody, tr)': { display: 'grid', gridColumn: '1 / -1', gridTemplateColumns: 'subgrid' },
+      '& :is(th, td)': { paddingInline: 0, minWidth: 0 },
+      '& :is(th, td):first-child': { gridColumn: '1 / -1', maxWidth: 'none', paddingBottom: 0 },
+      '& tbody tr + tr': { marginTop: '4px' },
+      '& :is(th, td) span': { overflowWrap: 'anywhere' },
+    },
+  },
+});
+
 export function UsageChartSection({
   actions,
   chart,
@@ -84,6 +105,7 @@ export function UsageChart({ chart, hidden, valueFormatter }: { chart: UsageChar
   const { t } = useTranslation();
   const locale = useLocale();
   const areaBoundaryStyles = useAreaBoundaryStyles();
+  const calloutStyles = useCalloutStyles();
   const chartRootStyles = useChartFrame();
   const { visibleData, resolveCallout } = useFluentSeriesPlot(chart.entries, chart.plot.data, hidden);
   const bucketByTime = useMemo(
@@ -104,7 +126,7 @@ export function UsageChart({ chart, hidden, valueFormatter }: { chart: UsageChar
     const bucketDetails = chart.kind === 'token' ? chart.details.get(bucketByTime.get(time)?.key ?? '') : undefined;
     const title = formatCalloutTitle(new Date(time), labelByTime, locale);
     return (
-      <div className="grid max-w-[min(650px,calc(100vw-48px))] min-w-[220px] gap-1 overflow-hidden">
+      <div className={`grid max-w-[min(650px,calc(100vw-48px))] min-w-[220px] gap-1 overflow-hidden ${bucketDetails ? calloutStyles.tokens : ''}`}>
         {bucketDetails ? (
           <ChartCalloutTable
             columns={TOKEN_CALLOUT_COLUMNS.map(key => ({ key, label: t(`monitoring.usage.callout.${key}`) }))}
