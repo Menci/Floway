@@ -4,65 +4,14 @@ import {
   type ClientSettingsOverrideScope,
 } from '@floway-dev/gateway-contracts';
 import { InfoTooltipButton, SectionHeader, SETTINGS_SECTION_HEADER_CLASS } from '@floway-dev/web-ui';
-import { Text, makeStyles } from '@floway-dev/web-winui';
-
-const useStyles = makeStyles({
-  headingRow: {
-    alignItems: 'center',
-    columnGap: '4px',
-    display: 'inline-flex',
-    minWidth: 0,
-  },
-  tooltipBody: {
-    display: 'grid',
-    paddingBlock: '2px',
-    rowGap: '6px',
-  },
-  scopeList: {
-    display: 'grid',
-    rowGap: '3px',
-  },
-  scopeLabel: {
-    fontWeight: 'var(--fontWeightSemibold)',
-  },
-});
-
-function ClientSettingsScopeTooltip({ scope }: { scope: ClientSettingsOverrideScope }) {
-  const { t } = useTranslation();
-  const styles = useStyles();
-
-  return (
-    <div className={styles.tooltipBody}>
-      <Text block size={200}>{t('settings.client.scopesInfo.overview')}</Text>
-      <div className={styles.scopeList}>
-        {CLIENT_SETTINGS_OVERRIDE_SCOPES.map(itemScope => {
-          const sourceLabel = t(`settings.client.sources.${itemScope}`);
-          const label = itemScope === scope
-            ? t('settings.client.scopesInfo.currentScope', { scope: sourceLabel })
-            : sourceLabel;
-          const entry = t(`settings.client.scopesInfo.entries.${itemScope}`);
-          return (
-            <Text block key={itemScope} size={200}>
-              <Trans
-                components={{ label: <strong className={styles.scopeLabel} /> }}
-                i18nKey="settings.client.scopesInfo.item"
-                values={{ entry, label }}
-              />
-            </Text>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
+import { Text } from '@floway-dev/web-winui';
 
 export function ClientSettingsSectionHeader({ scope }: { scope: ClientSettingsOverrideScope }) {
   const { t } = useTranslation();
-  const styles = useStyles();
 
   return (
     <div className={SETTINGS_SECTION_HEADER_CLASS}>
-      <div className={styles.headingRow}>
+      <div className="inline-flex items-center gap-1 min-w-0">
         <SectionHeader level={4} title={t(`settings.client.titles.${scope}`)} />
         {/* WinUI ToolTipMaxWidth is 320px (.fui-Tooltip__content.fui-Tooltip__content),
             which wraps each entry line awkwardly in both Chinese and English; widen
@@ -70,7 +19,28 @@ export function ClientSettingsSectionHeader({ scope }: { scope: ClientSettingsOv
             bounded on narrow viewports.
             https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/CommonStyles/ToolTip_themeresources.xaml#L51 */}
         <InfoTooltipButton
-          content={<ClientSettingsScopeTooltip scope={scope} />}
+          content={(
+            <div className="grid gap-[6px] py-[2px]">
+              <Text block size={200}>{t('settings.client.scopesInfo.overview')}</Text>
+              <div className="grid gap-[3px]">
+                {CLIENT_SETTINGS_OVERRIDE_SCOPES.map(itemScope => {
+                  const sourceLabel = t(`settings.client.sources.${itemScope}`);
+                  const label = itemScope === scope
+                    ? t('settings.client.scopesInfo.currentScope', { scope: sourceLabel })
+                    : sourceLabel;
+                  return (
+                    <Text block key={itemScope} size={200}>
+                      <Trans
+                        components={{ label: <strong className="font-semibold" /> }}
+                        i18nKey="settings.client.scopesInfo.item"
+                        values={{ entry: t(`settings.client.scopesInfo.entries.${itemScope}`), label }}
+                      />
+                    </Text>
+                  );
+                })}
+              </div>
+            </div>
+          )}
           contentClassName="!max-w-[min(520px,calc(100vw-32px))]"
           label={t('settings.client.scopesInfo.label')}
         />
