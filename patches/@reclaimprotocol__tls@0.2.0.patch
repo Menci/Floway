@@ -61,10 +61,10 @@ index a1e9916..997dab2 100644
  function getHashAlgorithm(sig) {
      if (sig.endsWith('SHA256')) {
 diff --git a/lib/make-tls-client.js b/lib/make-tls-client.js
-index 239be1e..7a4107b 100644
+index 239be1e..a759671 100644
 --- a/lib/make-tls-client.js
 +++ b/lib/make-tls-client.js
-@@ -16,7 +16,7 @@ import { parseServerHello } from "./utils/parse-server-hello.js";
+@@ -16,13 +16,14 @@ import { parseServerHello } from "./utils/parse-server-hello.js";
  import { getPskFromTicket, parseSessionTicket } from "./utils/session-ticket.js";
  import { decryptWrappedRecord, encryptWrappedRecord } from "./utils/wrapped-record.js";
  const RECORD_LENGTH_BYTES = 3;
@@ -73,7 +73,14 @@ index 239be1e..7a4107b 100644
      const logger = _logger || LOGGER;
      const processor = makeMessageProcessor(logger);
      const { enqueue: enqueueServerPacket } = makeQueue();
-@@ -40,6 +40,8 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
+     const keyPairs = {};
+     let handshakeDone = false;
+     let ended = false;
++    let endError;
+     let sessionId = new Uint8Array();
+     let handshakeMsgs = [];
+     let cipherSuite = undefined;
+@@ -40,6 +41,8 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
      let handshakePacketStream = new Uint8Array();
      let clientCertificateRequested = false;
      let certificatesVerified = false;
@@ -82,7 +89,45 @@ index 239be1e..7a4107b 100644
      const processPacketUnsafe = async ({ type, packet: { content, header } }) => {
          if (ended) {
              logger.warn('connection closed, ignoring packet');
-@@ -176,8 +178,15 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
+@@ -116,21 +119,27 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
+             }, 'cannot process message');
+             return;
+         }
++        await processRecord({
++            content,
++            contentType: contentType
++                ? CONTENT_TYPE_MAP[contentType]
++                : undefined,
++            header,
++        });
++    };
++    // A single read may queue CertificateVerify and Finished together. End
++    // inside the failing queue entry, before any subsequent record runs.
++    const processPacket = (pkt) => enqueueServerPacket(processPacketOrEnd, pkt);
++    async function processPacketOrEnd(pkt) {
+         try {
+-            await processRecord({
+-                content,
+-                contentType: contentType
+-                    ? CONTENT_TYPE_MAP[contentType]
+-                    : undefined,
+-                header,
+-            });
++            await processPacketUnsafe(pkt);
+         }
+         catch (err) {
+             logger.error({ err }, 'error processing record');
+-            end(err);
++            finish(err);
++            throw err;
+         }
+-    };
+-    const processPacket = (pkt) => (enqueueServerPacket(processPacketUnsafe, pkt));
++    }
+     async function processRecord({ content: record, contentType, header, }) {
+         contentType ??= header[0];
+         if (contentType === CONTENT_TYPE_MAP.HANDSHAKE) {
+@@ -176,8 +185,15 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
                          const result = parseCertificates(content, { version: connTlsVersion });
                          certificates = result.certificates;
                          logger.debug({ len: certificates.length }, 'parsed certificates');
@@ -99,7 +144,7 @@ index 239be1e..7a4107b 100644
                              logger.debug('verified certificate chain');
                              certificatesVerified = true;
                          }
-@@ -191,11 +200,29 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
+@@ -191,11 +207,29 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
                              throw new Error('No certificates received');
                          }
                          const signatureData = await getSignatureDataTls13(handshakeMsgs.slice(0, -1), cipherSuite);
@@ -134,7 +179,7 @@ index 239be1e..7a4107b 100644
                          break;
                      case SUPPORTED_RECORD_TYPE_MAP.FINISHED:
                          await processServerFinish(content);
-@@ -253,8 +280,15 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
+@@ -253,8 +287,15 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
                              publicKeyType: keyShare.publicKeyType,
                          });
                          logger.debug('verified server key share signature');
@@ -151,7 +196,53 @@ index 239be1e..7a4107b 100644
                              logger.debug('verified certificate chain');
                              certificatesVerified = true;
                          }
-@@ -538,7 +572,17 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
+@@ -348,7 +389,7 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
+         logger[level === 'WARNING' ? 'warn' : 'error']({ level, description }, msg);
+         if (level === 'FATAL'
+             || description === 'CLOSE_NOTIFY') {
+-            end(level === 'FATAL'
++            finish(level === 'FATAL'
+                 ? new Error(`Fatal alert: ${description}`)
+                 : undefined);
+         }
+@@ -475,8 +516,12 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
+             data: changeCipherSpecData
+         });
+     }
++    function assertOpen() {
++        if (ended) throw endError ?? new Error('TLS connection closed');
++    }
+     async function writeEncryptedPacket(opts) {
+         logger.trace({ ...opts, data: toHexStringWithWhitespace(opts.data) }, 'writing enc packet');
++        assertOpen();
+         const macKey = 'clientMacKey' in keys
+             ? keys.clientMacKey
+             : undefined;
+@@ -500,6 +545,8 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
+             },
+             version: connTlsVersion,
+         });
++        // An EOF, alert or cancellation can close the connection during encryption.
++        assertOpen();
+         const header = packPacketHeader(ciphertext.length, opts);
+         await write({ header, content: ciphertext }, {
+             type: 'ciphertext',
+@@ -519,8 +566,12 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
+         const header = packPacketHeader(opts.data.length, opts);
+         await write({ header, content: opts.data }, { type: 'plaintext' });
+     }
+-    async function end(error) {
+-        await enqueueServerPacket(() => { });
++    function end(error) {
++        return enqueueServerPacket(finish, error);
++    }
++    function finish(error) {
++        if (ended) return;
++        endError = error;
+         logger.trace({ err: error }, 'ended tls connection');
+         ended = true;
+         handshakeDone = false;
+@@ -538,7 +589,17 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
      }
      async function getKeyPair(keyType) {
          const algorithm = SUPPORTED_NAMED_CURVE_MAP[keyType].algorithm;
@@ -170,20 +261,21 @@ index 239be1e..7a4107b 100644
          return { algorithm, keyPair: keyPairs[keyType] };
      }
      return {
-@@ -580,10 +624,10 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
+@@ -580,10 +641,11 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
              if (handshakeDone) {
                  throw new Error('Handshake already done');
              }
 -            sessionId = crypto.randomBytes(32);
 +            sessionId = opts?.sessionId || crypto.randomBytes(32);
              ended = false;
++            endError = undefined;
              clientRandom = opts?.random || crypto.randomBytes(32);
 -            const clientHello = await packClientHello({
 +            let clientHello = await packClientHello({
                  host,
                  keysToShare: await Promise.all(namedCurves
                      .map(async (keyType) => {
-@@ -601,6 +645,15 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
+@@ -601,6 +663,15 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
                  signatureAlgorithms,
                  applicationLayerProtocols,
              });
@@ -199,6 +291,14 @@ index 239be1e..7a4107b 100644
              handshakeMsgs.push(clientHello);
              if (opts?.psk) {
                  earlySecret = opts.psk.earlySecret;
+@@ -650,6 +721,7 @@ export function makeTLSClient({ host, verifyServerCertificate = true, rootCAs, l
+             logger.info('updated client traffic keys');
+         },
+         async write(data) {
++            assertOpen();
+             if (!handshakeDone) {
+                 throw new Error('Handshake not done');
+             }
 diff --git a/lib/types/x509.d.ts b/lib/types/x509.d.ts
 index 7291581..aa5281b 100644
 --- a/lib/types/x509.d.ts

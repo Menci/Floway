@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 
 import * as reclaimTls from '@reclaimprotocol/tls';
 import { webcryptoCrypto } from '@reclaimprotocol/tls/webcrypto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { userspaceTls } from '../src/tls.ts';
 import { connectRaw, startFixtureTlsServer } from './test-utils/tls-server.ts';
@@ -81,6 +81,43 @@ describe('userspaceTls — handshake failure', () => {
       message: expect.stringContaining('cancel after ClientHello'),
     });
   });
+});
+
+it('rejects a pending TLS write cleanly when EOF arrives during encryption', async () => {
+  const server = await startFixtureTlsServer();
+  const release = Promise.withResolvers<void>();
+  try {
+    const transport = await connectRaw(server.port);
+    let eof!: () => void;
+    const readable = transport.readable.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+      start(controller) { eof = () => controller.terminate(); },
+    }));
+    const secure = await userspaceTls({ readable, writable: transport.writable }, {
+      host: 'localhost',
+      insecure: true, // Local self-signed fixture.
+    });
+    const started = Promise.withResolvers<void>();
+    const encrypt = reclaimTls.crypto.authenticatedEncrypt.bind(reclaimTls.crypto);
+    const spy = vi.spyOn(reclaimTls.crypto, 'authenticatedEncrypt').mockImplementationOnce(async (...args) => {
+      started.resolve();
+      await release.promise;
+      return await encrypt(...args);
+    });
+    try {
+      const pending = secure.writable.getWriter().write(Uint8Array.of(1));
+      await started.promise;
+      eof();
+      // The read side closes only after the TLS client has cleared its keys.
+      expect((await secure.readable.getReader().read()).done).toBe(true);
+      release.resolve();
+      await expect(pending).rejects.toThrow('TLS connection closed');
+    } finally {
+      release.resolve();
+      spy.mockRestore();
+    }
+  } finally {
+    await server.close();
+  }
 });
 
 describe('userspaceTls — prefix coalescing', () => {
