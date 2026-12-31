@@ -11,17 +11,17 @@ import { revalidateOnPathnameChange } from './revalidation';
 
 export const handle = dashboardWorkspaceSubpageHandle('/dashboard/providers/upstreams');
 
-export async function clientLoader({ params }: Route.ClientLoaderArgs) {
-  await requireDashboardUser();
+export async function clientLoader({ params, request }: Route.ClientLoaderArgs) {
+  await requireDashboardUser(request);
   const recordResult = await callApi(() => api.api.upstreams[':id'].$get({ param: { id: params.id } }));
   if (recordResult.error?.status === 404) {
     throw redirect('/dashboard/providers/upstreams?missing=1');
   }
   if (recordResult.error) throw new Error(recordResult.error.message);
   if (recordResult.data.editLevel === 'off' && !recordResult.data.view) throw redirect('/dashboard/providers/upstreams');
-  const [, , aux] = await Promise.all([
-    ensureUpstreamKindsResolved([recordResult.data.kind]),
-    preloadUpstreamKindEditor(recordResult.data.kind),
+  const [, aux] = await Promise.all([
+    ensureUpstreamKindsResolved([recordResult.data.kind])
+      .then(() => preloadUpstreamKindEditor(recordResult.data.kind, request.signal)),
     loadEditorAux(params.id),
   ]);
   return {

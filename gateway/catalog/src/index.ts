@@ -6,14 +6,11 @@ export {
 export { mergeAliasesIntoModels } from './listing/alias.ts';
 export {
   loadModelListingCatalog,
-  loadModels,
+  loadModelsCatalog,
   toPublicModel,
   type ModelListingRepo,
 } from './models-load.ts';
-export type {
-  CatalogUpstreamMeta,
-  InternalModel,
-} from './upstreams/catalog.ts';
+export type { InternalModel } from './upstreams/catalog.ts';
 export {
   isModelsCacheDue,
   MODEL_CATALOG_REVISION,
@@ -27,8 +24,9 @@ export {
   refreshModelsExplicit,
   scheduleUpstreamModelsRefresh,
   upstreamRequiresNetworkForModels,
+  withModelsRefreshPluginLease,
   type DueModelsRefreshCandidate,
-  type WithUpstreamKind,
+  type RefreshModelsOptions,
 } from './upstreams/models-refresh.ts';
 export {
   enumerateModelCandidates,

@@ -1,11 +1,11 @@
-import type { WithUpstreamKind } from '@floway-dev/gateway-catalog';
 import { createPerRequestFetcher } from '@floway-dev/gateway-dial';
+import type { WithPluginLease } from '@floway-dev/gateway-plugins-shared';
 import { getRepo, type StoredUpstreamRecord } from '@floway-dev/gateway-repo';
 import { createUpstreamRuntimeRepo, upstreamRegistry, type UpstreamKind } from '@floway-dev/upstream';
 
 export const runUpstreamScheduledTasks = async (
   runtimeLocation: string | null,
-  withUpstreamKind?: WithUpstreamKind,
+  withPluginLease?: WithPluginLease,
 ): Promise<void> => {
   const repo = getRepo();
   const runtimeRepo = createUpstreamRuntimeRepo(repo);
@@ -25,7 +25,7 @@ export const runUpstreamScheduledTasks = async (
     }
   };
 
-  if (withUpstreamKind === undefined) {
+  if (withPluginLease === undefined) {
     await Promise.all(upstreams.map(runRecord));
   } else {
     const byKind = new Map<UpstreamKind, StoredUpstreamRecord[]>();
@@ -39,7 +39,7 @@ export const runUpstreamScheduledTasks = async (
       bucket.push(record);
     }
     for (const [kind, records] of byKind) {
-      await withUpstreamKind(kind, async () => {
+      await withPluginLease({ upstreams: [kind] }, async () => {
         await Promise.all(records.map(runRecord));
       });
     }

@@ -3,9 +3,11 @@ import { z } from 'zod';
 import {
   getHostModuleLevel,
   pluginMetadataFields,
-  validatePluginContributionsOwnership,
+  validatePluginContributions,
   type PluginContributions,
+  type PluginContributionsInput,
   type PluginInternalHostModules,
+  type PluginLocalizedText,
   type PluginSide,
 } from '@floway-dev/gateway-plugins-shared';
 
@@ -20,16 +22,20 @@ export interface FlowayPluginWebConfig {
 
 export interface FlowayPluginConfig {
   readonly id: string;
-  readonly name: string;
+  readonly name: PluginLocalizedText;
   readonly version: string;
   /** Keep very short (half a line to one line); rendered inline on the plugin card. */
-  readonly description?: string;
+  readonly description?: PluginLocalizedText;
   readonly author?: string;
   readonly homepage?: string;
-  readonly contributions: PluginContributions;
+  readonly contributions: PluginContributionsInput;
   readonly internalHostModules?: PluginInternalHostModules;
   readonly server?: FlowayPluginServerConfig;
   readonly web?: FlowayPluginWebConfig;
+}
+
+export interface ParsedFlowayPluginConfig extends Omit<FlowayPluginConfig, 'contributions'> {
+  readonly contributions: PluginContributions;
 }
 
 const flowayPluginServerConfigSchema = z.object({
@@ -90,7 +96,12 @@ const flowayPluginConfigSchema = z.object({
   web: flowayPluginWebConfigSchema.exactOptional(),
 }).strict()
   .superRefine((config, ctx) => {
-    validatePluginContributionsOwnership(config.id, config.contributions, ctx);
+    validatePluginContributions(
+      config.id,
+      config.contributions,
+      { hasServer: config.server !== undefined, hasWeb: config.web !== undefined },
+      ctx,
+    );
     validateInternalHostModuleDeclarations(config, ctx);
   })
   .refine(
@@ -100,5 +111,5 @@ const flowayPluginConfigSchema = z.object({
 
 export const defineFlowayPlugin = <const T extends FlowayPluginConfig>(config: T): T => config;
 
-export const parseFlowayPluginConfig = (raw: unknown): FlowayPluginConfig =>
+export const parseFlowayPluginConfig = (raw: unknown): ParsedFlowayPluginConfig =>
   flowayPluginConfigSchema.parse(raw);

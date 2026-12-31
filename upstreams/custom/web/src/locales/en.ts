@@ -9,6 +9,7 @@ export const customWebEn = {
       fetchModels: 'Fetch upstream models',
       fetchModelsAuthStyle: 'Model catalog authentication',
       catalogPath: 'Catalog path',
+      metadataProviders: 'Model metadata plugins',
       clientProfile: 'Client to emulate',
       defaultEndpoints: 'Default generation endpoints',
       pathOverrides: 'Path overrides',
@@ -18,6 +19,10 @@ export const customWebEn = {
     auth: {
       bearer: 'Bearer Auth',
     },
+    metadataProvidersPlaceholder: 'Select metadata plugins',
+    metadataProvidersSelected: '{{count, number}} selected',
+    metadataProvidersUnavailableBadge: 'Unavailable',
+    metadataProvidersUnavailableWarning: 'Unavailable metadata plugins: {{plugins}}',
     pathOverridesHint: 'Leave an entry blank to use its default /v1 path.',
     clientProfileNone: 'None',
     clientProfileClaudeCode: 'Claude Code',

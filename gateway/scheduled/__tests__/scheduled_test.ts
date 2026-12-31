@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 
-import { runScheduledMaintenance } from '../src/index.ts';
+import { runScheduledMaintenance, type ScheduledMaintenanceOptions } from '../src/index.ts';
 import { sweepUpstreamResponsesState } from '../src/upstream-responses-state.ts';
 import type { DumpWriteRecord } from '@floway-dev/gateway-contracts';
 import { FileDumpStore, initDumpStore } from '@floway-dev/gateway-dump';
@@ -10,6 +10,10 @@ import { createSqliteTestDb } from '@floway-dev/gateway-repo/testing';
 import { setupAppTest } from '@floway-dev/gateway-runtime/testing';
 import { initFileStore, initImageCacheStore } from '@floway-dev/platform';
 import { MemoryFileStore } from '@floway-dev/test-utils';
+
+const NO_PLUGIN_JOBS: ScheduledMaintenanceOptions = {
+  executePluginScheduledJob: () => Promise.reject(new Error('unexpected plugin job execution')),
+};
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -69,7 +73,7 @@ test('scheduled maintenance isolates the shared expiration driver from later col
   const error = vi.spyOn(console, 'error').mockImplementation(() => {});
 
   try {
-    await runScheduledMaintenance('TEST', () => {});
+    await runScheduledMaintenance('TEST', () => {}, NO_PLUGIN_JOBS);
   } finally {
     error.mockRestore();
   }
@@ -86,11 +90,11 @@ test('scheduled maintenance removes ended sessions, in the one instance that hol
   const sweep = vi.spyOn(repo.sessions, 'deleteExpired');
 
   expect(await repo.scheduledMaintenance.tryClaim('another-instance', Date.now(), 0)).toBe(true);
-  await runScheduledMaintenance('TEST', () => {});
+  await runScheduledMaintenance('TEST', () => {}, NO_PLUGIN_JOBS);
   expect(sweep).not.toHaveBeenCalled();
 
   await repo.scheduledMaintenance.release('another-instance');
-  await runScheduledMaintenance('TEST', () => {});
+  await runScheduledMaintenance('TEST', () => {}, NO_PLUGIN_JOBS);
   expect(await sweep.mock.results[0]!.value).toBe(1);
 });
 
@@ -118,7 +122,7 @@ test('one maintenance tick collects every file retired by its four dump units', 
     .all<{ file_key: string }>();
   expect(ownedFiles).toHaveLength(400);
 
-  await runScheduledMaintenance('TEST', () => {});
+  await runScheduledMaintenance('TEST', () => {}, NO_PLUGIN_JOBS);
 
   expect(await db.prepare('SELECT COUNT(*) AS count FROM dump_records').first<{ count: number }>()).toEqual({ count: 0 });
   expect(await db.prepare('SELECT COUNT(*) AS count FROM spilled_files').first<{ count: number }>()).toEqual({ count: 0 });
@@ -145,10 +149,10 @@ test('scheduled maintenance lease keeps overlapping ticks within one budget', as
   });
   const collect = vi.spyOn(repo.spilledFiles, 'claimCollectible').mockResolvedValue([]);
 
-  const first = runScheduledMaintenance('TEST', () => {});
+  const first = runScheduledMaintenance('TEST', () => {}, NO_PLUGIN_JOBS);
   await claimEntered;
   await vi.advanceTimersByTimeAsync(6 * 60_000);
-  await runScheduledMaintenance('TEST', () => {});
+  await runScheduledMaintenance('TEST', () => {}, NO_PLUGIN_JOBS);
   finishClaim();
   await first;
 
@@ -180,14 +184,14 @@ test('a failed maintenance heartbeat stops later phases and releases the tick', 
     .mockResolvedValue();
   const collect = vi.spyOn(repo.spilledFiles, 'claimCollectible').mockResolvedValue([]);
 
-  const first = runScheduledMaintenance('TEST', () => {});
+  const first = runScheduledMaintenance('TEST', () => {}, NO_PLUGIN_JOBS);
   await claimEntered;
   await vi.advanceTimersByTimeAsync(60_000);
   finishClaim();
   await expect(first).rejects.toThrow('lease renewal failed');
   expect(collect).not.toHaveBeenCalled();
 
-  await runScheduledMaintenance('TEST', () => {});
+  await runScheduledMaintenance('TEST', () => {}, NO_PLUGIN_JOBS);
   expect(collect).toHaveBeenCalledOnce();
 });
 
@@ -221,7 +225,7 @@ test('final heartbeat and release failures are both preserved', async () => {
   const releaseError = new Error('release failed');
   vi.spyOn(repo.scheduledMaintenance, 'release').mockRejectedValueOnce(releaseError);
 
-  const maintenance = runScheduledMaintenance('TEST', () => {});
+  const maintenance = runScheduledMaintenance('TEST', () => {}, NO_PLUGIN_JOBS);
   await imageSweepEntered;
   await vi.advanceTimersByTimeAsync(60_000);
   finishImageSweep();
@@ -259,4 +263,53 @@ test('sweepUpstreamResponsesState drains expired rows while keeping live rows', 
     responseId: 'r_live',
     expiresAt: 10_000,
   });
+});
+
+test('scheduled maintenance sweeps expired plugin KV entries and file blobs while keeping live entries', async () => {
+  const now = Date.UTC(2026, 6, 23, 12);
+  vi.useFakeTimers();
+  vi.setSystemTime(now);
+
+  const db = await createSqliteTestDb();
+  const repo = new SqlRepo(db);
+  initRepo(repo);
+  const files = new MemoryFileStore();
+  initFileStore(files);
+  initImageCacheStore({ async get() { return null; }, async put() {}, async sweepExpired() {} });
+  initDumpStore(new FileDumpStore(db, files));
+
+  await repo.pluginStorage.kvSet('plugin.a', 'boundary', '"gone-now"', now, now - 1000);
+  await repo.pluginStorage.kvSet('plugin.a', 'live', '"keep"', now + 1000, now - 1000);
+
+  const expiredBlobKey = 'plugins-data/plugin.a/expired-hash';
+  const liveBlobKey = 'plugins-data/plugin.a/live-hash';
+  await files.put(expiredBlobKey, new Uint8Array([1]));
+  await files.put(liveBlobKey, new Uint8Array([2]));
+
+  await repo.pluginStorage.filePut('plugin.a', {
+    key: 'expired.bin',
+    storageKey: expiredBlobKey,
+    contentType: 'application/octet-stream',
+    sizeBytes: 1,
+    expiresAt: now,
+    updatedAt: now - 1000,
+  });
+  await repo.pluginStorage.filePut('plugin.a', {
+    key: 'live.bin',
+    storageKey: liveBlobKey,
+    contentType: 'application/octet-stream',
+    sizeBytes: 1,
+    expiresAt: now + 1000,
+    updatedAt: now - 1000,
+  });
+
+  await runScheduledMaintenance('TEST', () => {}, NO_PLUGIN_JOBS);
+
+  expect(await repo.pluginStorage.kvGet('plugin.a', 'boundary', 0)).toBeNull();
+  expect(await repo.pluginStorage.kvGet('plugin.a', 'live', now)).not.toBeNull();
+
+  expect(await repo.pluginStorage.fileGet('plugin.a', 'expired.bin', 0)).toBeNull();
+  expect(await files.get(expiredBlobKey)).toBeNull();
+  expect(await repo.pluginStorage.fileGet('plugin.a', 'live.bin', now)).not.toBeNull();
+  expect(await files.get(liveBlobKey)).toEqual(new Uint8Array([2]));
 });

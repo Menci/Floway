@@ -16,7 +16,7 @@ import {
   wsTextMessage,
 } from '../../../../../src/pipelines/common/index.ts';
 import { WEBSOCKET_INBOUND_PACK_STAGE_GRACE_MS } from '../../../../../src/pipelines/common/lib/inbound-offload.ts';
-import { getCompiledDataPlane } from '../../../../../src/pipelines/compiled.ts';
+import { getCompiledWebSocketPipeline } from '../../../../../src/pipelines/compiled.ts';
 import { createTestPipelineEnv, makeTestApiKey, type TestPipelineEnv } from '../../../common/test-fixtures.ts';
 import {
   makeSimpleResponseEvents,
@@ -135,7 +135,7 @@ const openFakeWebSocket = async (args: {
     c.set('clientSettings', env.services.auth.clientSettings);
     return await next();
   });
-  app.get('/v1/responses', c => servePipelineWebSocket(c, { entry: getCompiledDataPlane().openaiResponsesWebSocket }));
+  app.get('/v1/responses', c => servePipelineWebSocket(c, { entry: getCompiledWebSocketPipeline() }));
 
   const upgradeRes = await app.fetch(new Request('https://gateway.test/v1/responses', {
     method: 'GET',

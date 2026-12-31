@@ -181,7 +181,7 @@ test('skips upstreams whose kind is not registered in upstreamRegistry', async (
   expect(seen).toEqual(['up_present']);
 });
 
-test('groups scheduled tasks by kind sequentially when withUpstreamKind is provided', async () => {
+test('groups scheduled tasks by kind sequentially when withPluginLease is provided', async () => {
   await repo.upstreams.insert({
     upstream: buildMockUpstreamRecord({ id: 'up_a1', kind: 'copilot', usageRefreshIntervalMinutes: 5 }),
   });
@@ -213,14 +213,17 @@ test('groups scheduled tasks by kind sequentially when withUpstreamKind is provi
       },
     }),
   ], async () => {
-    await runUpstreamScheduledTasks('TEST', async (kind, fn) => {
-      leasedKinds.push(kind);
-      activeKinds.add(kind);
+    await runUpstreamScheduledTasks('TEST', async (requirements, fn) => {
+      const kinds = requirements.upstreams ?? [];
+      for (const kind of kinds) {
+        leasedKinds.push(kind);
+        activeKinds.add(kind);
+      }
       maxConcurrentKinds = Math.max(maxConcurrentKinds, activeKinds.size);
       try {
         return await fn();
       } finally {
-        activeKinds.delete(kind);
+        for (const kind of kinds) activeKinds.delete(kind);
       }
     });
   });

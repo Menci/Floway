@@ -4,6 +4,7 @@ import {
   GATEWAY_CORE_RESPONSE,
   gatewaySpace,
   runFailoverStage,
+  type RoutePluginAnchors,
 } from '../../common/index.ts';
 import { anthropicMessagesTarget } from '../anthropic-messages/target.ts';
 import {
@@ -38,7 +39,10 @@ import { modelSupportsTextOutput } from '@floway-dev/upstream-shared';
 
 export const serializeOpenAIResponsesStreamItemsStage = createSerializeStreamItemsStage('openaiResponses');
 
-export const openaiResponsesRoutingStages = (namePrefix?: string) => [
+export const openaiResponsesRoutingStages = (
+  anchors: Pick<RoutePluginAnchors, 'afterRouting' | 'perAttempt'>,
+  namePrefix?: string,
+) => [
   createResolveCandidatesStage({
     ...(namePrefix !== undefined ? { name: `${namePrefix}:resolve-candidates` } : {}),
     kind: 'generation',
@@ -51,8 +55,10 @@ export const openaiResponsesRoutingStages = (namePrefix?: string) => [
     unwrap: (payload, scope) => unwrapOpenAIResponsesAffinity(payload, affinityCodecFor(scope.services.auth)),
     routingUnavailableError: openaiResponsesRoutingUnavailableError,
   }),
+  ...anchors.afterRouting,
   applyTranslationDumpStage,
   runFailoverStage,
+  ...anchors.perAttempt,
   createProjectAffinityIngressStage('openaiResponses', {
     ...(namePrefix !== undefined ? { name: `${namePrefix}:project-affinity-ingress` } : {}),
     project: projectOpenAIResponsesAffinityIngress,

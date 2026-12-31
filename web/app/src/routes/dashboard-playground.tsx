@@ -93,8 +93,8 @@ const reachedPaint = (color: string) => ({ color: takenBack(color), [ICON]: { co
 // the operator to create a key.
 interface LoaderData { keys: ApiKey[] | null; models: ControlPlaneModel[] | null; error: string | null }
 
-export async function clientLoader(): Promise<LoaderData> {
-  requireDashboardSession();
+export async function clientLoader({ request }: Route.ClientLoaderArgs): Promise<LoaderData> {
+  requireDashboardSession(request);
   const [keys, models] = await Promise.all([
     callApi(() => api.api.keys.$get()),
     callApi(() => api.api.models.$get({ query: {} })),

@@ -75,7 +75,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 }
 initPluginServerLoader(createNodePluginServerLoader(pluginCacheDir));
 
-const { app, pluginManager } = createApp();
+const { app, pluginManager, createPluginScheduledJobExecutor } = createApp();
 await pluginManager.loadAllEnabled(repo, platform.fileStore);
 
 const fetch = createNodeFetchHandler(app.fetch, { distDir: nodeWebDistDir() });
@@ -83,7 +83,13 @@ const fetch = createNodeFetchHandler(app.fetch, { distDir: nodeWebDistDir() });
 const scheduleBackground = (promise: Promise<unknown>): void => {
   promise.catch(err => console.error('[scheduled-maintenance background]', err));
 };
-startScheduledMaintenance(() => runScheduledMaintenance(scheduledRuntimeLocation, scheduleBackground));
+const executePluginScheduledJob = createPluginScheduledJobExecutor({
+  repo,
+  fileStore: platform.fileStore,
+});
+startScheduledMaintenance(() => runScheduledMaintenance(scheduledRuntimeLocation, scheduleBackground, {
+  executePluginScheduledJob,
+}));
 
 const server = createNodeHttpServer({ fetch, hostname });
 server.listen(port, hostname, () => {
