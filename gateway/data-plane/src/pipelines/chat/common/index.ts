@@ -3,7 +3,8 @@ export {
   AffinityCodec,
   affinityIdentity,
   defineAffinityAnalysis,
-  incompatibleReasoningParts,
+  analyzeOptionalAffinity,
+  type OptionalAffinity,
   isIncompatibleAffinityProjection,
   projectOpaqueBlobForTarget,
   projectOptionalAffinityBlob,
@@ -37,6 +38,7 @@ export {
   withOpaqueBlobAffinity,
   type OpaqueBlobAffinity,
 } from './lib/opaque-blob-affinity.ts';
+export { createPartAffinity } from './lib/part-affinity.ts';
 export { hostedTurns } from './lib/hosted-turns.ts';
 export { restoreLoweredStream } from './lib/lowering-stream.ts';
 export { SidecarDomain } from './lib/sidecar-codec.ts';

@@ -87,7 +87,7 @@ export const ACCEPT_ALL_AFFINITY_ANALYSIS: AffinityCandidateAnalysis = {
 };
 
 export const toOpaqueBlobAffinity = (
-  decoded: Extract<DecodedAffinityBlob, { readonly kind: 'owned' }>,
+  decoded: OwnedAffinityBlob,
 ): OpaqueBlobAffinity => ({
   ...(decoded.value !== undefined ? { originalValue: decoded.value } : {}),
   ...(decoded.syntheticItem === true ? { syntheticItem: true } : {}),
@@ -95,7 +95,7 @@ export const toOpaqueBlobAffinity = (
 });
 
 export const affinityIdentityOf = (
-  decoded: Extract<DecodedAffinityBlob, { readonly kind: 'owned' }>,
+  decoded: OwnedAffinityBlob,
 ): AffinityIdentity => ({
   ...decoded.affinity,
   opaqueBlobCompatibilityIdentity: decoded.opaqueBlobCompatibilityIdentity,
@@ -315,10 +315,7 @@ export const projectOptionalAffinityBlob = (
   candidate: GatewayModelCandidate,
 ): OptionalAffinityBlobProjection => {
   if (decoded.kind === 'foreign') return { kind: 'preserve', value: decoded.value, preferred: true };
-  const target: AffinityIdentity = {
-    ...decoded.affinity,
-    opaqueBlobCompatibilityIdentity: decoded.opaqueBlobCompatibilityIdentity,
-  };
+  const target = affinityIdentityOf(decoded);
   const compatible = candidateSatisfiesAffinityIdentity(candidate, target);
   const preferred = compatible && candidateMatchesExactTarget(candidate, decoded.affinity);
   if (!compatible || decoded.value === undefined) {
@@ -337,21 +334,26 @@ export const isIncompatibleAffinityProjection = (
 ): boolean =>
   projection.kind === 'remove' && projection.incompatible;
 
-export const incompatibleReasoningParts = <Part>(
-  parts: readonly Part[],
-  projections: ReadonlyMap<number, OptionalAffinityBlobProjection | OpaqueBlobIngressAction>,
-  isReasoning: (part: Part) => boolean,
-): ReadonlySet<number> => {
-  const dropped = new Set<number>();
-  if (![...projections.values()].some(isIncompatibleAffinityProjection)) return dropped;
-  // An unmarked part shares its assistant turn's affinity. An explicit
-  // carrier takes precedence, including a foreign signature we cannot classify.
-  for (const [index, part] of parts.entries()) {
-    if (!isReasoning(part)) continue;
-    const projection = projections.get(index);
-    if (projection === undefined || isIncompatibleAffinityProjection(projection)) dropped.add(index);
-  }
-  return dropped;
+export type OwnedAffinityBlob = Extract<DecodedAffinityBlob, { readonly kind: 'owned' }>;
+
+export interface OptionalAffinity {
+  readonly blob: OwnedAffinityBlob;
+  readonly carriesReasoning: boolean;
+}
+
+export const analyzeOptionalAffinity = (entries: readonly OptionalAffinity[]): AffinityCandidateAnalysis => {
+  if (entries.length === 0) return ACCEPT_ALL_AFFINITY_ANALYSIS;
+  return defineAffinityAnalysis([], candidate => {
+    const target = targetCompatibilityIdentity(candidate.upstream, candidate.model);
+    let preferred = true;
+    let degrades = false;
+    for (const { blob, carriesReasoning } of entries) {
+      const compatible = sameCompatibilityIdentity(target, blob.opaqueBlobCompatibilityIdentity);
+      if (!compatible && (carriesReasoning || blob.value !== undefined)) degrades = true;
+      if (blob.value !== undefined && (!compatible || !candidateMatchesExactTarget(candidate, blob.affinity))) preferred = false;
+    }
+    return { kind: 'accepted', degrades, preferred };
+  });
 };
 
 export const projectRequiredAffinityBlob = (
@@ -359,10 +361,7 @@ export const projectRequiredAffinityBlob = (
   candidate: GatewayModelCandidate,
 ): OptionalAffinityBlobProjection | { readonly kind: 'reject'; readonly requiredTarget: AffinityIdentity } => {
   if (decoded.kind === 'foreign') return { kind: 'preserve', value: decoded.value, preferred: true };
-  const target: AffinityIdentity = {
-    ...decoded.affinity,
-    opaqueBlobCompatibilityIdentity: decoded.opaqueBlobCompatibilityIdentity,
-  };
+  const target = affinityIdentityOf(decoded);
   if (!candidateSatisfiesAffinityIdentity(candidate, target)) return { kind: 'reject', requiredTarget: target };
   const preferred = candidateMatchesPhysicalTarget(candidate, decoded.affinity);
   if (decoded.value === undefined) return { kind: 'remove', incompatible: false, degrades: false, preferred };
@@ -418,15 +417,18 @@ export const selectAffinityCandidates = (
     };
   }
 
-  const accepted: Array<{
-    readonly candidate: GatewayModelCandidate;
-    readonly evaluation: Extract<CandidateAffinityRanking, { readonly kind: 'accepted' }>;
-  }> = [];
+  const preferred: GatewayModelCandidate[] = [];
+  const compatible: GatewayModelCandidate[] = [];
+  const degrading: GatewayModelCandidate[] = [];
   for (const candidate of candidates) {
     const evaluation = affinity.evaluateCandidate(candidate);
-    if (evaluation.kind === 'accepted') accepted.push({ candidate, evaluation });
+    if (evaluation.kind === 'rejected') continue;
+    if (evaluation.degrades) degrading.push(candidate);
+    else if (evaluation.preferred) preferred.push(candidate);
+    else compatible.push(candidate);
   }
-  if (affinity.requiredTargets.length === 1 && accepted.length === 0) {
+  const ordered = [...preferred, ...compatible, ...degrading];
+  if (affinity.requiredTargets.length === 1 && ordered.length === 0) {
     const [requiredTarget] = affinity.requiredTargets;
     return {
       kind: 'routing-unavailable',
@@ -434,16 +436,5 @@ export const selectAffinityCandidates = (
     };
   }
 
-  const preferred: typeof accepted = [];
-  const compatible: typeof accepted = [];
-  const degrading: typeof accepted = [];
-  for (const item of accepted) {
-    if (item.evaluation.degrades) degrading.push(item);
-    else if (item.evaluation.preferred) preferred.push(item);
-    else compatible.push(item);
-  }
-  const ordered = preferred.length === 0 && compatible.length === 0
-    ? accepted
-    : [...preferred, ...compatible, ...degrading];
-  return ordered.map(item => item.candidate);
+  return ordered;
 };
