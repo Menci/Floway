@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 
 import { testWebSearchConfigConnection } from '../../src/backend.ts';
 import { createDeepSeekWebSearchBackend } from '../../src/backends/deepseek.ts';
@@ -12,10 +12,15 @@ test('DeepSeek sends text operators and maps summaries, dates and image sources'
     fetch: async (input, init) => {
       calls.push(new Request(input, init));
       return calls.length === 1
-        ? jsonResponse({ type: 'text', results: [{ ...page, summary: 'Details', snippet: 'Preview' }] })
+        ? jsonResponse({
+            type: 'text',
+            results: [null, { ...page, url: 'file:///tmp/x' }, { ...page, date: '2026-04-02T00:00:00Z' }, { ...page, summary: 'Details', snippet: 'Preview' }],
+          })
         : jsonResponse({
             type: 'text_to_image',
             results: [
+              { ...page, image: { originurl: 'data:image/png,invalid' } },
+              { ...page, url: 'ftp://example.com/', image: { originurl: 'https://example.com/b.jpg' } },
               { ...page, image: { originurl: 'https://example.com/a.jpg', image_alt: 'View' } },
               { ...page, image: { url: null, thumbnail_url: 'https://images.example/temporary' } },
             ],
@@ -75,17 +80,38 @@ test('DeepSeek connection errors redact the echoed search credential', async () 
   expect(result).toMatchObject({ ok: false, error: { code: 'unavailable', message: 'Invalid Bearer [REDACTED]' } });
 });
 
-test('DeepSeek distinguishes a malformed search response from cancellation', async () => {
+test('DeepSeek omits oversized domain hints and retries transient errors before accepting empty results', async () => {
+  const calls: Request[] = [];
+  const backend = createDeepSeekWebSearchBackend('test', {
+    fetch: async (input, init) => {
+      calls.push(new Request(input, init));
+      return calls.length === 1 ? jsonResponse({}, 429) : jsonResponse({ type: 'text', results: [] });
+    },
+  });
+  vi.useFakeTimers();
+  try {
+    const pending = backend.search({ query: 'guide', language: 'fr', allowedDomains: Array.from({ length: 600 }, (_, i) => `${i}.example.com`) });
+    await vi.runAllTimersAsync();
+    expect(await pending).toEqual({ type: 'ok', results: [] });
+    expect(calls).toHaveLength(2);
+    expect(await calls[1].json()).toMatchObject({ query: 'guide lang:fr' });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('DeepSeek distinguishes malformed search results from cancellation during a retry', async () => {
   const controller = new AbortController();
   const backend = createDeepSeekWebSearchBackend('test', {
     fetch: async (_, init) => {
       if (init?.signal) {
         controller.abort(new Error('cancelled'));
-        init.signal.throwIfAborted();
+        return jsonResponse({}, 503);
       }
-      return jsonResponse({ type: 'text_to_image', results: [] });
+      return jsonResponse({ type: 'text_to_image', results: [{ title: 'Bad', url: 'https://example.com', image: { url: 'file:///tmp/a' } }] });
     },
   });
   expect(await backend.search({ query: 'test' })).toMatchObject({ type: 'error', error: { code: 'unavailable' } });
+  expect(await backend.searchImages({ query: 'test' })).toMatchObject({ type: 'error', error: { code: 'unavailable' } });
   await expect(backend.search({ query: 'test', signal: controller.signal })).rejects.toThrow('cancelled');
 });
