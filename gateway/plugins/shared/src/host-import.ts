@@ -72,6 +72,7 @@ export const HOST_SERVER_MODULE_LEVELS = {
   '@floway-dev/platform': 'internal',
   '@floway-dev/plugin-contracts': 'standard',
   '@floway-dev/pricing': 'standard',
+  '@floway-dev/pricing/context-bands': 'internal',
   '@floway-dev/protocols/anthropic-messages': 'standard',
   '@floway-dev/protocols/common': 'standard',
   '@floway-dev/protocols/decision': 'standard',

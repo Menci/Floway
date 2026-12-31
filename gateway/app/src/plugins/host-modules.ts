@@ -17,6 +17,7 @@ import * as pipeline from '@floway-dev/pipeline';
 import * as platform from '@floway-dev/platform';
 import * as pluginContracts from '@floway-dev/plugin-contracts';
 import * as pricing from '@floway-dev/pricing';
+import * as contextBands from '@floway-dev/pricing/context-bands';
 import * as protocolsAnthropicMessages from '@floway-dev/protocols/anthropic-messages';
 import * as protocolsCommon from '@floway-dev/protocols/common';
 import * as protocolsDecision from '@floway-dev/protocols/decision';
@@ -49,6 +50,7 @@ const HOST_SERVER_MODULES = freezeHostModules<HostServerModuleSpecifier>({
   '@floway-dev/platform': platform,
   '@floway-dev/plugin-contracts': pluginContracts,
   '@floway-dev/pricing': pricing,
+  '@floway-dev/pricing/context-bands': contextBands,
   '@floway-dev/protocols/anthropic-messages': protocolsAnthropicMessages,
   '@floway-dev/protocols/common': protocolsCommon,
   '@floway-dev/protocols/decision': protocolsDecision,

@@ -293,6 +293,10 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       tokenPricingEntry: '0e17410def',
       validateModelPricing: '77fca9d8a0',
     },
+    '@floway-dev/pricing/context-bands': {
+      '*': 'b647f10127',
+      tokenContextBands: '170d6207c3',
+    },
     '@floway-dev/protocols/anthropic-messages': {
       '*': '80f825ebbf',
       ANTHROPIC_MESSAGES_FALLBACK_MAX_TOKENS: 'f07c150227',
