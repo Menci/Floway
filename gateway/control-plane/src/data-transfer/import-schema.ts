@@ -101,8 +101,10 @@ const parseValue = <T>(schema: z.ZodType<T>, value: unknown): T => {
   return result.data;
 };
 
-const recordBoundarySchema = (message: string) => z.object({}, { error: message }).loose();
-const parseRecord = (value: unknown, message: string): Record<string, unknown> => parseValue(recordBoundarySchema(message), value);
+const parseRecord = (value: unknown, message: string): Record<string, unknown> => {
+  if (!isJsonObject(value)) throw new Error(message);
+  return value;
+};
 const objectIncludingArraySchema = (message: string) => z.custom<Record<string, unknown>>(
   value => typeof value === 'object' && value !== null,
   { error: message },
@@ -122,6 +124,13 @@ const nonNegativeSafeIntegerSchema = (message: string) => z.number({ error: mess
   .int({ error: message })
   .nonnegative({ error: message })
   .max(Number.MAX_SAFE_INTEGER, { error: message });
+
+const enabledSchema = z.boolean({ error: 'enabled must be a boolean' });
+const idSchema = nonEmptyStringSchema('id');
+const nameSchema = nonEmptyStringSchema('name');
+const createdAtSchema = nonEmptyStringSchema('created_at');
+const updatedAtSchema = nonEmptyStringSchema('updated_at');
+const refreshIntervalSchema = z.number({ error: 'usage_refresh_interval_minutes must be a nonnegative integer' }).int().nonnegative();
 
 const upstreamIdsSchema = parsedBy(value => {
   const result = parseUpstreamIdsValue(value);
@@ -168,9 +177,9 @@ const createUpstreamWireSchema = (registry: UpstreamControlPlaneRegistry) => par
   }
   const kind = wire.kind;
   const registration = registry.find(kind);
-  const enabled = parseValue(z.boolean({ error: 'enabled must be a boolean' }), wire.enabled);
+  const enabled = parseValue(enabledSchema, wire.enabled);
   const sortOrder = Math.floor(parseValue(finiteSortOrderSchema, wire.sort_order));
-  const id = parseValue(nonEmptyStringSchema('id'), wire.id);
+  const id = parseValue(idSchema, wire.id);
   if (isLegacyUpstreamIdentity(id)) {
     throw new Error('id must use a raw upstream id, not a legacy provider-prefixed identity');
   }
@@ -178,17 +187,17 @@ const createUpstreamWireSchema = (registry: UpstreamControlPlaneRegistry) => par
   const baseRecord = {
     id,
     kind,
-    name: parseValue(nonEmptyStringSchema('name'), wire.name),
+    name: parseValue(nameSchema, wire.name),
     enabled,
-    usageRefreshIntervalMinutes: parseValue(z.number({ error: 'usage_refresh_interval_minutes must be a nonnegative integer' }).int().nonnegative(), wire.usage_refresh_interval_minutes),
+    usageRefreshIntervalMinutes: parseValue(refreshIntervalSchema, wire.usage_refresh_interval_minutes),
     sortOrder,
-    createdAt: parseValue(nonEmptyStringSchema('created_at'), wire.created_at),
-    updatedAt: parseValue(nonEmptyStringSchema('updated_at'), wire.updated_at),
-    optionOverrides: parseValue(parsedBy(parseOptionOverridesWire), wire.option_overrides),
-    disabledPublicModelIds: parseValue(parsedBy(parseDisabledPublicModelIdsWire).optional().default([]), wire.disabled_public_model_ids),
+    createdAt: parseValue(createdAtSchema, wire.created_at),
+    updatedAt: parseValue(updatedAtSchema, wire.updated_at),
+    optionOverrides: parseOptionOverridesWire(wire.option_overrides),
+    disabledPublicModelIds: parseDisabledPublicModelIdsWire(wire.disabled_public_model_ids),
     proxyFallbackList: parseValue(proxyFallbackListSchema, wire.proxy_fallback_list),
-    modelPrefix: parseValue(parsedBy(normalizeModelPrefix).optional().default(null), wire.model_prefix),
-    hue: parseValue(parsedBy(normalizeUpstreamHue), wire.hue),
+    modelPrefix: normalizeModelPrefix(wire.model_prefix),
+    hue: normalizeUpstreamHue(wire.hue),
   };
 
   // Preserve unregistered plugin upstreams losslessly so backups round-trip
@@ -228,61 +237,50 @@ const createUpstreamWireSchema = (registry: UpstreamControlPlaneRegistry) => par
   };
 });
 
-const proxySchema = parsedBy((value): SerializedProxy => {
-  const wire = parseRecord(value, 'record must be an object');
-  const id = parseValue(nonEmptyStringSchema('id'), wire.id);
-  if (isDirectFallbackId(id)) throw new Error('id must not be a reserved direct-transport sentinel');
-  const name = parseValue(nonEmptyStringSchema('name'), wire.name);
-  const url = parseValue(nonEmptyStringSchema('url'), wire.url);
-  try {
-    parseProxyUri(url);
-  } catch (cause) {
-    throw new Error(`url did not parse: ${messageFor(cause)}`);
-  }
-  const dialTimeoutSeconds = parseValue(z.union([
+const proxySchema = z.object({
+  id: idSchema.refine(id => !isDirectFallbackId(id), { error: 'id must not be a reserved direct-transport sentinel' }),
+  name: nameSchema,
+  url: nonEmptyStringSchema('url').superRefine((url, ctx) => {
+    try {
+      parseProxyUri(url);
+    } catch (cause) {
+      addIssue(ctx, `url did not parse: ${messageFor(cause)}`);
+    }
+  }),
+  dial_timeout_seconds: z.union([
     positiveIntegerSchema('dial_timeout_seconds'),
     z.null(),
-  ], { error: 'dial_timeout_seconds must be null or a positive integer' }), wire.dial_timeout_seconds);
-  return { id, name, url, dial_timeout_seconds: dialTimeoutSeconds };
-});
+  ], { error: 'dial_timeout_seconds must be null or a positive integer' }),
+}, { error: 'record must be an object' });
 
-const dumpRetentionSchema = parsedBy((value): number | null => {
-  if (value === undefined || value === null) return null;
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > RETENTION_MAX_SECONDS) {
-    throw new Error(`dumpRetentionSeconds must be null or a positive integer up to ${RETENTION_MAX_SECONDS}`);
-  }
-  return value;
-});
-
-const apiKeySchema = parsedBy((value): ApiKey => {
-  const wire = parseRecord(value, 'record must be an object');
-  const enabled = parseValue(z.boolean({ error: 'enabled must be a boolean' }), wire.enabled);
-  const upstreamIds = parseValue(upstreamIdsSchema, wire.upstreamIds);
-  const userId = parseValue(positiveIntegerSchema('userId'), wire.userId);
-  const deletedAt = parseValue(nullableStringSchema('deletedAt'), wire.deletedAt);
-  const id = parseValue(nonEmptyStringSchema('id'), wire.id);
-  const name = parseValue(nonEmptyStringSchema('name'), wire.name);
-  const key = parseValue(nonEmptyStringSchema('key'), wire.key);
-  const serverSecret = parseValue(parsedBy(parseServerSecret), wire.serverSecret);
-  const createdAt = parseValue(nonEmptyStringSchema('createdAt'), wire.createdAt);
-  const lastUsedAt = wire.lastUsedAt === undefined
-    ? {}
-    : { lastUsedAt: parseValue(nonEmptyStringSchema('lastUsedAt'), wire.lastUsedAt) };
-  const dumpRetentionSeconds = parseValue(dumpRetentionSchema.optional().default(null), wire.dumpRetentionSeconds);
-  return {
-    id,
-    userId,
-    name,
-    key,
-    serverSecret,
-    createdAt,
-    ...lastUsedAt,
-    enabled,
-    upstreamIds,
-    deletedAt,
-    dumpRetentionSeconds,
-  };
-});
+const apiKeySchema = z.object({
+  enabled: enabledSchema,
+  upstreamIds: upstreamIdsSchema,
+  userId: positiveIntegerSchema('userId'),
+  deletedAt: nullableStringSchema('deletedAt'),
+  id: idSchema,
+  name: nameSchema,
+  key: nonEmptyStringSchema('key'),
+  serverSecret: parsedBy(parseServerSecret),
+  createdAt: nonEmptyStringSchema('createdAt'),
+  lastUsedAt: nonEmptyStringSchema('lastUsedAt').optional(),
+  dumpRetentionSeconds: z.custom<number>(
+    value => typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= RETENTION_MAX_SECONDS,
+    { error: `dumpRetentionSeconds must be null or a positive integer up to ${RETENTION_MAX_SECONDS}` },
+  ).nullable().default(null),
+}, { error: 'record must be an object' }).transform((row): ApiKey => ({
+  id: row.id,
+  userId: row.userId,
+  name: row.name,
+  key: row.key,
+  serverSecret: row.serverSecret,
+  createdAt: row.createdAt,
+  ...(row.lastUsedAt === undefined ? {} : { lastUsedAt: row.lastUsedAt }),
+  enabled: row.enabled,
+  upstreamIds: row.upstreamIds,
+  deletedAt: row.deletedAt,
+  dumpRetentionSeconds: row.dumpRetentionSeconds,
+}));
 
 const userSchema = z.object({
   id: positiveIntegerSchema('id'),
@@ -402,32 +400,29 @@ const usageSchema = parsedBy((value): UsageRecord => {
   return { ...fields, pricingSelector, metrics };
 });
 
-const searchUsageSchema = parsedBy((value): WebSearchUsageRecord => {
-  const wire = parseValue(objectIncludingArraySchema('record must be an object'), value);
-  if (!isWebSearchBackendName(wire.backend)) throw new Error('invalid backend');
-  const keyId = parseValue(nonEmptyStringWithError('keyId must be a non-empty string'), wire.keyId);
-  const action = parseValue(z.enum(['search', 'fetch_page'], { error: 'action must be "search" or "fetch_page"' }), wire.action);
-  const hour = parseValue(z.string({ error: 'hour must be a valid UTC hour (YYYY-MM-DDTHH)' })
-    .regex(SEARCH_USAGE_HOUR_PATTERN, { error: 'hour must be a valid UTC hour (YYYY-MM-DDTHH)' }), wire.hour);
-  const requests = parseValue(nonNegativeSafeIntegerSchema('requests must be a non-negative safe integer'), wire.requests);
-  return { backend: wire.backend, keyId, action, hour, requests };
-});
+const invalidHour = 'hour must be a valid UTC hour (YYYY-MM-DDTHH)';
+const searchUsageSchema = objectIncludingArraySchema('record must be an object').pipe(z.object({
+  backend: z.custom<WebSearchUsageRecord['backend']>(isWebSearchBackendName, { error: 'invalid backend' }),
+  keyId: nonEmptyStringWithError('keyId must be a non-empty string'),
+  action: z.enum(['search', 'fetch_page'], { error: 'action must be "search" or "fetch_page"' }),
+  hour: z.string({ error: invalidHour }).regex(SEARCH_USAGE_HOUR_PATTERN, { error: invalidHour }),
+  requests: nonNegativeSafeIntegerSchema('requests must be a non-negative safe integer'),
+}, { error: 'invalid backend' }));
 
 const malformedPerformance = 'record fields are missing or malformed';
 const performanceInteger = nonNegativeSafeIntegerSchema(malformedPerformance);
 const malformedBucket = 'bucket metric/lower/upper/count fields are missing or malformed';
-const performanceBucketSchema = parsedBy(value => {
-  const wire = parseValue(objectIncludingArraySchema('bucket is not an object'), value);
-  const metric = parseValue(z.enum(PERFORMANCE_METRICS, { error: malformedBucket }), wire.metric);
-  const lower = parseValue(nonNegativeSafeIntegerSchema(malformedBucket), wire.lower);
-  const upper = parseValue(z.union([
-    nonNegativeSafeIntegerSchema('bucket metric/lower/upper/count fields are missing or malformed'),
-    z.null(),
-  ], { error: malformedBucket }), wire.upper);
-  const count = parseValue(nonNegativeSafeIntegerSchema(malformedBucket), wire.count);
-  if (upper !== null && upper <= lower) throw new Error(malformedBucket);
-  return { metric, lower, upper, count };
-});
+const bucketInteger = nonNegativeSafeIntegerSchema(malformedBucket);
+const performanceBucketFields = z.object({
+  metric: z.enum(PERFORMANCE_METRICS, { error: malformedBucket }),
+  lower: bucketInteger,
+  upper: bucketInteger.nullable(),
+  count: bucketInteger,
+}, { error: malformedBucket }).refine(
+  bucket => bucket.upper === null || bucket.upper > bucket.lower,
+  { error: malformedBucket },
+);
+const performanceBucketSchema = objectIncludingArraySchema('bucket is not an object').pipe(performanceBucketFields);
 
 const performanceBucketsSchema = sequentialArraySchema(
   performanceBucketSchema,
@@ -450,7 +445,7 @@ const performanceFieldsSchema = z.object({
   tpotSamples: performanceInteger,
   ttftMsSum: performanceInteger,
   tpotUsSum: performanceInteger,
-  buckets: z.array(z.unknown(), { error: malformedPerformance }),
+  buckets: z.custom<unknown[]>(Array.isArray, { error: malformedPerformance }),
 }, { error: malformedPerformance });
 
 const performanceSchema = parsedBy((value): PerformanceMetricsRecord => {
@@ -500,7 +495,7 @@ const upstreamMetricsSchema = parsedBy((value): UpstreamMetricRecord => {
 });
 
 const passkeySchema = z.object({
-  id: nonEmptyStringSchema('id'),
+  id: idSchema,
   userId: positiveIntegerSchema('userId'),
   name: passkeyNameSchema,
   publicKey: nonEmptyStringSchema('publicKey'),
@@ -604,10 +599,10 @@ const readImport = async (
   const preferences = new Set<number>();
   const identify = (ids: Set<number>, kind: 'user' | 'group' | 'preferences') => {
     const field = kind === 'preferences' ? 'userId' : 'id';
-    const idSchema = positiveIntegerSchema(field);
+    const numericId = positiveIntegerSchema(field);
     return (input: unknown, label: string) => {
       if (!isJsonObject(input)) return invalid(label, 'record must be an object');
-      const id = validate(label, idSchema.safeParse(input[field]));
+      const id = validate(label, numericId.safeParse(input[field]));
       if (kind === 'preferences') requireUser(id, label);
       if (ids.has(id)) invalid(label, kind === 'preferences' ? `duplicate preferences for user ${id}` : `duplicate ${kind} id ${id}`);
       ids.add(id);
