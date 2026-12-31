@@ -69,7 +69,6 @@ export const createBuildHttpRequestStage = <
   options: BuildHttpRequestStageOptions<Op, ExtraNeeds, ExtraConsumes>,
 ) => {
   const stageName = options.name ?? `upstream:${PROTOCOL_OPS[op].slug}:build-http-request`;
-  const extraNeedKeys = options.needs === undefined ? [] : Object.keys(options.needs);
   const consumes = (options.consumes ?? []) as ExtraConsumes;
   const baseNeeds = {
     upstream: required<UpstreamSnapshot>(),
@@ -96,19 +95,10 @@ export const createBuildHttpRequestStage = <
     },
     execute: async (req, scope) => {
       const reqRecord = req as Record<string, unknown>;
-      const inputRecord: Record<string, unknown> = {
-        upstream: reqRecord.upstream,
-        model: reqRecord.model,
-        payload: reqRecord.payload,
+      const built = options.build({
+        ...reqRecord,
         headers: (reqRecord['outbound.http.headers'] as HttpHeaders | undefined) ?? [],
-        ...(op === 'openaiResponses' ? { action: reqRecord.action } : {}),
-      };
-      for (const key of extraNeedKeys) {
-        if (Object.hasOwn(reqRecord, key)) {
-          inputRecord[key] = reqRecord[key];
-        }
-      }
-      const built = options.build(inputRecord as BuildHttpRequestInput<Op, ExtraNeeds>);
+      } as BuildHttpRequestInput<Op, ExtraNeeds>);
 
       const nextReq: Record<string, unknown> = {
         ...reqRecord,

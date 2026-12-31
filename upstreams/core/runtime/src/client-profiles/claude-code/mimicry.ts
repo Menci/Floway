@@ -179,50 +179,16 @@ export const injectIdentityBlock = (payload: AnthropicMessagesPayload<TextValue>
   return { ...payload, system: [...payload.system, IDENTITY_BLOCK] };
 };
 
-const inspectCacheBreakpoints = (
-  payload: AnthropicMessagesPayload<TextValue>,
-): { readonly count: number; readonly has1hAfterSystem: boolean } => {
-  let count = 0;
-  let has1hAfterSystem = false;
+const is1hCacheControl = (marker: unknown): boolean =>
+  typeof marker === 'object' && marker !== null && (marker as { ttl?: unknown }).ttl === '1h';
 
-  const inspectMarker = (marker: unknown, afterSystem: boolean): void => {
-    if (typeof marker !== 'object' || marker === null) return;
-    count++;
-    if (afterSystem && (marker as { ttl?: unknown }).ttl === '1h') {
-      has1hAfterSystem = true;
-    }
-  };
-
-  inspectMarker(payload.cache_control, true);
-
-  if (payload.tools) {
-    for (const tool of payload.tools) {
-      inspectMarker(tool.cache_control, false);
-    }
-  }
-
-  if (Array.isArray(payload.system)) {
-    for (const block of payload.system) {
-      inspectMarker(block.cache_control, false);
-    }
-  }
-
-  for (const message of payload.messages) {
-    if (!Array.isArray(message.content)) continue;
-    for (const block of message.content) {
-      if ('cache_control' in block) {
-        inspectMarker(block.cache_control, true);
-      }
-      if (block.type === 'tool_result' && Array.isArray(block.content)) {
-        for (const inner of block.content) {
-          inspectMarker(inner.cache_control, true);
-        }
-      }
-    }
-  }
-
-  return { count, has1hAfterSystem };
-};
+const has1hBreakpointAfterSystem = (payload: AnthropicMessagesPayload<TextValue>): boolean =>
+  is1hCacheControl(payload.cache_control)
+  || payload.messages.some(message =>
+    Array.isArray(message.content)
+    && message.content.some(block =>
+      ('cache_control' in block && is1hCacheControl(block.cache_control))
+      || (block.type === 'tool_result' && Array.isArray(block.content) && block.content.some(inner => is1hCacheControl(inner.cache_control)))));
 
 // Appends the cached default-template block at `system[2]`, demoting its
 // `cache_control` marker when the caller already sits at or above Anthropic's
@@ -233,9 +199,8 @@ export const injectDefaultTemplate = (payload: AnthropicMessagesPayload<TextValu
   if (!Array.isArray(payload.system)) {
     throw new Error('inject-default-template: expected system to be an array (inject-billing-block must run first)');
   }
-  const { has1hAfterSystem } = inspectCacheBreakpoints(payload);
   const selected = pickDefaultTemplateBlock(modelId);
-  const templateBlock = has1hAfterSystem
+  const templateBlock = has1hBreakpointAfterSystem(payload)
     ? { ...selected, cache_control: { type: 'ephemeral' as const, ttl: '1h' as const } }
     : selected;
   const system = [...payload.system, templateBlock];

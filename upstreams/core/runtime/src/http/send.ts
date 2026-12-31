@@ -69,22 +69,29 @@ const teeReplayableBody = (source: ReplayableBody): ReplayableBodyTee => {
   const currentCaptureState = (): CaptureState => captureState;
   const isCaptureWaiting = (): boolean => captureWaiting;
 
-  const wakeWire = (): void => {
-    const resolve = resolveCaptureReady;
-    resolveCaptureReady = null;
-    resolve?.();
-  };
-
-  const wakeCapture = (): void => {
+  const wake = (slot: 'wire' | 'capture'): void => {
+    if (slot === 'wire') {
+      const resolve = resolveCaptureReady;
+      resolveCaptureReady = null;
+      resolve?.();
+      return;
+    }
     const resolve = resolveCapturePullWait;
     resolveCapturePullWait = null;
     resolve?.();
   };
 
-  const ensureSourceReader = (): ReadableStreamDefaultReader<Uint8Array> => {
-    sourceReader ??= source.open().getReader();
-    return sourceReader;
+  const wakeAll = (): void => {
+    const wire = resolveCaptureReady;
+    const capture = resolveCapturePullWait;
+    resolveCaptureReady = null;
+    resolveCapturePullWait = null;
+    wire?.();
+    capture?.();
   };
+
+  const ensureSourceReader = (): ReadableStreamDefaultReader<Uint8Array> =>
+    (sourceReader ??= source.open().getReader());
 
   const releaseSourceReader = (): void => {
     if (sourceReader === null) return;
@@ -93,10 +100,11 @@ const teeReplayableBody = (source: ReplayableBody): ReplayableBodyTee => {
     reader.releaseLock();
   };
 
-  const cancelSourceReader = async (reason?: unknown): Promise<void> => {
-    if (sourceReader === null) return;
-    const reader = sourceReader;
-    sourceReader = null;
+  const cancelReader = async (
+    reader: ReadableStreamDefaultReader<Uint8Array> | null,
+    reason?: unknown,
+  ): Promise<void> => {
+    if (reader === null) return;
     try {
       await reader.cancel(reason);
     } catch {
@@ -106,22 +114,19 @@ const teeReplayableBody = (source: ReplayableBody): ReplayableBodyTee => {
     }
   };
 
-  const closeCapture = (): void => {
-    if (captureState === 'closed') return;
-    captureState = 'closed';
-    captureWaiting = false;
-    captureController?.close();
-    wakeWire();
-    wakeCapture();
+  const cancelSourceReader = async (reason?: unknown): Promise<void> => {
+    const reader = sourceReader;
+    sourceReader = null;
+    await cancelReader(reader, reason);
   };
 
-  const errorCapture = (error: unknown): void => {
+  const finishCapture = (error?: unknown, hasError = false): void => {
     if (captureState === 'closed') return;
     captureState = 'closed';
     captureWaiting = false;
-    captureController?.error(error);
-    wakeWire();
-    wakeCapture();
+    if (hasError) captureController?.error(error);
+    else captureController?.close();
+    wakeAll();
   };
 
   const captureBody = new ReadableStream<Uint8Array>({
@@ -134,7 +139,7 @@ const teeReplayableBody = (source: ReplayableBody): ReplayableBodyTee => {
       if (currentCaptureState() === 'active') {
         while (currentWireState() === 'unopened' || currentWireState() === 'open') {
           captureWaiting = true;
-          wakeWire();
+          wake('wire');
           await new Promise<void>(resolve => {
             resolveCapturePullWait = resolve;
           });
@@ -143,35 +148,26 @@ const teeReplayableBody = (source: ReplayableBody): ReplayableBodyTee => {
         }
       }
 
-      let reader: ReadableStreamDefaultReader<Uint8Array>;
       try {
-        reader = ensureSourceReader();
-      } catch (error) {
-        errorCapture(error);
-        return;
-      }
-      let step: ReadableStreamReadResult<Uint8Array>;
-      try {
-        step = await reader.read();
+        const step = await ensureSourceReader().read();
+        if (currentCaptureState() === 'closed') return;
+        if (step.done) {
+          releaseSourceReader();
+          finishCapture();
+          return;
+        }
+        controller.enqueue(step.value);
       } catch (error) {
         releaseSourceReader();
-        errorCapture(error);
+        finishCapture(error, true);
         return;
       }
-      if (currentCaptureState() === 'closed') return;
-      if (step.done) {
-        releaseSourceReader();
-        closeCapture();
-        return;
-      }
-      controller.enqueue(step.value);
     },
     async cancel(reason) {
       const wasDetached = currentCaptureState() === 'detached';
       captureState = 'closed';
       captureWaiting = false;
-      wakeWire();
-      wakeCapture();
+      wakeAll();
       if (wasDetached || currentWireState() === 'detached' || currentWireState() === 'closed') {
         await cancelSourceReader(reason);
       }
@@ -187,33 +183,6 @@ const teeReplayableBody = (source: ReplayableBody): ReplayableBodyTee => {
       wireState = 'open';
       let fallbackReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
 
-      const pullFallback = async (wireController: ReadableStreamDefaultController<Uint8Array>): Promise<void> => {
-        let reader: ReadableStreamDefaultReader<Uint8Array>;
-        try {
-          fallbackReader ??= source.open().getReader();
-          reader = fallbackReader;
-        } catch (error) {
-          wireController.error(error);
-          return;
-        }
-        let step: ReadableStreamReadResult<Uint8Array>;
-        try {
-          step = await reader.read();
-        } catch (error) {
-          fallbackReader = null;
-          reader.releaseLock();
-          wireController.error(error);
-          return;
-        }
-        if (step.done) {
-          fallbackReader = null;
-          reader.releaseLock();
-          wireController.close();
-          return;
-        }
-        wireController.enqueue(step.value);
-      };
-
       return new ReadableStream<Uint8Array>({
         async pull(wireController) {
           if (fallbackReader === null && currentWireState() === 'open' && currentCaptureState() === 'active' && !isCaptureWaiting()) {
@@ -222,7 +191,21 @@ const teeReplayableBody = (source: ReplayableBody): ReplayableBodyTee => {
             });
           }
           if (fallbackReader !== null || (currentWireState() !== 'open' && !wirePulled)) {
-            await pullFallback(wireController);
+            try {
+              const reader = (fallbackReader ??= source.open().getReader());
+              const step = await reader.read();
+              if (step.done) {
+                fallbackReader = null;
+                reader.releaseLock();
+                wireController.close();
+              } else {
+                wireController.enqueue(step.value);
+              }
+            } catch (error) {
+              fallbackReader?.releaseLock();
+              fallbackReader = null;
+              wireController.error(error);
+            }
             return;
           }
           if (currentWireState() !== 'open') return;
@@ -233,7 +216,7 @@ const teeReplayableBody = (source: ReplayableBody): ReplayableBodyTee => {
             reader = ensureSourceReader();
           } catch (error) {
             wireState = 'closed';
-            errorCapture(error);
+            finishCapture(error, true);
             wireController.error(error);
             return;
           }
@@ -248,7 +231,7 @@ const teeReplayableBody = (source: ReplayableBody): ReplayableBodyTee => {
             const wasOpen = currentWireState() === 'open';
             wireState = 'closed';
             releaseSourceReader();
-            errorCapture(error);
+            finishCapture(error, true);
             if (wasOpen) wireController.error(error);
             return;
           }
@@ -258,11 +241,11 @@ const teeReplayableBody = (source: ReplayableBody): ReplayableBodyTee => {
             if (currentCaptureState() === 'active') {
               if (step.done) {
                 releaseSourceReader();
-                closeCapture();
+                finishCapture();
               } else {
                 captureWaiting = false;
                 captureController!.enqueue(step.value);
-                wakeCapture();
+                wake('capture');
               }
             } else {
               await cancelSourceReader();
@@ -274,7 +257,7 @@ const teeReplayableBody = (source: ReplayableBody): ReplayableBodyTee => {
             wireState = 'closed';
             releaseSourceReader();
             wireController.close();
-            closeCapture();
+            finishCapture();
             return;
           }
 
@@ -282,27 +265,21 @@ const teeReplayableBody = (source: ReplayableBody): ReplayableBodyTee => {
           if (currentCaptureState() === 'active') {
             captureWaiting = false;
             captureController!.enqueue(step.value);
-            wakeCapture();
+            wake('capture');
           }
         },
         async cancel(reason) {
           if (fallbackReader !== null) {
             const reader = fallbackReader;
             fallbackReader = null;
-            try {
-              await reader.cancel(reason);
-            } catch {
-              // Underlying source already closed or errored.
-            } finally {
-              reader.releaseLock();
-            }
+            await cancelReader(reader, reason);
             return;
           }
           if (currentWireState() !== 'open') return;
           wireState = 'detached';
-          wakeWire();
+          wake('wire');
           if (currentCaptureState() === 'active') {
-            if (pendingSourceRead === null) wakeCapture();
+            if (pendingSourceRead === null) wake('capture');
           } else {
             await cancelSourceReader(reason);
           }
@@ -311,40 +288,41 @@ const teeReplayableBody = (source: ReplayableBody): ReplayableBodyTee => {
     },
   };
 
+  const detachWire = (): void => {
+    if (wireState !== 'unopened' && wireState !== 'open') return;
+    wireState = 'detached';
+    wake('wire');
+    if (currentCaptureState() === 'active') {
+      if (pendingSourceRead === null) wake('capture');
+    } else {
+      void cancelSourceReader();
+    }
+  };
+
   return {
     wireBody,
     captureBody,
     onCaptureAttached: () => {
       if (!captureBody.locked) {
         captureState = 'detached';
-        wakeWire();
+        wake('wire');
       }
     },
     detachUnpulledWire: () => {
       if (wireState !== 'unopened' && !(wireState === 'open' && !wirePulled)) return;
       wireState = 'detached';
-      wakeWire();
-      wakeCapture();
+      wakeAll();
     },
-    detachWire: () => {
-      if (wireState !== 'unopened' && wireState !== 'open') return;
-      wireState = 'detached';
-      wakeWire();
-      if (currentCaptureState() === 'active') {
-        if (pendingSourceRead === null) wakeCapture();
-      } else {
-        void cancelSourceReader();
-      }
-    },
+    detachWire,
     isWireOpen: () => wireState === 'open',
     abortCapture: () => {
       wireState = 'detached';
-      closeCapture();
+      finishCapture();
       void cancelSourceReader();
     },
     failCapture: error => {
       wireState = 'detached';
-      errorCapture(error);
+      finishCapture(error, true);
       void cancelSourceReader(error);
     },
   };
@@ -425,24 +403,15 @@ export const beginCapturedRequestBody = <TBody extends CapturableRequestBody>(
       if (recorder === undefined || activeTee === null) {
         return recorder;
       }
+      const detachOnce = (): void => {
+        activeTee?.detachWire();
+        activeTee = null;
+      };
       return {
-        recordResponse: recorder.recordResponse,
-        recordChunk: recorder.recordChunk,
-        finish: () => {
-          activeTee?.detachWire();
-          activeTee = null;
-          recorder.finish();
-        },
-        cancel: reason => {
-          activeTee?.detachWire();
-          activeTee = null;
-          recorder.cancel(reason);
-        },
-        fail: error => {
-          activeTee?.detachWire();
-          activeTee = null;
-          recorder.fail(error);
-        },
+        ...recorder,
+        finish: () => { detachOnce(); recorder.finish(); },
+        cancel: reason => { detachOnce(); recorder.cancel(reason); },
+        fail: error => { detachOnce(); recorder.fail(error); },
       };
     },
   };

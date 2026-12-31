@@ -224,6 +224,21 @@ const buildDurableRecord = (
   };
 };
 
+const saveLocalWsRecord = (
+  localTarget: UpstreamSessionLocalWriteTarget,
+  chain: { readonly prefixHash: string; readonly prefixLength: number; readonly responseId: string },
+  durable: boolean,
+): void => {
+  localTarget.ws.setState(localTarget.generation, {
+    upstreamModelId: localTarget.upstreamModelId,
+    requestPropsHash: localTarget.requestPropsHash,
+    prefixHash: chain.prefixHash,
+    prefixLength: chain.prefixLength,
+    responseId: chain.responseId,
+    durable,
+  } satisfies OpenAIResponsesWebSocketLocalRecord);
+};
+
 // Module-level wrapper keeps `createStream` isolated from `execute`'s
 // lexical scope so `req.payload` stays eligible for GC once the stage returns.
 const wrapUpstreamSessionStream = (
@@ -259,15 +274,7 @@ const wrapUpstreamSessionStream = (
               ? buildDurableRecord(chain, durableTarget, item.value.response, Date.now())
               : null;
             if (localTarget !== null) {
-              const localRecord: OpenAIResponsesWebSocketLocalRecord = {
-                upstreamModelId: localTarget.upstreamModelId,
-                requestPropsHash: localTarget.requestPropsHash,
-                prefixHash: chain.prefixHash,
-                prefixLength: chain.prefixLength,
-                responseId: chain.responseId,
-                durable: durableRecord !== null,
-              };
-              localTarget.ws.setState(localTarget.generation, localRecord);
+              saveLocalWsRecord(localTarget, chain, durableRecord !== null);
             }
             if (durableRecord !== null && durableTarget !== null) {
               await durableTarget.session.upsert(durableRecord);
@@ -282,15 +289,7 @@ const wrapUpstreamSessionStream = (
               ? buildInterruptedLocalPrefixChain(prefixHasher, writeContext, item.value.response)
               : null;
             if (interruptedChain !== null) {
-              const localRecord: OpenAIResponsesWebSocketLocalRecord = {
-                upstreamModelId: localTarget.upstreamModelId,
-                requestPropsHash: localTarget.requestPropsHash,
-                prefixHash: interruptedChain.prefixHash,
-                prefixLength: interruptedChain.prefixLength,
-                responseId: interruptedChain.responseId,
-                durable: false,
-              };
-              localTarget.ws.setState(localTarget.generation, localRecord);
+              saveLocalWsRecord(localTarget, interruptedChain, false);
             } else {
               localTarget.ws.clearState(localTarget.connectionKey);
             }
@@ -594,23 +593,13 @@ export const createManageOpenAIResponsesSessionBranch = <
         // Hash the exact L1 prefix length directly so post-interrupt steers
         // reuse the live connection's `previous_response_id`.
         if (record.prefixLength > 0 && record.prefixLength < payload.input.length) {
-          const candidateHash = record.prefixLength >= scan.hashedThroughIndex
-            ? finalizeUpstreamResponsesPrefixHash(
-                hasher,
-                advanceUpstreamResponsesPrefixStateMany(
-                  hasher,
-                  scan.stateAtHashedThrough,
-                  payload.input.slice(scan.hashedThroughIndex, record.prefixLength),
-                ),
-              )
-            : finalizeUpstreamResponsesPrefixHash(
-                hasher,
-                advanceUpstreamResponsesPrefixStateMany(
-                  hasher,
-                  createUpstreamResponsesPrefixState(seed),
-                  payload.input.slice(0, record.prefixLength),
-                ),
-              );
+          const [baseState, startIdx] = record.prefixLength >= scan.hashedThroughIndex
+            ? [scan.stateAtHashedThrough, scan.hashedThroughIndex]
+            : [createUpstreamResponsesPrefixState(seed), 0];
+          const candidateHash = finalizeUpstreamResponsesPrefixHash(
+            hasher,
+            advanceUpstreamResponsesPrefixStateMany(hasher, baseState, payload.input.slice(startIdx, record.prefixLength)),
+          );
           if (candidateHash === record.prefixHash) {
             return {
               candidate: {
@@ -725,6 +714,12 @@ export const createManageOpenAIResponsesSessionBranch = <
           return { kind: 'done', outcome: resultAttempt(attemptRes) };
         }
         const cls = classifyWsAttemptError(attemptRes.response.error, continuation);
+        const discardAndCheckAbort = async (cooldown = false): Promise<boolean> => {
+          scope.cancel(attemptCall);
+          await ws.discardActive(connectionKey, cls.kind);
+          if (cooldown) ws.markHttpFallbackCooldown(connectionKey, WS_HANDSHAKE_FALLBACK_COOLDOWN_MS);
+          return scope.signal.aborted;
+        };
         switch (cls.kind) {
         case 'abort':
         case 'rate_limit':
@@ -734,37 +729,26 @@ export const createManageOpenAIResponsesSessionBranch = <
         case 'previous_response_mismatch':
           scope.cancel(attemptCall);
           await invalidateContinuation(cls.continuation, cls.mismatch);
-          if (scope.signal.aborted) {
-            return { kind: 'done', outcome: abortedAttempt() };
-          }
-          return await runWsAttempt(ws, null, allowFreshWs);
+          return scope.signal.aborted
+            ? { kind: 'done', outcome: abortedAttempt() }
+            : await runWsAttempt(ws, null, allowFreshWs);
         case 'connection_limit':
         case 'stale_connection':
-          scope.cancel(attemptCall);
-          await ws.discardActive(connectionKey, cls.kind);
-          if (scope.signal.aborted) {
-            return { kind: 'done', outcome: abortedAttempt() };
-          }
-          return allowFreshWs ? { kind: 'fresh_ws' } : { kind: 'http_fallback' };
+          return (await discardAndCheckAbort())
+            ? { kind: 'done', outcome: abortedAttempt() }
+            : (allowFreshWs ? { kind: 'fresh_ws' } : { kind: 'http_fallback' });
         case 'handshake_rejected':
-          scope.cancel(attemptCall);
-          await ws.discardActive(connectionKey, cls.kind);
-          ws.markHttpFallbackCooldown(connectionKey, WS_HANDSHAKE_FALLBACK_COOLDOWN_MS);
-          if (scope.signal.aborted) {
-            return { kind: 'done', outcome: abortedAttempt() };
-          }
-          return { kind: 'http_fallback' };
+          return (await discardAndCheckAbort(true))
+            ? { kind: 'done', outcome: abortedAttempt() }
+            : { kind: 'http_fallback' };
         case 'message_too_large':
           scope.cancel(attemptCall);
           return { kind: 'http_fallback' };
         case 'server_5xx':
         case 'ws_transport_fallback':
-          scope.cancel(attemptCall);
-          await ws.discardActive(connectionKey, cls.kind);
-          if (scope.signal.aborted) {
-            return { kind: 'done', outcome: abortedAttempt() };
-          }
-          return { kind: 'http_fallback' };
+          return (await discardAndCheckAbort())
+            ? { kind: 'done', outcome: abortedAttempt() }
+            : { kind: 'http_fallback' };
         }
       };
 
@@ -846,17 +830,11 @@ export const createManageOpenAIResponsesSessionBranch = <
       const cachedScan = getCachedScan();
       const seed = cachedScan?.seed
         ?? computeUpstreamResponsesPrefixSeed(prefixHasher, scopeKey, model.upstreamModelId);
-      const afterInputState = cachedScan !== null
-        ? advanceUpstreamResponsesPrefixStateMany(
-            prefixHasher,
-            cachedScan.scan.stateAtHashedThrough,
-            payload.input.slice(cachedScan.scan.hashedThroughIndex),
-          )
-        : advanceUpstreamResponsesPrefixStateMany(
-            prefixHasher,
-            createUpstreamResponsesPrefixState(seed),
-            payload.input,
-          );
+      const afterInputState = advanceUpstreamResponsesPrefixStateMany(
+        prefixHasher,
+        cachedScan !== null ? cachedScan.scan.stateAtHashedThrough : createUpstreamResponsesPrefixState(seed),
+        cachedScan !== null ? payload.input.slice(cachedScan.scan.hashedThroughIndex) : payload.input,
+      );
 
       const writeContext: UpstreamSessionPrefixWriteContext = {
         seed,

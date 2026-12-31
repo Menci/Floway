@@ -13,23 +13,11 @@ export interface FilterInboundHeadersStageOptions {
 // Projects `inbound.http.headers` onto initial `outbound.http.headers` through
 // a static allowlist so downstream stages operate solely on outbound headers.
 export const createFilterInboundHeadersStage = (options: FilterInboundHeadersStageOptions) => {
-  const exactNames = new Set<string>();
-  const patterns: RegExp[] = [];
-  for (const entry of options.allow) {
-    if (typeof entry === 'string') {
-      exactNames.add(entry.toLowerCase());
-    } else {
-      patterns.push(entry);
-    }
-  }
-
+  const exactNames = new Set(options.allow.filter((e): e is string => typeof e === 'string').map(s => s.toLowerCase()));
+  const patterns = options.allow.filter((e): e is RegExp => typeof e !== 'string');
   const isAllowed = (name: string): boolean => {
     const lower = name.toLowerCase();
-    if (exactNames.has(lower)) return true;
-    for (const pattern of patterns) {
-      if (pattern.test(lower)) return true;
-    }
-    return false;
+    return exactNames.has(lower) || patterns.some(pattern => pattern.test(lower));
   };
 
   return defineStep({

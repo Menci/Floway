@@ -82,29 +82,14 @@ interface DecodeOpenAIResponsesStageOptions {
   readonly compact?: DecodeOpenAIResponsesCompactFn;
 }
 
-const emptyEventStreamContractError = (
+const contractError = (
   head: HttpResponseHead,
   contentType: string | null,
+  bodySnippet: string,
+  message: string,
 ) =>
   transportError(
-    new UpstreamContractError(
-      `Upstream returned ${head.status} text/event-stream with empty body`,
-      { status: head.status, contentType, bodySnippet: '<empty>', headers: head.headers },
-    ),
-    head,
-  );
-
-const unexpectedNonSseStreamContractError = (
-  op: ProtocolOp,
-  head: HttpResponseHead,
-  snippet: string,
-  contentType: string | null,
-) =>
-  transportError(
-    new UpstreamContractError(
-      `Upstream returned ${head.status} with content-type "${contentType ?? 'unknown'}" instead of text/event-stream for streaming operation "${op}". Body: ${snippet}`,
-      { status: head.status, contentType, bodySnippet: snippet, headers: head.headers },
-    ),
+    new UpstreamContractError(message, { status: head.status, contentType, bodySnippet, headers: head.headers }),
     head,
   );
 
@@ -116,13 +101,7 @@ const discardUnexpectedEventStream = (
   message: string,
 ) => {
   if (body !== null) scope.discard(body);
-  return transportError(
-    new UpstreamContractError(
-      message,
-      { status: head.status, contentType, bodySnippet: '<event-stream>', headers: head.headers },
-    ),
-    head,
-  );
+  return contractError(head, contentType, '<event-stream>', message);
 };
 
 const decodeSseByteStream = <Op extends ProtocolOp>(
@@ -188,17 +167,60 @@ const decodeSseOnlyResponse = async <Op extends ProtocolOp>(
   req: DecodeProtocolContext<Op>['req'],
 ): Promise<ProtocolOperationResult<Op>> => {
   if (isEventStreamMediaType(contentType)) {
-    if (body === null) {
-      return emptyEventStreamContractError(head, contentType);
-    }
-    return operationOk(head, decodeSseByteStream(scope, body, streamDecoder, { req, head }));
+    return body === null
+      ? contractError(head, contentType, '<empty>', `Upstream returned ${head.status} text/event-stream with empty body`)
+      : operationOk(head, decodeSseByteStream(scope, body, streamDecoder, { req, head }));
   }
 
   const snippet = await readBoundedHttpResponseSnippet(scope, body);
-  if (!snippet.ok) {
-    return err(operationErrorFromTransportFailure(snippet.error, head));
+  return snippet.ok
+    ? contractError(
+        head,
+        contentType,
+        snippet.value,
+        `Upstream returned ${head.status} with content-type "${contentType ?? 'unknown'}" instead of text/event-stream for streaming operation "${op}". Body: ${snippet.value}`,
+      )
+    : err(operationErrorFromTransportFailure(snippet.error, head));
+};
+
+const decode2xxResponseBody = async <Op extends Exclude<ProtocolOp, 'openaiResponses'>>(
+  op: Op,
+  scope: Scope,
+  head: HttpResponseHead,
+  body: Stream<Uint8Array, HttpTransportFailure> | null,
+  contentType: string | null,
+  req: DecodeProtocolContext<Op>['req'],
+  streamDecoder: DecodeProtocolStreamFn<Op> | undefined,
+  rawStreamDecoder: DecodeProtocolRawStreamFn<Op> | undefined,
+  scalarDecoder: DecodeProtocolScalarFn<Op> | undefined,
+): Promise<ProtocolOperationResult<Op>> => {
+  if (streamDecoder !== undefined && rawStreamDecoder === undefined && scalarDecoder === undefined) {
+    return await decodeSseOnlyResponse(op, scope, head, body, contentType, streamDecoder, req);
   }
-  return unexpectedNonSseStreamContractError(op, head, snippet.value, contentType);
+  if (isEventStreamMediaType(contentType)) {
+    if (streamDecoder === undefined) {
+      return discardUnexpectedEventStream(
+        scope,
+        head,
+        body,
+        contentType,
+        `Upstream returned ${head.status} text/event-stream for non-SSE operation "${op}"`,
+      );
+    }
+    return body === null
+      ? contractError(head, contentType, '<empty>', `Upstream returned ${head.status} text/event-stream with empty body`)
+      : operationOk(head, decodeSseByteStream(scope, body, streamDecoder, { req, head }));
+  }
+  if (rawStreamDecoder !== undefined) {
+    const decoded = await rawStreamDecoder({ scope, req, head, body });
+    return decoded.ok ? operationOk(head, decoded.value) : decoded;
+  }
+  const buffered = await readBufferedHttpResponseBody(scope, head, body);
+  if (!buffered.ok) {
+    return err(operationErrorFromTransportFailure(buffered.error, head));
+  }
+  const decoded = scalarDecoder!(buffered.value, { req, head });
+  return decoded.ok ? operationOk(head, decoded.value as ProtocolResponse<Op>) : decoded;
 };
 
 export const createDecodeProtocolResponseStage = <Op extends Exclude<ProtocolOp, 'openaiResponses'>>(
@@ -236,76 +258,19 @@ export const createDecodeProtocolResponseStage = <Op extends Exclude<ProtocolOp,
       if (!unwrapped.ok) {
         return { ...rest, response: unwrapped.response };
       }
-
-      const { head, body, contentType } = unwrapped;
-
-      if (streamDecoder !== undefined && rawStreamDecoder === undefined && scalarDecoder === undefined) {
-        return {
-          ...rest,
-          response: await decodeSseOnlyResponse(op, scope, head, body, contentType, streamDecoder, req),
-        };
-      }
-
-      if (isEventStreamMediaType(contentType)) {
-        if (streamDecoder === undefined) {
-          return {
-            ...rest,
-            response: discardUnexpectedEventStream(
-              scope,
-              head,
-              body,
-              contentType,
-              `Upstream returned ${head.status} text/event-stream for non-SSE operation "${op}"`,
-            ),
-          };
-        }
-
-        if (body === null) {
-          return {
-            ...rest,
-            response: emptyEventStreamContractError(head, contentType),
-          };
-        }
-
-        return {
-          ...rest,
-          response: operationOk(head, decodeSseByteStream(scope, body, streamDecoder, { req, head })),
-        };
-      }
-
-      if (rawStreamDecoder !== undefined) {
-        const decoded = await rawStreamDecoder({ scope, req, head, body });
-        if (!decoded.ok) {
-          return {
-            ...rest,
-            response: decoded,
-          };
-        }
-        return {
-          ...rest,
-          response: operationOk(head, decoded.value),
-        };
-      }
-
-      const buffered = await readBufferedHttpResponseBody(scope, head, body);
-      if (!buffered.ok) {
-        return {
-          ...rest,
-          response: err(operationErrorFromTransportFailure(buffered.error, head)),
-        };
-      }
-
-      const decoded = scalarDecoder!(buffered.value, { req, head });
-      if (!decoded.ok) {
-        return {
-          ...rest,
-          response: decoded,
-        };
-      }
-
       return {
         ...rest,
-        response: operationOk(head, decoded.value as ProtocolResponse<Op>),
+        response: await decode2xxResponseBody(
+          op,
+          scope,
+          unwrapped.head,
+          unwrapped.body,
+          unwrapped.contentType,
+          req,
+          streamDecoder,
+          rawStreamDecoder,
+          scalarDecoder,
+        ),
       };
     },
   });
@@ -391,10 +356,7 @@ export const createDecodeOpenAIResponsesStage = (
             })
           : decodeDefaultCompactionResult(buffered.value, head);
         if (!decoded.ok) {
-          return {
-            ...rest,
-            response: decoded,
-          };
+          return { ...rest, response: decoded };
         }
 
         const compaction = decoded.value;
@@ -405,10 +367,7 @@ export const createDecodeOpenAIResponsesStage = (
               yield ok(frame.event);
             }
           })());
-        return {
-          ...rest,
-          response: operationOk(head, stream),
-        };
+        return { ...rest, response: operationOk(head, stream) };
       }
 
       return {

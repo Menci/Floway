@@ -47,10 +47,39 @@ const randomBoundary = (): string => {
   return encodeHex(random);
 };
 
-const openLazyMultipartStream = (
+const cancelStreamQuietly = async (
+  target: ReadableStream<Uint8Array> | ReadableStreamDefaultReader<Uint8Array> | null,
+  reason?: unknown,
+): Promise<void> => {
+  if (target === null) return;
+  try {
+    await target.cancel(reason);
+  } catch {
+    // Underlying stream already closed or errored.
+  }
+};
+
+const openMultipartStream = (
   segments: readonly BodySegment[],
-  fileStore: LazyTextBlobStore,
+  fileStore?: LazyTextBlobStore,
 ): ReadableStream<Uint8Array> => {
+  if (fileStore === undefined) {
+    let index = 0;
+    return new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (index >= segments.length) {
+          controller.close();
+          return;
+        }
+        const segment = segments[index++]!;
+        if (segment.kind !== 'bytes') {
+          throw new Error('Unexpected lazy segment in eager multipart body');
+        }
+        controller.enqueue(segment.bytes);
+      },
+    });
+  }
+
   let activeReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
   let cancelled = false;
   let cancelReason: unknown;
@@ -59,13 +88,8 @@ const openLazyMultipartStream = (
     const reader = activeReader;
     if (reader === null) return;
     activeReader = null;
-    try {
-      await reader.cancel(reason);
-    } catch {
-      // Underlying blob stream already closed or errored.
-    } finally {
-      reader.releaseLock();
-    }
+    await cancelStreamQuietly(reader, reason);
+    reader.releaseLock();
   };
 
   const streamRawBlob = async function* (
@@ -82,13 +106,7 @@ const openLazyMultipartStream = (
       );
     }
     if (cancelled) {
-      if (stream !== null) {
-        try {
-          await stream.cancel(cancelReason);
-        } catch {
-          // Ignore cancel error on an already-closed stream.
-        }
-      }
+      await cancelStreamQuietly(stream, cancelReason);
       return;
     }
     if (stream === null) {
@@ -142,11 +160,7 @@ const openLazyMultipartStream = (
       if (activeReader === reader) {
         activeReader = null;
         if (!finished) {
-          try {
-            await reader.cancel(cancelReason);
-          } catch {
-            // Ignore cancel error when stream already closed or errored.
-          }
+          await cancelStreamQuietly(reader, cancelReason);
         }
         reader.releaseLock();
       }
@@ -168,27 +182,17 @@ const openLazyMultipartStream = (
       }
       let offset = 0;
       while (offset < text.length) {
-        const remaining = text.length - offset;
-        const take = Math.min(remaining, BASE64_DECODE_STEP_CHARS - carry.length);
-        const piece = offset === 0 && take === text.length ? text : text.slice(offset, offset + take);
+        const take = Math.min(text.length - offset, BASE64_DECODE_STEP_CHARS - carry.length);
+        const combined = carry + (offset === 0 && take === text.length ? text : text.slice(offset, offset + take));
         offset += take;
 
-        const combinedLen = carry.length + piece.length;
-        if (combinedLen < 4) {
-          carry += piece;
+        if (combined.length < 4) {
+          carry = combined;
           continue;
         }
-        const rem = combinedLen % 4;
-        const processableLen = combinedLen - rem;
-        let slice: string;
-        if (carry.length === 0) {
-          slice = rem === 0 ? piece : piece.slice(0, piece.length - rem);
-          carry = rem === 0 ? '' : piece.slice(piece.length - rem);
-        } else {
-          const takeFromPiece = processableLen - carry.length;
-          slice = carry + piece.slice(0, takeFromPiece);
-          carry = piece.slice(takeFromPiece);
-        }
+        const alignedLen = combined.length - (combined.length % 4);
+        const slice = alignedLen === combined.length ? combined : combined.slice(0, alignedLen);
+        carry = alignedLen === combined.length ? '' : combined.slice(alignedLen);
 
         if (slice.endsWith('=')) {
           if (carry.length > 0 || offset < text.length) {
@@ -222,28 +226,22 @@ const openLazyMultipartStream = (
       if (blob.encoding === 'utf8') {
         // Preserve leading U+FEFF so a UTF-8 BOM is rejected by canonical Base64 validation.
         const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-        for await (const rawChunk of streamRawBlob(blob)) {
-          let text: string;
+        const decodeUtf8 = (raw?: Uint8Array, stream = false): string => {
           try {
-            text = decoder.decode(rawChunk, { stream: true });
+            return raw === undefined ? decoder.decode() : decoder.decode(raw, { stream });
           } catch (cause) {
             throw new HttpBodySourceError(
-              `External lazy-text blob contains invalid UTF-8: ${blob.fileKey}`,
+              `External lazy-text blob contains invalid UTF-8${raw === undefined ? ' at EOF' : ''}: ${blob.fileKey}`,
               { cause },
             );
           }
+        };
+        for await (const rawChunk of streamRawBlob(blob)) {
+          const text = decodeUtf8(rawChunk, true);
           if (text.length > 0) yield* decodeTextChunk(text);
         }
         if (cancelled) return;
-        let trailing: string;
-        try {
-          trailing = decoder.decode();
-        } catch (cause) {
-          throw new HttpBodySourceError(
-            `External lazy-text blob contains invalid UTF-8 at EOF: ${blob.fileKey}`,
-            { cause },
-          );
-        }
+        const trailing = decodeUtf8();
         if (trailing.length > 0) yield* decodeTextChunk(trailing);
         continue;
       }
@@ -252,29 +250,30 @@ const openLazyMultipartStream = (
       // multiples so padding is emitted only at the blob's final bytes.
       let binaryCarry = new Uint8Array(0);
       let encodedChars = 0;
+      const emitEncoded = (bytes: Uint8Array): Generator<Uint8Array> => {
+        const b64 = encodeBase64(bytes);
+        encodedChars += b64.length;
+        return decodeTextChunk(b64);
+      };
       for await (const rawChunk of streamRawBlob(blob)) {
-        let combined: Uint8Array;
-        if (binaryCarry.byteLength === 0) {
-          combined = rawChunk;
-        } else {
-          combined = new Uint8Array(binaryCarry.byteLength + rawChunk.byteLength);
-          combined.set(binaryCarry, 0);
-          combined.set(rawChunk, binaryCarry.byteLength);
-        }
+        const combined = binaryCarry.byteLength === 0
+          ? rawChunk
+          : (() => {
+              const out = new Uint8Array(binaryCarry.byteLength + rawChunk.byteLength);
+              out.set(binaryCarry, 0);
+              out.set(rawChunk, binaryCarry.byteLength);
+              return out;
+            })();
         const rem = combined.byteLength % 3;
         const alignedLen = combined.byteLength - rem;
         if (alignedLen > 0) {
-          const b64 = encodeBase64(combined.subarray(0, alignedLen));
-          encodedChars += b64.length;
-          yield* decodeTextChunk(b64);
+          yield* emitEncoded(combined.subarray(0, alignedLen));
         }
         binaryCarry = rem === 0 ? new Uint8Array(0) : combined.slice(alignedLen);
       }
       if (cancelled) return;
       if (binaryCarry.byteLength > 0) {
-        const b64 = encodeBase64(binaryCarry);
-        encodedChars += b64.length;
-        yield* decodeTextChunk(b64);
+        yield* emitEncoded(binaryCarry);
       }
       if (encodedChars !== blob.textByteLength) {
         throw new HttpBodySourceError(
@@ -346,25 +345,37 @@ export const encodeMultipartBody = (
   entries: readonly HttpMultipartPart[],
   fileStore?: LazyTextBlobStore,
 ): { readonly body: ReplayableBody; readonly contentType: string } => {
-  const encodedParts: { readonly header: Uint8Array; readonly payload: BodySegment }[] = [];
+  const boundary = randomBoundary();
+  const openingDelimiter = textEncoder.encode(`--${boundary}\r\n`);
+  const closingDelimiter = textEncoder.encode(`--${boundary}--\r\n`);
+  const segments: BodySegment[] = [];
+  let contentLength = 0;
   let lazyFileStore: LazyTextBlobStore | undefined;
+
+  const pushSegment = (segment: BodySegment, length: number): void => {
+    segments.push(segment);
+    contentLength += length;
+    if (!Number.isSafeInteger(contentLength)) {
+      throw new RangeError('Multipart body exceeds safe content length');
+    }
+  };
+  const pushBytes = (bytes: Uint8Array): void => pushSegment({ kind: 'bytes', bytes }, bytes.byteLength);
 
   for (const entry of entries) {
     const escapedName = escapeQuotedParameter(entry.name);
+    pushBytes(openingDelimiter);
     if (typeof entry.value === 'string') {
-      const header = textEncoder.encode(
-        `Content-Disposition: form-data; name="${escapedName}"\r\n\r\n`,
-      );
+      pushBytes(textEncoder.encode(`Content-Disposition: form-data; name="${escapedName}"\r\n\r\n`));
       const payload = textEncoder.encode(entry.value);
-      encodedParts.push({ header, payload: { kind: 'bytes', bytes: payload } });
+      if (payload.byteLength > 0) pushBytes(payload);
     } else {
       const escapedFilename = escapeQuotedParameter(entry.value.name);
       const mediaType = validateMediaType(entry.value.mediaType);
-      const header = textEncoder.encode(
+      pushBytes(textEncoder.encode(
         `Content-Disposition: form-data; name="${escapedName}"; filename="${escapedFilename}"\r\nContent-Type: ${mediaType}\r\n\r\n`,
-      );
+      ));
       if (!isLazyUploadedFile(entry.value)) {
-        encodedParts.push({ header, payload: { kind: 'bytes', bytes: entry.value.bytes } });
+        if (entry.value.bytes.byteLength > 0) pushBytes(entry.value.bytes);
       } else {
         if (fileStore === undefined) {
           throw new Error('Cannot serialize lazy multipart file part without a fileStore');
@@ -381,84 +392,24 @@ export const encodeMultipartBody = (
               `Lazy multipart file byteLength mismatch for ${only.blob.fileKey}: expected ${only.blob.rawByteLength}, got ${entry.value.byteLength}`,
             );
           }
-          encodedParts.push({ header, payload: { kind: 'direct-binary-blob', blob: only.blob } });
+          pushSegment({ kind: 'direct-binary-blob', blob: only.blob }, only.blob.rawByteLength);
         } else {
-          encodedParts.push({
-            header,
-            payload: {
-              kind: 'lazy-base64',
-              lazy: entry.value.lazyBase64,
-              byteLength: entry.value.byteLength,
-            },
-          });
+          pushSegment(
+            { kind: 'lazy-base64', lazy: entry.value.lazyBase64, byteLength: entry.value.byteLength },
+            entry.value.byteLength,
+          );
         }
       }
     }
+    pushBytes(CRLF);
   }
-
-  const boundary = randomBoundary();
-  const openingDelimiter = textEncoder.encode(`--${boundary}\r\n`);
-  const closingDelimiter = textEncoder.encode(`--${boundary}--\r\n`);
-
-  const segments: BodySegment[] = [];
-  for (const part of encodedParts) {
-    segments.push(
-      { kind: 'bytes', bytes: openingDelimiter },
-      { kind: 'bytes', bytes: part.header },
-    );
-    if (part.payload.kind !== 'bytes' || part.payload.bytes.byteLength > 0) {
-      segments.push(part.payload);
-    }
-    segments.push({ kind: 'bytes', bytes: CRLF });
-  }
-  segments.push({ kind: 'bytes', bytes: closingDelimiter });
-
-  let contentLength = 0;
-  for (const segment of segments) {
-    const segmentLength = segment.kind === 'bytes'
-      ? segment.bytes.byteLength
-      : segment.kind === 'direct-binary-blob'
-        ? segment.blob.rawByteLength
-        : segment.byteLength;
-    contentLength += segmentLength;
-    if (!Number.isSafeInteger(contentLength)) {
-      throw new RangeError('Multipart body exceeds safe content length');
-    }
-  }
-
-  let open: ReplayableBody['open'];
-  if (lazyFileStore !== undefined) {
-    const store = lazyFileStore;
-    open = () => openLazyMultipartStream(segments, store);
-  } else {
-    const eagerChunks = segments.map(segment => {
-      if (segment.kind !== 'bytes') {
-        throw new Error('Unexpected lazy segment in eager multipart body');
-      }
-      return segment.bytes;
-    });
-    open = () => {
-      let index = 0;
-      return new ReadableStream<Uint8Array>({
-        pull(controller) {
-          if (index >= eagerChunks.length) {
-            controller.close();
-            return;
-          }
-          controller.enqueue(eagerChunks[index]!);
-          index += 1;
-        },
-      });
-    };
-  }
-
-  const body: ReplayableBody = {
-    contentLength,
-    open,
-  };
+  pushBytes(closingDelimiter);
 
   return {
-    body,
+    body: {
+      contentLength,
+      open: () => openMultipartStream(segments, lazyFileStore),
+    },
     contentType: `multipart/form-data; boundary=${boundary}`,
   };
 };
