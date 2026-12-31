@@ -12,6 +12,7 @@ import {
   withRegisteredKey,
   type UpstreamWebRegistration,
 } from '@floway-dev/upstream-web';
+import { cloneUpstreamRecord } from '@floway-dev/upstream-web/vendor';
 import { parsedRetention, type RetentionValue } from '@floway-dev/web-ui';
 
 export const customWebMeta = {
@@ -33,13 +34,7 @@ export const customWebMeta = {
     : CUSTOM_DEFAULT_OPTIONS,
   manualOverridesShadowAuto: config => config.modelsFetch.enabled,
   preloadEditor: ({ signal }) => preloadCustomMetadataProviders(signal),
-  cloneForCopy: (source, base) => ({
-    ...base,
-    kind: 'custom',
-    config: structuredClone(source.config),
-    manual_models: structuredClone(source.manual_models),
-    state: null,
-  }),
+  cloneForCopy: cloneUpstreamRecord,
   prepareFormConfig: record => ({
     ...withApiKeyField(record.config),
     clientProfile: record.config.clientProfile ?? null,

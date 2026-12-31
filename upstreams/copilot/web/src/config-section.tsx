@@ -1,6 +1,6 @@
 import { PlugConnectedRegular } from '@fluentui/react-icons';
 import { useEffect, useRef, useState } from 'react';
-import { Controller, useFormContext, useWatch } from 'react-hook-form';
+import { useWatch } from 'react-hook-form';
 
 import { copilotApi, type CopilotRecord, type DeviceFlowStart } from './quota';
 import { CopilotQuotaCard } from './quota-card';
@@ -11,15 +11,14 @@ import {
   type UpstreamConfigSectionProps,
   type UpstreamEditorValues,
 } from '@floway-dev/upstream-web';
+import { ConfigTextField } from '@floway-dev/upstream-web/vendor';
 import { callApi } from '@floway-dev/web-lib';
-import { Input, OutcomeMessageBar, infoLabelSlot } from '@floway-dev/web-ui';
-import { Button, Field, Link, Spinner, Text } from '@floway-dev/web-winui';
+import { OutcomeMessageBar } from '@floway-dev/web-ui';
+import { Button, Link, Spinner, Text } from '@floway-dev/web-winui';
 
 // OAuth 2.0 device flow slow_down increases the current polling interval by five seconds.
 // https://www.rfc-editor.org/rfc/rfc8628#section-3.5
 const DEVICE_FLOW_SLOW_DOWN_SECONDS = 5;
-
-type CopilotFormValues = UpstreamEditorValues<CopilotRecord['config'], CopilotRecord['state']>;
 
 function AccountSummary({ subtitle, title }: {
   subtitle: string;
@@ -42,7 +41,6 @@ export function CopilotConfig({
   record,
 }: UpstreamConfigSectionProps<CopilotRecord>) {
   const { t } = useTranslation();
-  const { control } = useFormContext<CopilotFormValues>();
   const values = useWatch<UpstreamEditorValues>() as UpstreamEditorValues;
   const config = values.config as CopilotRecord['config'];
   const githubHostEmpty = config.githubHost.trim() === '';
@@ -106,22 +104,13 @@ export function CopilotConfig({
   };
 
   return <div className="grid gap-3">
-    <Field label={{ children: infoLabelSlot(t('upstreamVendors.copilot.editor.githubHost'), t('upstreamVendors.copilot.editor.githubHostHint')) }}>
-      <Controller
-        control={control}
-        name="config.githubHost"
-        render={({ field }) => <Input
-          className="font-mono"
-          name={field.name}
-          onBlur={field.onBlur}
-          onChange={(_, data) => field.onChange(data.value)}
-          readOnly={readOnly || busy || flow !== null || Boolean(config.user.login)}
-          ref={field.ref}
-          required
-          value={field.value}
-        />}
-      />
-    </Field>
+    <ConfigTextField
+      info={t('upstreamVendors.copilot.editor.githubHostHint')}
+      label={t('upstreamVendors.copilot.editor.githubHost')}
+      name="config.githubHost"
+      readOnly={readOnly || busy || flow !== null || Boolean(config.user.login)}
+      required
+    />
     {config.user.login
       ? <>
           <AccountSummary title={config.user.name ?? config.user.login} subtitle={`${config.githubHost}/${config.user.login}`} />

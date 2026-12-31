@@ -15,6 +15,7 @@ import * as pluginContracts from '@floway-dev/plugin-contracts';
 import * as pricing from '@floway-dev/pricing';
 import * as upstreamShared from '@floway-dev/upstream-shared';
 import * as upstreamWeb from '@floway-dev/upstream-web';
+import * as upstreamVendor from '@floway-dev/upstream-web/vendor';
 import * as webI18n from '@floway-dev/web-i18n';
 import * as webLib from '@floway-dev/web-lib';
 import * as webUi from '@floway-dev/web-ui';
@@ -26,6 +27,7 @@ const HOST_WEB_MODULES = freezeHostModules<HostWebModuleSpecifier>({
   '@floway-dev/pricing': pricing,
   '@floway-dev/upstream-shared': upstreamShared,
   '@floway-dev/upstream-web': upstreamWeb,
+  '@floway-dev/upstream-web/vendor': upstreamVendor,
   '@floway-dev/web-i18n': webI18n,
   '@floway-dev/web-lib': webLib,
   '@floway-dev/web-ui': webUi,

@@ -1,10 +1,7 @@
 import azureIconUrl from './assets/azure-color.svg?no-inline';
 import type { AzureDashboardUpstreamRecord } from '@floway-dev/upstream-azure-control-plane';
-import {
-  trimApiKeyConfig,
-  withApiKeyField,
-  type UpstreamWebRegistration,
-} from '@floway-dev/upstream-web';
+import { trimApiKeyConfig, withApiKeyField, type UpstreamWebRegistration } from '@floway-dev/upstream-web';
+import { cloneUpstreamRecord } from '@floway-dev/upstream-web/vendor';
 
 export const azureWebMeta = {
   kind: 'azure',
@@ -18,13 +15,7 @@ export const azureWebMeta = {
     placeholderKey: 'upstreamVendors.azure.modelsEditor.deploymentPlaceholder',
   },
   formatSummary: record => record.config.endpoint,
-  cloneForCopy: (source, base) => ({
-    ...base,
-    kind: 'azure',
-    config: structuredClone(source.config),
-    manual_models: structuredClone(source.manual_models),
-    state: null,
-  }),
+  cloneForCopy: cloneUpstreamRecord,
   prepareFormConfig: record => withApiKeyField(record.config),
   normalizeSubmitConfig: trimApiKeyConfig,
 } as const satisfies Omit<

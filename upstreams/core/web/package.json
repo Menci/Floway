@@ -20,6 +20,10 @@
     "./testing": {
       "import": "./__tests__/testing.tsx",
       "types": "./__tests__/testing.tsx"
+    },
+    "./vendor": {
+      "import": "./src/vendor.ts",
+      "types": "./src/vendor.ts"
     }
   },
   "scripts": {

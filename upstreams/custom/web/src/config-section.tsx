@@ -19,11 +19,11 @@ import {
   type UpstreamConfigSectionProps,
   type UpstreamEditorValues,
 } from '@floway-dev/upstream-web';
+import { ConfigTextField, InlineCodeText } from '@floway-dev/upstream-web/vendor';
 import {
   CHECKBOX_LIST_CLASS,
   Dropdown,
   infoLabelSlot,
-  Input,
   RetentionDurationControl,
   Switch,
   SwitchSetting,
@@ -57,16 +57,6 @@ type CustomEditorConfig = Omit<CustomDashboardUpstreamRecord['config'], 'openaiR
 
 type CustomFormValues = UpstreamEditorValues<CustomEditorConfig, CustomDashboardUpstreamRecord['state']>;
 
-function InlineCodeText({ children }: { children: string }) {
-  return (
-    <>
-      {children.split(/`([^`]+)`/g).map((part, index) => (
-        index % 2 === 1 ? <code key={index}>{part}</code> : part
-      ))}
-    </>
-  );
-}
-
 export function CustomConfig({ readOnly }: UpstreamConfigSectionProps<CustomDashboardUpstreamRecord>) {
   const { t } = useTranslation();
   const { control } = useFormContext<CustomFormValues>();
@@ -83,24 +73,12 @@ export function CustomConfig({ readOnly }: UpstreamConfigSectionProps<CustomDash
   const endpoints = useWatch({ control, name: 'config.endpoints' });
   return (
     <div className="grid gap-4">
-      <Field label={t('upstreamWeb.editor.fields.baseUrl')}>
-        <Controller
-          control={control}
-          name="config.baseUrl"
-          render={({ field }) => (
-            <Input
-              className="font-mono"
-              name={field.name}
-              onBlur={field.onBlur}
-              onChange={(_, data) => field.onChange(data.value)}
-              placeholder="https://api.openai.com"
-              readOnly={readOnly}
-              ref={field.ref}
-              value={field.value}
-            />
-          )}
-        />
-      </Field>
+      <ConfigTextField
+        label={t('upstreamWeb.editor.fields.baseUrl')}
+        name="config.baseUrl"
+        placeholder="https://api.openai.com"
+        readOnly={readOnly}
+      />
       <ApiKeySecretField readOnly={readOnly} />
       <Field label={t('upstreamVendors.custom.editor.fields.clientProfile')}>
         <Controller control={control} name="config.clientProfile" render={({ field }) => (
@@ -123,44 +101,47 @@ export function CustomConfig({ readOnly }: UpstreamConfigSectionProps<CustomDash
         />
       )} />
       {fetchesCatalog && (
-        <Field label={{
-          className: '!w-full !max-w-full',
-          children: <span className="flex w-full min-w-0 items-center justify-between gap-3">
-            <span className="floway-control-label truncate">{t('upstreamVendors.custom.editor.fields.catalogPath')}</span>
-            <Controller control={control} name="config.modelsFetch.authStyle" render={({ field }) => (
-              <Menu
-                // The trigger sits at the right edge of the field's label row,
-                // so the menu opens from that edge rather than the left one.
-                positioning={{ position: 'below', align: 'end' }}
-                checkedValues={{ authStyle: [field.value] }}
-                onCheckedValueChange={(_, data) => {
-                  if (!readOnly && data.checkedItems[0] !== undefined) field.onChange(data.checkedItems[0]);
-                }}
-              >
-                <MenuTrigger disableButtonEnhancement>
-                  <button
-                    aria-label={t('upstreamVendors.custom.editor.fields.fetchModelsAuthStyle')}
-                    className="winui-focus-rect floway-control-label inline-flex flex-none items-center gap-1.5 border-0 bg-transparent p-0 text-fui-fg1"
-                    disabled={readOnly}
-                    type="button"
+        <ConfigTextField
+          label={{
+            className: '!w-full !max-w-full',
+            children: (
+              <span className="flex w-full min-w-0 items-center justify-between gap-3">
+                <span className="floway-control-label truncate">{t('upstreamVendors.custom.editor.fields.catalogPath')}</span>
+                <Controller control={control} name="config.modelsFetch.authStyle" render={({ field }) => (
+                  <Menu
+                    positioning={{ position: 'below', align: 'end' }}
+                    checkedValues={{ authStyle: [field.value] }}
+                    onCheckedValueChange={(_, data) => {
+                      if (!readOnly && data.checkedItems[0] !== undefined) field.onChange(data.checkedItems[0]);
+                    }}
                   >
-                    <span>{modelsFetchAuthStyleLabel(field.value)}</span>
-                    <ChevronDown12Regular aria-hidden className="block flex-none" />
-                  </button>
-                </MenuTrigger>
-                <MenuPopover>
-                  <MenuList>
-                    <MenuItemRadio name="authStyle" value="bearer">{t('upstreamVendors.custom.editor.auth.bearer')}</MenuItemRadio>
-                    <MenuItemRadio name="authStyle" value="x-api-key">x-api-key</MenuItemRadio>
-                    <MenuItemRadio name="authStyle" value="x-goog-api-key">x-goog-api-key</MenuItemRadio>
-                  </MenuList>
-                </MenuPopover>
-              </Menu>
-            )} />
-          </span>,
-        }}>
-          <Controller control={control} name="config.modelsFetch.endpoint" render={({ field }) => <Input className="font-mono" name={field.name} onBlur={field.onBlur} onChange={(_, data) => field.onChange(data.value)} placeholder={defaultCustomModelsFetchEndpoint(modelsFetchAuthStyle)} readOnly={readOnly} ref={field.ref} value={field.value ?? ''} />} />
-        </Field>
+                    <MenuTrigger disableButtonEnhancement>
+                      <button
+                        aria-label={t('upstreamVendors.custom.editor.fields.fetchModelsAuthStyle')}
+                        className="winui-focus-rect floway-control-label inline-flex flex-none items-center gap-1.5 border-0 bg-transparent p-0 text-fui-fg1"
+                        disabled={readOnly}
+                        type="button"
+                      >
+                        <span>{modelsFetchAuthStyleLabel(field.value)}</span>
+                        <ChevronDown12Regular aria-hidden className="block flex-none" />
+                      </button>
+                    </MenuTrigger>
+                    <MenuPopover>
+                      <MenuList>
+                        <MenuItemRadio name="authStyle" value="bearer">{t('upstreamVendors.custom.editor.auth.bearer')}</MenuItemRadio>
+                        <MenuItemRadio name="authStyle" value="x-api-key">x-api-key</MenuItemRadio>
+                        <MenuItemRadio name="authStyle" value="x-goog-api-key">x-goog-api-key</MenuItemRadio>
+                      </MenuList>
+                    </MenuPopover>
+                  </Menu>
+                )} />
+              </span>
+            ),
+          }}
+          name="config.modelsFetch.endpoint"
+          placeholder={defaultCustomModelsFetchEndpoint(modelsFetchAuthStyle)}
+          readOnly={readOnly}
+        />
       )}
       <CustomMetadataProvidersField readOnly={readOnly} />
       <Controller
@@ -243,7 +224,6 @@ function EndpointPicker({ readOnly }: { readOnly: boolean }) {
 
 export function CustomApiPaths({ readOnly }: { readOnly: boolean }) {
   const { t } = useTranslation();
-  const { control } = useFormContext<CustomFormValues>();
   return (
     <div className="grid gap-4">
       <EndpointPicker readOnly={readOnly} />
@@ -254,33 +234,20 @@ export function CustomApiPaths({ readOnly }: { readOnly: boolean }) {
       >
         <div className={`${TWO_COLUMN_FORM_CLASS} gap-3`}>
           {PATH_OVERRIDE_OPTIONS.map(({ label, path, defaultPath }) => (
-            <Controller
-              control={control}
+            <ConfigTextField
+              fieldClassName="min-w-0"
+              inputClassName="!w-full font-mono"
               key={path}
+              label={{
+                children: (
+                  <TruncationTooltip content={label} relationship="label">
+                    {ref => <span className="block truncate" ref={ref}>{label}</span>}
+                  </TruncationTooltip>
+                ),
+              }}
               name={`config.pathOverrides.${path}`}
-              render={({ field }) => (
-                <Field
-                  className="min-w-0"
-                  label={{
-                    children: (
-                      <TruncationTooltip content={label} relationship="label">
-                        {ref => <span className="block truncate" ref={ref}>{label}</span>}
-                      </TruncationTooltip>
-                    ),
-                  }}
-                >
-                  <Input
-                    className="!w-full font-mono"
-                    name={field.name}
-                    onBlur={field.onBlur}
-                    onChange={(_, data) => field.onChange(data.value)}
-                    placeholder={defaultPath}
-                    readOnly={readOnly}
-                    ref={field.ref}
-                    value={field.value ?? ''}
-                  />
-                </Field>
-              )}
+              placeholder={defaultPath}
+              readOnly={readOnly}
             />
           ))}
         </div>

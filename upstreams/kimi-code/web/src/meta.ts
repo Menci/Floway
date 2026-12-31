@@ -2,14 +2,12 @@ import { kimiCodeAccount, kimiCodeAccountName, kimiCodePlanLabel, readKimiCodeWi
 import kimiIconUrl from './assets/kimi.svg?no-inline';
 import { KIMI_CODE_WINDOW_SECONDS, readKimiCodeUsage, resolveUpstreamMetricDisplays } from '@floway-dev/upstream-kimi-code-shared';
 import {
-  meterDetail,
-  shownPercent,
   trimApiKeyConfig,
   windowLengthLabel,
   withApiKeyField,
   type UpstreamWebRegistration,
 } from '@floway-dev/upstream-web';
-import { adaptiveTimeParts } from '@floway-dev/web-lib';
+import { meterSignal, resetUntilLabel } from '@floway-dev/upstream-web/vendor';
 
 const KIMI_CODE_METRIC_LABEL_KEYS = [
   'monitoring.upstreams.series.monthlyRemaining',
@@ -31,26 +29,20 @@ export const kimiCodeWebMeta = {
     return account ? kimiCodeAccountName(account) : t(`upstreamVendors.kimi-code.editor.regions.${record.config.region}`);
   },
   formatPlanLabel: kimiCodePlanLabel,
-  buildSignals: (record, { locale, now, quotaDisplay, t }) => {
+  buildSignals: (record, ctx) => {
     const observation = record.state?.usageProbe?.observation ?? null;
     if (observation === null) return [];
-    return readKimiCodeWindows(readKimiCodeUsage(observation.data)).map(window => {
-      // The monthly window reports a reset time but not its duration, so display
-      // its reset timing without inventing a length.
-      const label = window.id === 'monthly'
-        ? (() => {
-            const parts = adaptiveTimeParts(window.resetsAt, locale, { now, direction: 'any' });
-            return parts.isRelative ? parts.text : t('upstreamWeb.signals.until', { date: parts.text });
-          })()
-        : windowLengthLabel(KIMI_CODE_WINDOW_SECONDS[window.id] / 60, locale);
-      return {
+    return readKimiCodeWindows(readKimiCodeUsage(observation.data)).map(window =>
+      meterSignal(ctx, {
         key: window.id,
         percent: window.percent,
-        value: shownPercent(t, window.percent, quotaDisplay),
-        label,
-        detail: meterDetail(t, label, window.percent, quotaDisplay, window.resetsAt, observation.fetchedAt, locale),
-      };
-    });
+        // Monthly observations only report their reset time, not the length of the window.
+        label: window.id === 'monthly'
+          ? resetUntilLabel(window.resetsAt, ctx)
+          : windowLengthLabel(KIMI_CODE_WINDOW_SECONDS[window.id] / 60, ctx.locale),
+        resetAt: window.resetsAt,
+        observedAt: observation.fetchedAt,
+      }));
   },
   cloneForCopy: (source, base) => ({
     ...base,

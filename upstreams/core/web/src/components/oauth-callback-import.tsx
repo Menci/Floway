@@ -1,5 +1,5 @@
 import { CheckmarkCircleRegular } from '@fluentui/react-icons';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 
 import { clearPkce, generatePkce, parseCallbackPaste, recallPkce, stashPkce } from '../lib/pkce';
 import { useTranslation } from '../translation';
@@ -29,44 +29,55 @@ export function OAuthCallbackImport({
   exchangeCallback,
   onImported,
 }: OAuthCallbackImportProps) {
+  const identity = JSON.stringify([kind, flowKind, prepareKey]);
+  return <CallbackForm
+    key={identity}
+    kind={kind}
+    flowKind={flowKind}
+    hasAccount={hasAccount}
+    {...(hint === undefined ? {} : { hint })}
+    requestAuthorizeUrl={requestAuthorizeUrl}
+    exchangeCallback={exchangeCallback}
+    onImported={onImported}
+  />;
+}
+
+function CallbackForm({
+  kind,
+  flowKind,
+  hasAccount,
+  hint,
+  requestAuthorizeUrl,
+  exchangeCallback,
+  onImported,
+}: OAuthCallbackImportProps) {
   const { t } = useTranslation();
   const { copy, outcomeFor } = useCopyToClipboard();
   const copyLabel = useCopyLabel();
   const [callback, setCallback] = useState('');
-  const [authorizeUrl, setAuthorizeUrl] = useState<string | null>(null);
+  const [prepared, setPrepared] = useState<ApiResult<{ authorize_url: string }> | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const request = useEffectEvent(requestAuthorizeUrl);
+  const authorizeUrl = prepared?.data?.authorize_url;
 
-  const requestRef = useRef(requestAuthorizeUrl);
-  // eslint-disable-next-line react-hooks/refs -- Keep the latest request callback without tearing down an in-flight prepare pass on unrelated parent renders.
-  requestRef.current = requestAuthorizeUrl;
-
-  // Two authorize-url requests can be outstanding at once — a tab switch
-  // supersedes one, and the effect below re-fires on record identity changes.
-  // The generation is taken before the stash as well as before the URL,
-  // because a round trip separates them and an older call could otherwise stash
-  // last, leaving a verifier that does not belong to the URL that was opened.
-  const generation = useRef(0);
-  const prepare = useCallback(async () => {
-    const mine = ++generation.current;
-    setBusy(true); setError(null);
-    const pkce = await generatePkce();
-    if (generation.current !== mine) return;
-    stashPkce(kind, flowKind, { verifier: pkce.verifier, state: pkce.state });
-    const result = await requestRef.current({ challenge: pkce.challenge, state: pkce.state });
-    if (generation.current !== mine) return;
-    setBusy(false);
-    if (result.error) { setError(result.error.message); return; }
-    setAuthorizeUrl(result.data.authorize_url);
-  }, [flowKind, kind]);
-
-  // Switching flow kinds (e.g. OAuth vs Setup Token) or record identities must
-  // not leave the previous run's authorize URL behind — the URL and stashed
-  // verifier must come from the same run.
-  // eslint-disable-next-line react-hooks/set-state-in-effect -- Clearing the superseded URL is the reset that lets the next prepare run start clean.
-  useEffect(() => { setAuthorizeUrl(null); }, [flowKind, prepareKey]);
-  // eslint-disable-next-line react-hooks/set-state-in-effect -- Opening the tab starts an authorize-url request; the pending flag is the start of that work.
-  useEffect(() => { if (!authorizeUrl) void prepare(); }, [authorizeUrl, prepare]);
+  useEffect(() => {
+    if (prepared) return;
+    let active = true;
+    const prepare = async () => {
+      const { challenge, state, verifier } = await generatePkce();
+      // Either await can outlive a tab switch. Only the current flow may
+      // store its verifier and publish the corresponding URL.
+      if (!active) return;
+      stashPkce(kind, flowKind, { verifier, state });
+      const result = await request({ challenge, state });
+      if (!active) return;
+      setPrepared(result);
+      if (result.error) setError(result.error.message);
+    };
+    void prepare();
+    return () => { active = false; };
+  }, [kind, flowKind, prepared]);
 
   const submit = async () => {
     setBusy(true); setError(null);
@@ -84,23 +95,35 @@ export function OAuthCallbackImport({
     setBusy(false);
     if (result.error) { setError(result.error.message); return; }
     clearPkce(kind, flowKind);
-    setCallback(''); setAuthorizeUrl(null);
+    setCallback(''); setPrepared(null);
     onImported(result.data.patch);
   };
 
   return <div className="grid gap-3">
     {hint !== undefined && <Text size={200} className="text-fui-fg2">{hint}</Text>}
-    {busy && !authorizeUrl
-      ? <Spinner label={t('upstreamWeb.editor.oauth.preparing')} />
-      : authorizeUrl && <div className="flex items-center gap-2 min-w-0">
-        <Link href={authorizeUrl} target="_blank" rel="noopener noreferrer"><OpenLinkLabel>{t('upstreamWeb.editor.oauth.openAuthorize')}</OpenLinkLabel></Link>
-        <TooltipIconButton icon={copyOutcomeIcon(outcomeFor())} label={copyLabel(outcomeFor(), t('upstreamWeb.editor.oauth.copy'))} onClick={() => copy(authorizeUrl)} />
-      </div>}
+    <div className="flex items-center gap-2 min-w-0" aria-busy={!prepared}>
+      <Link
+        as="a"
+        disabled={!authorizeUrl}
+        href={authorizeUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-description={prepared ? undefined : t('upstreamWeb.editor.oauth.preparing')}
+      >
+        <OpenLinkLabel>{t('upstreamWeb.editor.oauth.openAuthorize')}</OpenLinkLabel>
+      </Link>
+      <TooltipIconButton
+        disabled={!authorizeUrl}
+        icon={copyOutcomeIcon(outcomeFor())}
+        label={copyLabel(outcomeFor(), t('upstreamWeb.editor.oauth.copy'))}
+        onClick={() => { if (authorizeUrl) copy(authorizeUrl); }}
+      />
+    </div>
     <Field label={t('upstreamWeb.editor.oauth.callback')}>
       <Textarea className="font-mono" rows={3} value={callback} onChange={(_, data) => setCallback(data.value)} />
     </Field>
     {error && <OutcomeMessageBar onDismiss={() => setError(null)}>{error}</OutcomeMessageBar>}
-    <Button appearance="primary" disabledFocusable={busy} icon={busy ? <Spinner size="tiny" /> : <CheckmarkCircleRegular />} onClick={() => void submit()}>
+    <Button appearance="primary" disabledFocusable={busy || !prepared} icon={busy ? <Spinner size="tiny" /> : <CheckmarkCircleRegular />} onClick={() => void submit()}>
       {hasAccount ? t('upstreamWeb.editor.oauth.reimport') : t('upstreamWeb.editor.oauth.import')}
     </Button>
   </div>;

@@ -765,6 +765,18 @@ export const HOST_COMPAT_TABLE: HostCompatTable = {
       withApiKeyField: '5e4cdca755',
       withRegisteredKey: 'b6c53829d5',
     },
+    '@floway-dev/upstream-web/vendor': {
+      '*': 'f74c8d1fa0',
+      ConfigTextField: '272ac51f41',
+      InlineCodeText: '48d328bb1f',
+      OAuthAccountSection: 'c96e53efa8',
+      UsageProbeSection: '7e6c453607',
+      cloneUpstreamRecord: 'e85d9883d8',
+      createUpstreamTranslation: '75b00fb993',
+      meterSignal: 'a81dbeee4d',
+      oauthAccountsMeta: '5fb4d1746c',
+      resetUntilLabel: '792dd73858',
+    },
     '@floway-dev/upstream/client-profiles': {
       '*': '58757fa3b8',
       ALLOWED_PASSTHROUGH_HEADER_NAMES: '94828010c2',

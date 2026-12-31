@@ -77,6 +77,20 @@ describe('ChatGPT credential import', () => {
     expect(bodyOf(EXCHANGE_PATH)).toBeNull();
   });
 
+  it('discards a delayed preview after the document changes', async () => {
+    await openImport();
+    const pending = Promise.withResolvers<Response>();
+    fetchMock.mockReturnValueOnce(pending.promise);
+    const input = screen.getByRole('textbox', { name: upstreamWebEn.editor.oauth.credentialJson });
+    fireEvent.change(input, { target: { value: twoAccounts } });
+    fireEvent.click(screen.getByRole('button', { name: chatgptWebEn.editor.import.preview }));
+    expect(bodyOf(PREVIEW_PATH)?.raw_json).toEqual(twoAccounts);
+    fireEvent.change(input, { target: { value: '{}' } });
+    pending.resolve(Response.json({ candidates: previewCandidates }));
+    await settle();
+    expect(screen.queryAllByRole('radio')).toHaveLength(0);
+  });
+
   it('imports the account the operator picked out of the preview', async () => {
     await openImport();
     fireEvent.change(screen.getByRole('textbox', { name: upstreamWebEn.editor.oauth.credentialJson }), { target: { value: twoAccounts } });

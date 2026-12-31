@@ -18,38 +18,24 @@ const REPO_ROOT = resolve(fileURLToPath(new URL('../../../..', import.meta.url))
 // Built-in upstream builds obey the exact same internalHostModules declaration
 // contract as third-party plugins so `build --builtin` serves as a live canary
 // for host module level drift.
-const BUILTIN_UPSTREAM_INTERNAL_HOST_MODULES: Readonly<Record<string, PluginInternalHostModules>> = {
-  azure: {},
-  chatgpt: {
-    server: [
-      '@floway-dev/gateway-repo',
-      '@floway-dev/gateway-runtime',
-      '@floway-dev/http',
-      '@floway-dev/pricing/context-bands',
-    ],
-  },
-  'claude-code': {
-    server: ['@floway-dev/gateway-repo', '@floway-dev/gateway-runtime', '@floway-dev/http'],
-  },
-  copilot: {
-    server: [
-      '@floway-dev/gateway-repo',
-      '@floway-dev/gateway-runtime',
-      '@floway-dev/http',
-      '@floway-dev/platform',
-      '@floway-dev/pricing/context-bands',
-    ],
-  },
-  custom: {},
-  'kimi-code': {
-    server: ['@floway-dev/gateway-repo', '@floway-dev/gateway-runtime'],
-  },
-  ollama: {
-    server: ['@floway-dev/gateway-repo', '@floway-dev/gateway-runtime'],
-  },
-  vertex: {
-    server: ['@floway-dev/http'],
-  },
+const BUILTIN_SERVER_MODULES: Readonly<Record<string, PluginInternalHostModules['server']>> = {
+  chatgpt: [
+    '@floway-dev/gateway-repo',
+    '@floway-dev/gateway-runtime',
+    '@floway-dev/http',
+    '@floway-dev/pricing/context-bands',
+  ],
+  'claude-code': ['@floway-dev/gateway-repo', '@floway-dev/gateway-runtime', '@floway-dev/http'],
+  copilot: [
+    '@floway-dev/gateway-repo',
+    '@floway-dev/gateway-runtime',
+    '@floway-dev/http',
+    '@floway-dev/platform',
+    '@floway-dev/pricing/context-bands',
+  ],
+  'kimi-code': ['@floway-dev/gateway-repo', '@floway-dev/gateway-runtime'],
+  ollama: ['@floway-dev/gateway-repo', '@floway-dev/gateway-runtime'],
+  vertex: ['@floway-dev/http'],
 };
 
 const compareCodeUnits = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -198,7 +184,7 @@ const resolveBuiltinSpec = (
     locales[lang] = resolve(localesDir, fileName);
   }
 
-  const internalHostModules = BUILTIN_UPSTREAM_INTERNAL_HOST_MODULES[vendor];
+  const server = BUILTIN_SERVER_MODULES[vendor];
 
   return {
     id: `floway.builtin.${vendor}`,
@@ -209,7 +195,10 @@ const resolveBuiltinSpec = (
     contributions: {
       upstreams: [{ kind: vendor, displayName, overridesBuiltin: true }],
     },
-    ...(internalHostModules !== undefined ? { internalHostModules } : {}),
+    internalHostModules: {
+      ...(server === undefined ? {} : { server }),
+      web: ['@floway-dev/upstream-web/vendor'],
+    },
     outDir: resolve(options.outDir ?? resolve(REPO_ROOT, 'dist/plugins')),
     allowedBundledFlowayPackages: new Set([
       `@floway-dev/upstream-${vendor}`,

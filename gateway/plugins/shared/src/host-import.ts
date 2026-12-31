@@ -110,6 +110,7 @@ export const HOST_WEB_MODULE_LEVELS = {
   '@floway-dev/pricing': 'standard',
   '@floway-dev/upstream-shared': 'standard',
   '@floway-dev/upstream-web': 'standard',
+  '@floway-dev/upstream-web/vendor': 'internal',
   '@floway-dev/web-i18n': 'standard',
   '@floway-dev/web-lib': 'standard',
   '@floway-dev/web-ui': 'standard',

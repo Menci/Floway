@@ -11,7 +11,6 @@ import {
 import { readOllamaAccountUsage, resolveUpstreamMetricDisplays } from '@floway-dev/upstream-ollama-shared';
 import {
   detailText,
-  meterDetail,
   shownPercent,
   trimApiKeyConfig,
   windowLengthLabel,
@@ -19,6 +18,7 @@ import {
   type UpstreamSignal,
   type UpstreamWebRegistration,
 } from '@floway-dev/upstream-web';
+import { cloneUpstreamRecord, meterSignal } from '@floway-dev/upstream-web/vendor';
 import { dateTime } from '@floway-dev/web-lib';
 
 const OLLAMA_METRIC_LABEL_KEYS = [
@@ -47,22 +47,20 @@ export const ollamaWebMeta = {
   // so its address is the whole identity.
   formatSummary: (record, t) => record.state?.account?.email ?? (record.config.baseUrl || t('upstreamVendors.ollama.summary')),
   formatPlanLabel: planLabel,
-  buildSignals: (record, { locale, quotaDisplay, t }) => {
-    const probe = record.state?.usageProbe ?? null;
-    const observation = probe?.observation ?? null;
+  buildSignals: (record, ctx) => {
+    const observation = record.state?.usageProbe?.observation ?? null;
     if (observation === null) return [];
 
+    const { locale, quotaDisplay, t } = ctx;
     const usage = readOllamaAccountUsage(observation.data);
-    const signals: UpstreamSignal[] = readWindows(usage.included).map(item => {
-      const label = windowLengthLabel(item.minutes, locale);
-      return {
+    const signals: UpstreamSignal[] = readWindows(usage.included).map(item =>
+      meterSignal(ctx, {
         key: item.key,
         percent: item.percent,
-        value: shownPercent(t, item.percent, quotaDisplay),
-        label,
-        detail: meterDetail(t, label, item.percent, quotaDisplay, item.resetsAt, observation.fetchedAt, locale),
-      };
-    });
+        label: windowLengthLabel(item.minutes, locale),
+        resetAt: item.resetsAt,
+        observedAt: observation.fetchedAt,
+      }));
 
     if (usage.included.kind === 'credits') {
       const included = usage.included;
@@ -96,13 +94,7 @@ export const ollamaWebMeta = {
     disabled: config.cloudUsage !== true,
     hintKey: 'upstreamVendors.ollama.usageRefreshRequirement',
   }),
-  cloneForCopy: (source, base) => ({
-    ...base,
-    kind: 'ollama',
-    config: structuredClone(source.config),
-    manual_models: structuredClone(source.manual_models),
-    state: null,
-  }),
+  cloneForCopy: cloneUpstreamRecord,
   prepareFormConfig: record => withApiKeyField(record.config),
   normalizeSubmitConfig: trimApiKeyConfig,
   resolveMetricDisplays: resolveUpstreamMetricDisplays,

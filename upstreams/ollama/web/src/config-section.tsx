@@ -5,8 +5,8 @@ import { useTranslation } from './translation';
 import { isOllamaCloudBaseUrl, type OllamaRecord } from './usage';
 import { OllamaUsageCard } from './usage-card';
 import { ApiKeySecretField, type UpstreamConfigSectionProps, type UpstreamEditorValues } from '@floway-dev/upstream-web';
-import { Input, SwitchSetting } from '@floway-dev/web-ui';
-import { Field } from '@floway-dev/web-winui';
+import { ConfigTextField } from '@floway-dev/upstream-web/vendor';
+import { SwitchSetting } from '@floway-dev/web-ui';
 
 type OllamaFormValues = UpstreamEditorValues<OllamaRecord['config'], OllamaRecord['state']>;
 
@@ -36,9 +36,12 @@ export function OllamaConfig({ buildPreviewRecord, readOnly, record }: UpstreamC
   // is the only answer.
   const keySet = Boolean(config.apiKey);
   return <div className="grid gap-4">
-    <Field label={t('upstreamWeb.editor.fields.baseUrl')}>
-      <Controller control={control} name="config.baseUrl" render={({ field }) => <Input className="font-mono" name={field.name} onBlur={field.onBlur} onChange={(_, data) => field.onChange(data.value)} placeholder="https://ollama.com" readOnly={readOnly} ref={field.ref} value={field.value} />} />
-    </Field>
+    <ConfigTextField
+      label={t('upstreamWeb.editor.fields.baseUrl')}
+      name="config.baseUrl"
+      placeholder="https://ollama.com"
+      readOnly={readOnly}
+    />
     <ApiKeySecretField readOnly={readOnly} />
     <Controller control={control} name="config.cloudUsage" render={({ field }) => (
       <SwitchSetting

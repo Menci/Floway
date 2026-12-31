@@ -3,6 +3,7 @@ import { validateVertexManualModel, validateVertexModelsYaml } from './model-val
 import type { VertexDashboardUpstreamRecord } from '@floway-dev/upstream-vertex-control-plane';
 import { VERTEX_GENERATION_ENDPOINT_KEYS } from '@floway-dev/upstream-vertex-shared';
 import type { UpstreamWebRegistration } from '@floway-dev/upstream-web';
+import { cloneUpstreamRecord } from '@floway-dev/upstream-web/vendor';
 
 export const vertexWebMeta = {
   kind: 'vertex',
@@ -14,13 +15,7 @@ export const vertexWebMeta = {
   supportedModelKinds: ['generation', 'decision'],
   decisionTarget: { mode: 'fixed', target: { protocol: 'gemini-decisions' }, showPath: false },
   formatSummary: record => `${record.config.projectId}/${record.config.location}`,
-  cloneForCopy: (source, base) => ({
-    ...base,
-    kind: 'vertex',
-    config: structuredClone(source.config),
-    manual_models: structuredClone(source.manual_models),
-    state: null,
-  }),
+  cloneForCopy: cloneUpstreamRecord,
   // Redacted Vertex records omit `config.credentials` while the editor
   // registers it, so seed an empty string like `withApiKeyField`.
   prepareFormConfig: record => ({

@@ -3,11 +3,9 @@ import { copilotQuota, copilotQuotaName, readBuckets, type CopilotRecord } from 
 import { planLabel as copilotPlanLabel } from './seat';
 import { resolveUpstreamMetricDisplays } from '@floway-dev/upstream-copilot-shared';
 import {
-  meterDetail,
-  shownPercent,
   type UpstreamWebRegistration,
 } from '@floway-dev/upstream-web';
-import { adaptiveTimeParts } from '@floway-dev/web-lib';
+import { meterSignal, resetUntilLabel } from '@floway-dev/upstream-web/vendor';
 
 const COPILOT_METRIC_LABEL_KEYS = [
   'upstreamVendors.copilot.monitoringSeries.chat.allowance',
@@ -36,26 +34,19 @@ export const copilotWebMeta = {
     ? `${record.config.githubHost}/${record.config.user.login}`
     : t('upstreamVendors.copilot.summary'),
   formatPlanLabel: copilotPlanLabel,
-  buildSignals: (record, { locale, now, quotaDisplay, t }) => {
+  buildSignals: (record, ctx) => {
     const quota = copilotQuota(record);
     if (quota === null) return [];
-    const resetLabel = quota.reset_at == null ? null : (() => {
-      const parts = adaptiveTimeParts(quota.reset_at, locale, { now, direction: 'any' });
-      return parts.isRelative ? parts.text : t('upstreamWeb.signals.until', { date: parts.text });
-    })();
-    // Only what is capped: the editor card stands a row in for a seat with nothing
-    // metered, but a row of readings has nothing to read there. A seat's buckets
-    // all reset together, so the reset timing says more here than the bucket's own name
-    // would; the name stays in the tooltip. The id is an open string GitHub owns
-    // and is never rewritten into a table of ours.
+    const resetLabel = quota.reset_at == null ? null : resetUntilLabel(quota.reset_at, ctx);
     return readBuckets(quota)
       .filter(bucket => bucket.kind === 'metered')
-      .map(bucket => ({
+      .map(bucket => meterSignal(ctx, {
         key: bucket.id,
         percent: bucket.usedPercent,
-        value: shownPercent(t, bucket.usedPercent, quotaDisplay),
         label: resetLabel,
-        detail: meterDetail(t, copilotQuotaName(t, bucket.id, 'allowance'), bucket.usedPercent, quotaDisplay, quota.reset_at ?? null, quota.observed_at, locale),
+        detailLabel: copilotQuotaName(ctx.t, bucket.id, 'allowance'),
+        resetAt: quota.reset_at ?? null,
+        observedAt: quota.observed_at,
       }));
   },
   cloneForCopy: (source, base) => ({
