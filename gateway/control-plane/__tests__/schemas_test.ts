@@ -1,8 +1,24 @@
 import { describe, expect, test } from 'vitest';
 
-import { createAliasBody, updateUpstreamBody } from '../src/schemas.ts';
+import { clientSettingsOverridesBody, createAliasBody, updateUpstreamBody, webSearchConfigSchema } from '../src/schemas.ts';
 import { testUpstreamRegistry } from './test-utils/app.ts';
 import { validateCreateUpstreamBody } from '@floway-dev/upstream-control-plane';
+
+test('settings validation reports the individual fields that need correction', () => {
+  const search = webSearchConfigSchema.safeParse({
+    backend: 'disabled',
+    tavily: { apiKey: '' },
+    microsoftWebIq: { apiKey: '' },
+    jina: { apiKey: '' },
+    passthroughOpenAiSearch: { enabled: true, upstreamId: ' ', model: '' },
+  });
+  expect(search.error?.issues).toMatchObject([
+    { path: ['passthroughOpenAiSearch', 'upstreamId'], message: 'Select an upstream' },
+    { path: ['passthroughOpenAiSearch', 'model'], message: 'Select a model' },
+  ]);
+  const settings = clientSettingsOverridesBody.safeParse({ codexAutoApprovalModels: ['ok', '['] });
+  expect(settings.error?.issues[0].path).toEqual(['codexAutoApprovalModels', 1]);
+});
 
 const baseLocalManual = {
   kind: 'azure' as const,

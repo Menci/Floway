@@ -777,6 +777,26 @@ test('import rejects invalid records before clearing existing data', async () =>
   assertEquals(await repo.webSearchUsage.listAll(), [WEB_SEARCH_USAGE_1]);
 });
 
+test('import normalizes the decimal wire representation before persisting usage', async () => {
+  const { app, repo } = setup();
+  const metric = USAGE_1.metrics[0].metric;
+  const usage = [{ ...USAGE_1, metrics: [{ metric, quantity: '1.00', unitPrice: '2.5e-6' }] }];
+  const result = await doImport(app, 'replace', latestImportData({ apiKeys: [KEY_A], usage }));
+  assertEquals(result.status, 200);
+  assertEquals((await repo.usage.listAll())[0].metrics, [{ metric, quantity: '1', unitPrice: '0.0000025' }]);
+});
+
+test('import identifies both conflicting upstream and proxy positions', async () => {
+  const { app } = setup();
+  const upstream = upstreamRecordToFullJson(CUSTOM_UPSTREAM);
+  const proxy = { id: 'p1', name: 'Proxy', url: HTTP_PROXY_URL, dial_timeout_seconds: null };
+  const result = await doImport(app, 'replace', latestImportData({ upstreams: [upstream, upstream] }));
+  expect(result.body.error).toContain(`duplicate upstream id ${upstream.id} at indexes 0 and 1`);
+  const proxies = [proxy, { ...proxy, id: 'p2' }, proxy];
+  const conflict = await doImport(app, 'replace', latestImportData({ proxies }));
+  expect(conflict.body.error).toContain('duplicate proxy id p1 at indexes 0 and 2');
+});
+
 test('import strips unknown fields at transferable record boundaries', async () => {
   const { app, repo } = setup();
   const result = await doImport(app, 'replace', latestImportData({
