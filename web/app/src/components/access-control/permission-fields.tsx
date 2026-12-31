@@ -99,7 +99,17 @@ function PermissionField({ disabled, inherited, levelColumns, onChange, permissi
           }} key={choice} {...(root ? { root } : {})} value={choice}
           label={<span className="inline-flex items-center gap-1 min-w-0">
             <span className="floway-control-label whitespace-nowrap">{t(`permissions.states.${choice}`)}</span>
-            {isInherited && <span aria-hidden className="inline-flex flex-none" data-inherited-value-icon="branch" data-inheritance-active={inheriting} data-inheritance-glyph={inheriting ? 'filled' : 'regular'} style={{ color: inheriting ? tokens.colorBrandForeground1 : tokens.colorNeutralForeground2 }}><Marker style={{ width: 16, height: 16 }} /></span>}
+            {isInherited && <span
+              aria-hidden
+              className="inline-flex flex-none"
+              data-inherited-value-icon="branch"
+              data-inheritance-active={inheriting}
+              data-inheritance-glyph={inheriting ? 'filled' : 'regular'}
+              style={{ color: inheriting ? tokens.colorBrandForeground1 : tokens.colorNeutralForeground2 }}
+            >
+              {/* Keep the pointer on the same trigger when Space replaces the glyph. */}
+              <Marker style={{ width: 16, height: 16, pointerEvents: 'none' }} />
+            </span>}
           </span>}
         />;
         // Radio routes top-level trigger props to its input. Use the root slot
