@@ -1,10 +1,6 @@
-import { tokenUsageFromBillableUsage, type BillableUsage } from '../../../../shared/metering/usage.ts';
-import {
-  requestOnlyUsageEntry,
-  usageEntryFromTokenUsage,
-  type MeteringUsageOptions,
-} from '../../../common/index.ts';
-import type { StreamCompletenessTracker } from '../../common/index.ts';
+import type { BillableUsage } from '../../../../shared/metering/usage.ts';
+import type { MeteringUsageOptions } from '../../../common/index.ts';
+import { latestBillableUsage, type StreamCompletenessTracker } from '../../common/index.ts';
 import { billableServiceTier } from '@floway-dev/pricing';
 import {
   anthropicMessagesUsageSnapshot,
@@ -33,29 +29,18 @@ const billableUsageFromAnthropicMessagesUsage = (
 };
 
 export const anthropicMessagesUsageOptions: MeteringUsageOptions<'anthropicMessages'> = {
-  createStreamAccumulator: ctx => {
+  createStreamAccumulator: ({ identity }) => {
     let merged = anthropicMessagesUsageSnapshot();
-    let latestBillable: BillableUsage | null = null;
-
-    return {
-      observe: event => {
-        if (event.type === 'message_start') {
-          merged = anthropicMessagesUsageSnapshot(event.message.usage);
-          const reported = billableUsageFromAnthropicMessagesUsage(merged);
-          if (reported !== null) latestBillable = reported;
-        } else if (event.type === 'message_delta' && event.usage !== undefined) {
-          merged = mergeAnthropicMessagesUsageSnapshot(merged, event.usage);
-          const reported = billableUsageFromAnthropicMessagesUsage(merged);
-          if (reported !== null) latestBillable = reported;
-        }
-      },
-      finish: ({ completedNormally }) => {
-        if (latestBillable !== null) {
-          return [usageEntryFromTokenUsage(ctx.identity, tokenUsageFromBillableUsage(latestBillable))];
-        }
-        return completedNormally ? [requestOnlyUsageEntry(ctx.identity)] : [];
-      },
-    };
+    return latestBillableUsage(identity, event => {
+      if (event.type === 'message_start') {
+        merged = anthropicMessagesUsageSnapshot(event.message.usage);
+      } else if (event.type === 'message_delta' && event.usage !== undefined) {
+        merged = mergeAnthropicMessagesUsageSnapshot(merged, event.usage);
+      } else {
+        return null;
+      }
+      return billableUsageFromAnthropicMessagesUsage(merged);
+    });
   },
 };
 

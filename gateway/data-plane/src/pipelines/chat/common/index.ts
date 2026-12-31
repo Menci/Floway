@@ -49,6 +49,7 @@ export {
 export { shouldSerializeStreamItems } from './lib/stream-compatibility.ts';
 export { executePairwiseTranslation } from './lib/translate.ts';
 export { executeTranslatedCountTokens } from './lib/translated-count-tokens.ts';
+export { latestBillableUsage } from './lib/usage.ts';
 export {
   createEnforceStreamCompletenessStage,
   type StreamCompletenessTracker,

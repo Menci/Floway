@@ -1,10 +1,6 @@
-import { tokenUsageFromBillableUsage, type BillableUsage } from '../../../../shared/metering/usage.ts';
-import {
-  requestOnlyUsageEntry,
-  usageEntryFromTokenUsage,
-  type MeteringUsageOptions,
-} from '../../../common/index.ts';
-import type { StreamCompletenessTracker } from '../../common/index.ts';
+import type { BillableUsage } from '../../../../shared/metering/usage.ts';
+import type { MeteringUsageOptions } from '../../../common/index.ts';
+import { latestBillableUsage, type StreamCompletenessTracker } from '../../common/index.ts';
 import { readFiniteJsonNumber } from '@floway-dev/json-shared';
 import { billableServiceTier } from '@floway-dev/pricing';
 import { splitInclusiveInputTokens } from '@floway-dev/protocols/common';
@@ -29,7 +25,6 @@ const sumModalityTokenCounts = (
   right: readonly GeminiGenerateContentModalityTokenCount[] | undefined,
 ): GeminiGenerateContentModalityTokenCount[] | undefined => {
   if (left === undefined && right === undefined) return undefined;
-  const order: string[] = [];
   const totals = new Map<string, number | undefined>();
   const extras: GeminiGenerateContentModalityTokenCount[] = [];
 
@@ -42,7 +37,6 @@ const sumModalityTokenCounts = (
       }
       const count = readFiniteJsonNumber(entry.tokenCount);
       if (!totals.has(entry.modality)) {
-        order.push(entry.modality);
         totals.set(entry.modality, count);
       } else if (count !== undefined) {
         totals.set(entry.modality, (totals.get(entry.modality) ?? 0) + count);
@@ -51,10 +45,7 @@ const sumModalityTokenCounts = (
   }
 
   return [
-    ...order.map(modality => {
-      const tokenCount = totals.get(modality);
-      return tokenCount === undefined ? { modality } : { modality, tokenCount };
-    }),
+    ...Array.from(totals, ([modality, tokenCount]) => tokenCount === undefined ? { modality } : { modality, tokenCount }),
     ...extras,
   ];
 };
@@ -164,21 +155,7 @@ const billableUsageFromGeminiGenerateContentEvent = (event: GeminiGenerateConten
   isGeminiGenerateContentErrorEvent(event) || event.usageMetadata === undefined ? null : billableUsageFromGeminiGenerateContentUsage(event.usageMetadata);
 
 export const geminiGenerateContentUsageOptions: MeteringUsageOptions<'geminiGenerateContent'> = {
-  createStreamAccumulator: ctx => {
-    let latestBillable: BillableUsage | null = null;
-    return {
-      observe: event => {
-        const reported = billableUsageFromGeminiGenerateContentEvent(event);
-        if (reported !== null) latestBillable = reported;
-      },
-      finish: ({ completedNormally }) => {
-        if (latestBillable !== null) {
-          return [usageEntryFromTokenUsage(ctx.identity, tokenUsageFromBillableUsage(latestBillable))];
-        }
-        return completedNormally ? [requestOnlyUsageEntry(ctx.identity)] : [];
-      },
-    };
-  },
+  createStreamAccumulator: ({ identity }) => latestBillableUsage(identity, billableUsageFromGeminiGenerateContentEvent),
 };
 
 export const createGeminiGenerateContentStreamCompletenessTracker = (): StreamCompletenessTracker<GeminiGenerateContentStreamEvent> => {

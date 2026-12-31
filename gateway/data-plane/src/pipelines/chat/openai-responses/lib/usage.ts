@@ -1,16 +1,11 @@
 import {
   foldsExclusiveCacheTokens,
   foldsExclusiveReasoningTokens,
-  tokenUsageFromBillableUsage,
   type BillableUsage,
   type ReasoningTokensAccounting,
 } from '../../../../shared/metering/usage.ts';
-import {
-  requestOnlyUsageEntry,
-  usageEntryFromTokenUsage,
-  type MeteringUsageOptions,
-} from '../../../common/index.ts';
-import type { StreamCompletenessTracker } from '../../common/index.ts';
+import type { MeteringUsageOptions } from '../../../common/index.ts';
+import { latestBillableUsage, type StreamCompletenessTracker } from '../../common/index.ts';
 import { isJsonObject, readFiniteJsonNumber, requireNonNegativeSafeJsonInteger } from '@floway-dev/json-shared';
 import { billableServiceTier } from '@floway-dev/pricing';
 import { splitInclusiveInputTokens } from '@floway-dev/protocols/common';
@@ -156,21 +151,7 @@ const billableUsageFromOpenAIResponsesEvent = (
 };
 
 export const openaiResponsesUsageOptions: MeteringUsageOptions<'openaiResponses'> = {
-  createStreamAccumulator: ctx => {
-    let latestBillable: BillableUsage | undefined;
-    return {
-      observe: event => {
-        const reported = billableUsageFromOpenAIResponsesEvent(event);
-        if (reported !== null) latestBillable = reported;
-      },
-      finish: ({ completedNormally }) => {
-        if (latestBillable !== undefined) {
-          return [usageEntryFromTokenUsage(ctx.identity, tokenUsageFromBillableUsage(latestBillable))];
-        }
-        return completedNormally ? [requestOnlyUsageEntry(ctx.identity)] : [];
-      },
-    };
-  },
+  createStreamAccumulator: ({ identity }) => latestBillableUsage(identity, billableUsageFromOpenAIResponsesEvent),
 };
 
 export const createOpenAIResponsesStreamCompletenessTracker = (): StreamCompletenessTracker<OpenAIResponsesStreamEventEx> => {
