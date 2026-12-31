@@ -1,4 +1,4 @@
-import { act, fireEvent, screen } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -136,7 +136,7 @@ describe('API key detail subpage', () => {
     expect(router.state.location.pathname).toBe('/dashboard/services/api-keys');
   });
 
-  it('validates empty key name on submit and rotates a key with generate or custom source', async () => {
+  it('requires a name on submit and trims a custom key before rotation', async () => {
     const rotated: ApiKey = { ...savedKey, key: 'sk-custom-rotated' };
     const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input) === '/api/keys/key-1/rotate' && init?.method === 'POST') return Response.json(rotated);
@@ -156,16 +156,20 @@ describe('API key detail subpage', () => {
     await act(async () => {
       screen.getByRole('button', { name: i18n.t('apiKeys.actions.rotate') }).click();
     });
-    fireEvent.click(screen.getByRole('radio', { name: i18n.t('apiKeys.source.custom') }));
+    const dialog = within(await screen.findByRole('dialog', { name: i18n.t('apiKeys.rotate.title') }));
+    const custom = dialog.getByRole('radio', { name: i18n.t('apiKeys.source.custom') });
+    const input = dialog.getByRole('textbox', { name: i18n.t('apiKeys.form.customKey') }) as HTMLInputElement;
+    const submit = dialog.getByRole('button', { name: i18n.t('apiKeys.actions.rotate') });
+    expect(input.disabled).toBe(true);
+    fireEvent.click(custom);
+    expect(input.disabled).toBe(false);
+    await act(async () => { submit.click(); });
+    expect(dialog.getByText(i18n.t('apiKeys.validation.customKeyRequired'))).toBeTruthy();
 
-    const submitRotate = () => screen.getAllByRole('button', { name: i18n.t('apiKeys.actions.rotate') }).at(-1)!;
-    await act(async () => { submitRotate().click(); });
-    expect(screen.getByText(i18n.t('apiKeys.validation.customKeyRequired'))).toBeTruthy();
-
-    fireEvent.change(screen.getByPlaceholderText(i18n.t('apiKeys.form.customKeyPlaceholder')), {
-      target: { value: '  sk-custom-rotated  ' },
-    });
-    await act(async () => { submitRotate().click(); });
+    fireEvent.change(input, { target: { value: '  sk-custom-rotated  ' } });
+    expect(input.value).toBe('  sk-custom-rotated  ');
+    expect(dialog.queryByText(i18n.t('apiKeys.validation.customKeyRequired'))).toBeNull();
+    await act(async () => { submit.click(); });
 
     expect(fetch).toHaveBeenCalledWith('/api/keys/key-1/rotate', expect.objectContaining({
       method: 'POST',
