@@ -31,6 +31,7 @@ export const CLAUDE_CODE_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   openaiChatCompletionsContinuousUsageStats: false,
   openaiChatCompletionsJsonSchemaFallback: 'native',
   openaiChatCompletionsStrictFieldWhitelist: 'none',
+  openaiChatCompletionsToolResultMedia: 'hoist-to-user',
   openaiChatCompletionsCustomTools: 'native',
   openaiResponsesTargetProtocol: 'auto',
   openaiResponsesDisableThinkingStyle: 'effort-none',
@@ -48,7 +49,9 @@ export const CLAUDE_CODE_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   anthropicMessagesWebSearch: 'native',
   anthropicMessagesSafeguards: 'native',
   anthropicMessagesStripBillingAttribution: false,
+  anthropicMessagesFallbackMaxTokens: { preset: 'auto' },
   geminiGenerateContentTargetProtocol: 'auto',
   geminiGenerateContentWebSearch: 'native',
   geminiGenerateContentUrlContext: 'native',
+  geminiGenerateContentMissingThoughtSignature: 'skip-sentinel',
 };

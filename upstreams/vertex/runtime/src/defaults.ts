@@ -18,6 +18,7 @@ export const VERTEX_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   openaiChatCompletionsContinuousUsageStats: false,
   openaiChatCompletionsJsonSchemaFallback: 'native',
   openaiChatCompletionsStrictFieldWhitelist: 'none',
+  openaiChatCompletionsToolResultMedia: 'hoist-to-user',
   // Vertex's OpenAI-compatible endpoint does not support `type: "custom"` tools.
   openaiChatCompletionsCustomTools: 'shim',
   openaiResponsesTargetProtocol: 'auto',
@@ -36,7 +37,9 @@ export const VERTEX_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   anthropicMessagesWebSearch: 'shim',
   anthropicMessagesSafeguards: 'shim',
   anthropicMessagesStripBillingAttribution: true,
+  anthropicMessagesFallbackMaxTokens: { preset: 'auto' },
   geminiGenerateContentTargetProtocol: 'auto',
   geminiGenerateContentWebSearch: 'native',
   geminiGenerateContentUrlContext: 'native',
+  geminiGenerateContentMissingThoughtSignature: 'skip-sentinel',
 };

@@ -95,6 +95,7 @@ export const geminiGenerateContentTargetProtocol: TargetProtocol<
       enveloped.request,
       enveloped.turns,
       matchedToolResults,
+      options.geminiGenerateContentMissingThoughtSignature,
     );
     return {
       payload,

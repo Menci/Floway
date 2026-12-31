@@ -9,10 +9,11 @@ import {
   formatCacheBustMarker,
   type ChatTargetApi,
 } from '../../common/index.ts';
-import { isTextValueNonEmpty, type TextValue } from '@floway-dev/json-shared';
+import { isJsonObject, isTextValueNonEmpty, type TextValue } from '@floway-dev/json-shared';
 import {
   geminiGenerateContentWantsImageOutput,
   hasGeminiGenerateContentInlineInputImages,
+  SKIP_THOUGHT_SIGNATURE_VALIDATOR,
   type GeminiGenerateContentContent,
   type GeminiGenerateContentPayload,
 } from '@floway-dev/protocols/gemini-generate-content';
@@ -141,6 +142,37 @@ export const applyGeminiGenerateContentMergeConsecutiveSameRole = <TText extends
     }
   }
   return mutated ? { ...payload, contents: merged } : payload;
+};
+
+export const applyGeminiGenerateContentMissingThoughtSignature = <TText extends TextValue = string>(
+  payload: GeminiGenerateContentPayload<TText>,
+  options: UpstreamOptionValues,
+): GeminiGenerateContentPayload<TText> => {
+  if (options.geminiGenerateContentMissingThoughtSignature !== 'skip-sentinel' || !Array.isArray(payload.contents)) {
+    return payload;
+  }
+  let mutated = false;
+  const contents = payload.contents.map(content => {
+    if (!isJsonObject(content) || content.role !== 'model' || !Array.isArray(content.parts) || content.parts.length === 0) {
+      return content;
+    }
+    const firstCallIndex = content.parts.findIndex(part => isJsonObject(part) && part.functionCall !== undefined);
+    if (firstCallIndex === -1) return content;
+    const hasSignedFunctionCall = content.parts.some(
+      part => isJsonObject(part)
+        && part.functionCall !== undefined
+        && typeof part.thoughtSignature === 'string'
+        && part.thoughtSignature !== '',
+    );
+    if (hasSignedFunctionCall) return content;
+    mutated = true;
+    const parts = content.parts.map((part, index) =>
+      index === firstCallIndex
+        ? { ...part, thoughtSignature: SKIP_THOUGHT_SIGNATURE_VALIDATOR }
+        : part);
+    return { ...content, parts };
+  });
+  return mutated ? { ...payload, contents } : payload;
 };
 
 export const applyGeminiGenerateContentMinMaxTokens = <TText extends TextValue = string>(

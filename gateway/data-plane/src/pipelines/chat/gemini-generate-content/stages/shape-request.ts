@@ -3,6 +3,7 @@ import {
   applyGeminiGenerateContentForceBreakPrefixCache,
   applyGeminiGenerateContentMergeConsecutiveSameRole,
   applyGeminiGenerateContentMinMaxTokens,
+  applyGeminiGenerateContentMissingThoughtSignature,
   applyGeminiGenerateContentRoleCompatibility,
   normalizeGeminiGenerateContentEmptyToolsToolChoice,
 } from '../lib/shape.ts';
@@ -38,6 +39,7 @@ export const shapeGeminiGenerateContentRequestStage = defineStep({
     payload = applyGeminiGenerateContentForceBreakPrefixCache(payload, options);
     payload = applyGeminiGenerateContentRoleCompatibility(payload, options);
     payload = applyGeminiGenerateContentMergeConsecutiveSameRole(payload, options);
+    payload = applyGeminiGenerateContentMissingThoughtSignature(payload, options);
     if (req.candidate.rules !== undefined) {
       payload = applyRulesToGeminiGenerateContent(payload, req.candidate.rules);
     }

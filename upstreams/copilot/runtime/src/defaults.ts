@@ -23,6 +23,7 @@ export const COPILOT_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   openaiChatCompletionsContinuousUsageStats: false,
   openaiChatCompletionsJsonSchemaFallback: 'native',
   openaiChatCompletionsStrictFieldWhitelist: 'none',
+  openaiChatCompletionsToolResultMedia: 'hoist-to-user',
   // Copilot's `/chat/completions` backend does not accept OpenAI `type: "custom"`
   // tools, while its `/responses` backend supports them natively.
   openaiChatCompletionsCustomTools: 'shim',
@@ -47,9 +48,11 @@ export const COPILOT_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   anthropicMessagesWebSearch: 'shim',
   anthropicMessagesSafeguards: 'shim',
   anthropicMessagesStripBillingAttribution: true,
+  anthropicMessagesFallbackMaxTokens: { preset: 'auto' },
   geminiGenerateContentTargetProtocol: 'auto',
   geminiGenerateContentWebSearch: 'shim',
   geminiGenerateContentUrlContext: 'shim',
+  geminiGenerateContentMissingThoughtSignature: 'skip-sentinel',
 };
 
 // True when the model id names a Claude release Copilot can serve an inline

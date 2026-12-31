@@ -9,8 +9,8 @@ export interface TranslateOptions {
   // (authenticated round-trip sidecar verification/slicing, non-canonical
   // `data:` URLs, and Gemini tool-result text parsed as JSON).
   readonly fileStore?: LazyTextBlobStore | undefined;
-  // The upstream's own output limit, when the operator knows it. A target that
-  // requires a ceiling uses it when the source stated none.
+  // Fallback output token ceiling (model limit or operator override). A target
+  // that requires a ceiling uses it when the source stated none.
   readonly fallbackMaxOutputTokens?: number | undefined;
   // The target model ID, when the caller knows it. A Gemini GenerateContent
   // target falls back to it when the first stream frame omits `modelVersion`.
@@ -18,6 +18,14 @@ export interface TranslateOptions {
   // Upper-bound token thresholds mapping numeric reasoning budgets onto
   // OpenAI effort tiers (`low` / `medium` / `high` / `xhigh`).
   readonly budgetToEffortThresholds?: BudgetToEffortThresholds | undefined;
+  // Strategy for non-text attachments in translated OpenAI Chat Completions
+  // `tool` messages (defaults to `'hoist-to-user'`, moving them into a
+  // trailing `user` message).
+  readonly openaiChatCompletionsToolResultMedia?: 'hoist-to-user' | 'inline' | undefined;
+  // Strategy for translated Gemini `model` turns with `functionCall` parts
+  // lacking a native `thoughtSignature` (defaults to `'skip-sentinel'`,
+  // attaching `SKIP_THOUGHT_SIGNATURE_VALIDATOR` to the first call in the turn).
+  readonly geminiGenerateContentMissingThoughtSignature?: 'skip-sentinel' | 'omit' | undefined;
 }
 
 export type ApiErrorTranslator = (status: number, body: unknown) => {

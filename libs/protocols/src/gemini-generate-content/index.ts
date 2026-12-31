@@ -6,6 +6,12 @@ import type { MaybeRaw, TextValue } from '@floway-dev/json-shared';
 // https://generativelanguage.googleapis.com/$discovery/rest?version=v1beta
 // https://github.com/googleapis/js-genai/blob/ca5690c0999f499f69bb69ea6187ef29d26ddfef/src/types.ts
 
+// Sentinel `thoughtSignature` documented by Google for migrated or synthetic
+// `functionCall` parts in multi-turn conversations without a valid upstream
+// signature (attached only to the first `functionCall` in each `model` turn).
+// https://aistudio.google.com/docs/thought-signatures?generate-content=true
+export const SKIP_THOUGHT_SIGNATURE_VALIDATOR = 'skip_thought_signature_validator';
+
 export interface GeminiGenerateContentPayload<TText extends TextValue = string> {
   contents: GeminiGenerateContentContent<TText>[];
   systemInstruction?: GeminiGenerateContentContent<TText>;

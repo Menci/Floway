@@ -5,12 +5,11 @@ import {
   joinTextValues,
   prependCacheBustLine,
 } from '../../common/index.ts';
-import { isJsonObject, isTextValue, isTextValueNonEmpty, type TextValue } from '@floway-dev/json-shared';
+import { isJsonObject, isTextValue, isTextValueNonEmpty, concatTextValues, type TextValue } from '@floway-dev/json-shared';
 import type {
-  OpenAIChatCompletionsFunctionMessage,
   OpenAIChatCompletionsMessageEx,
   OpenAIChatCompletionsPayloadEx,
-  OpenAIChatCompletionsToolMessage,
+  OpenAIChatCompletionsUserContentPart,
 } from '@floway-dev/protocols/openai-chat-completions';
 import type { UpstreamOptionValues } from '@floway-dev/upstream';
 
@@ -77,9 +76,9 @@ export const applyOpenAIChatForceBreakPrefixCache = <TText extends TextValue = s
   };
 };
 
-type MergeableOpenAIChatMessage<TText extends TextValue> = Exclude<
+type MergeableOpenAIChatMessage<TText extends TextValue> = Extract<
   OpenAIChatCompletionsMessageEx<TText>,
-  OpenAIChatCompletionsToolMessage<TText> | OpenAIChatCompletionsFunctionMessage<TText>
+  { role: 'system' | 'developer' | 'user' | 'assistant' }
 >;
 
 const MERGEABLE_OPENAI_CHAT_KEYS = new Set(['role', 'content', 'name']);
@@ -163,6 +162,84 @@ export const applyOpenAIChatMinMaxTokens = <TText extends TextValue = string>(
     ...(clampedCompletion !== undefined ? { max_completion_tokens: clampedCompletion } : {}),
     ...(clampedLegacy !== undefined ? { max_tokens: clampedLegacy } : {}),
   };
+};
+
+const hasHoistableToolMedia = <TText extends TextValue>(
+  content: unknown,
+): content is readonly OpenAIChatCompletionsUserContentPart<TText>[] => {
+  if (!Array.isArray(content)) return false;
+  let hasMedia = false;
+  for (const part of content) {
+    if (!isJsonObject(part)) return false;
+    if (part.type === 'text') {
+      if (!isTextValue(part.text)) return false;
+    } else {
+      hasMedia = true;
+    }
+  }
+  return hasMedia;
+};
+
+// Native Chat Completions requests bypass translation. Standard Chat
+// Completions rejects non-text `tool` parts and requires `tool`/`function`
+// responses to stay contiguous after their assistant turn, so lifted
+// attachments wait until the run ends.
+export const applyOpenAIChatToolResultMedia = <TText extends TextValue = string>(
+  payload: OpenAIChatCompletionsPayloadEx<TText>,
+  options: UpstreamOptionValues,
+): OpenAIChatCompletionsPayloadEx<TText> => {
+  if (options.openaiChatCompletionsToolResultMedia !== 'hoist-to-user') return payload;
+  if (!payload.messages.some(message => message.role === 'tool' && hasHoistableToolMedia(message.content))) {
+    return payload;
+  }
+
+  const out: OpenAIChatCompletionsMessageEx<TText>[] = [];
+  let pendingLifted: OpenAIChatCompletionsUserContentPart<TText>[] = [];
+
+  const flushLifted = (): void => {
+    if (pendingLifted.length === 0) return;
+    out.push({ role: 'user', content: pendingLifted });
+    pendingLifted = [];
+  };
+
+  for (const message of payload.messages) {
+    if (message.role === 'tool' && hasHoistableToolMedia<TText>(message.content)) {
+      const textParts: TText[] = [];
+      const mediaParts: OpenAIChatCompletionsUserContentPart<TText>[] = [];
+      for (const part of message.content) {
+        if (part.type === 'text') textParts.push(part.text);
+        else mediaParts.push(part);
+      }
+      const text = concatTextValues(...textParts) as TText;
+      const kinds = new Set(mediaParts.map(part => part.type));
+      const noun = kinds.size > 1
+        ? 'Attachments'
+        : kinds.has('image_url')
+          ? 'Image output'
+          : kinds.has('file')
+            ? 'File output'
+            : kinds.has('input_audio')
+              ? 'Audio output'
+              : 'Attachments';
+      out.push({
+        ...message,
+        content: isTextValueNonEmpty(text)
+          ? text
+          : `${noun} is attached in the following user message.` as TText,
+      });
+      pendingLifted.push(
+        { type: 'text', text: `${noun} from tool call ${message.tool_call_id}:` as TText },
+        ...mediaParts,
+      );
+      continue;
+    }
+    if (message.role !== 'tool' && message.role !== 'function') {
+      flushLifted();
+    }
+    out.push(message);
+  }
+  flushLifted();
+  return { ...payload, messages: out };
 };
 
 export const applyOpenAIChatRoleCompatibility = <TText extends TextValue = string>(

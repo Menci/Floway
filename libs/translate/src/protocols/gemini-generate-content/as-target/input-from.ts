@@ -16,6 +16,7 @@ import { isDataURL, parseDataURL } from '../../../shared/data-url.ts';
 import { DOCUMENT_CLOSE_TAG, documentImage, documentOpening } from '../../../shared/document.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
 import { isPlainJSONObject } from '../../../shared/json/object.ts';
+import type { TranslateOptions } from '../../../types.ts';
 import { generateContentServiceTierFromIR } from '../service-tier.ts';
 import type { GeminiGenerateContentInputAssistantTurn } from './assistant-turn.ts';
 import {
@@ -27,17 +28,18 @@ import {
   readFiniteJsonNumber,
   type TextValue,
 } from '@floway-dev/json-shared';
-import type {
-  GeminiGenerateContentBlob,
-  GeminiGenerateContentContent,
-  GeminiGenerateContentFunctionDeclaration,
-  GeminiGenerateContentFunctionResponsePart,
-  GeminiGenerateContentGenerationConfig,
-  GeminiGenerateContentPart,
-  GeminiGenerateContentPayload,
-  GeminiGenerateContentThinkingConfig,
-  GeminiGenerateContentToolConfig,
-  GeminiGenerateContentToolGroup,
+import {
+  SKIP_THOUGHT_SIGNATURE_VALIDATOR,
+  type GeminiGenerateContentBlob,
+  type GeminiGenerateContentContent,
+  type GeminiGenerateContentFunctionDeclaration,
+  type GeminiGenerateContentFunctionResponsePart,
+  type GeminiGenerateContentGenerationConfig,
+  type GeminiGenerateContentPart,
+  type GeminiGenerateContentPayload,
+  type GeminiGenerateContentThinkingConfig,
+  type GeminiGenerateContentToolConfig,
+  type GeminiGenerateContentToolGroup,
 } from '@floway-dev/protocols/gemini-generate-content';
 
 export interface GeminiGenerateContentMatchedCall {
@@ -240,19 +242,16 @@ const userMessageParts = (item: Extract<IRInputClientItem, { type: 'message'; ro
   return parts.length === 0 ? [{ text: '' }] : parts;
 };
 
-// Sentinel thoughtSignature documented by Google for migrated or synthetic functionCall parts
-// in multi-turn conversations (attached only to the first functionCall in a turn).
-// https://ai.google.dev/gemini-api/docs/thought-signatures
-const SKIP_THOUGHT_SIGNATURE_VALIDATOR = 'skip_thought_signature_validator';
-
 type NormalizedContent = GeminiGenerateContentContent<TextValue> & { role: 'user' | 'model'; parts: GeminiGenerateContentPart<TextValue>[] };
 
 const assistantParts = (
   items: readonly IRInputAssistantItemWithCallIds[],
   hasPriorFunctionCall: boolean,
+  missingThoughtSignature: TranslateOptions['geminiGenerateContentMissingThoughtSignature'],
 ): GeminiGenerateContentPart<TextValue>[] => {
   const parts: GeminiGenerateContentPart<TextValue>[] = [];
   let sawFunctionCall = hasPriorFunctionCall;
+  const attachSkipSentinel = missingThoughtSignature !== 'omit';
 
   for (const item of items) {
     switch (item.type) {
@@ -282,7 +281,7 @@ const assistantParts = (
             ? { input: item.input }
             : item.arguments === undefined ? {} : parseFunctionCallArguments(item.arguments),
         },
-        ...(sawFunctionCall ? {} : { thoughtSignature: SKIP_THOUGHT_SIGNATURE_VALIDATOR }),
+        ...(sawFunctionCall || !attachSkipSentinel ? {} : { thoughtSignature: SKIP_THOUGHT_SIGNATURE_VALIDATOR }),
       };
       sawFunctionCall = true;
       parts.push(part);
@@ -309,6 +308,7 @@ const appendModelContent = (
 const buildConversation = (
   turns: readonly (IRInputTurnWithCallIds | RestoredAssistantTurn<GeminiGenerateContentInputAssistantTurn<TextValue>>)[],
   matchedToolResults: GeminiGenerateContentToolResultLookup,
+  missingThoughtSignature: TranslateOptions['geminiGenerateContentMissingThoughtSignature'],
 ): { readonly systemParts: GeminiGenerateContentPart<TextValue>[]; readonly contents: NormalizedContent[] } => {
   const systemParts: GeminiGenerateContentPart<TextValue>[] = [];
   const contents: NormalizedContent[] = [];
@@ -342,7 +342,7 @@ const buildConversation = (
       hoisting = false;
       const last = contents.at(-1);
       const hasPriorFunctionCall = last?.role === 'model' && last.parts.some(part => part.functionCall !== undefined);
-      appendModelParts(assistantParts(piece.items, hasPriorFunctionCall));
+      appendModelParts(assistantParts(piece.items, hasPriorFunctionCall, missingThoughtSignature));
       continue;
     }
 
@@ -515,6 +515,7 @@ export const geminiGenerateContentPayloadFromIR = (
   request: IRInputRequestHeader,
   turns: readonly (IRInputTurnWithCallIds | RestoredAssistantTurn<GeminiGenerateContentInputAssistantTurn<TextValue>>)[],
   matchedToolResults: GeminiGenerateContentToolResultLookup,
+  missingThoughtSignature?: TranslateOptions['geminiGenerateContentMissingThoughtSignature'],
 ): GeminiGenerateContentPayload<TextValue> => {
   requireStreaming(request.settings);
   const declaredTools = request.tools ?? [];
@@ -526,7 +527,7 @@ export const geminiGenerateContentPayloadFromIR = (
   const generationConfig = generationConfigFromIR(request.settings);
   // Omit `auto` since GenerateContent has no matching service tier value.
   const serviceTier = request.settings.service_tier === 'auto' ? undefined : generateContentServiceTierFromIR(request.settings.service_tier);
-  const { systemParts, contents } = buildConversation(turns, matchedToolResults);
+  const { systemParts, contents } = buildConversation(turns, matchedToolResults, missingThoughtSignature);
 
   return {
     ...(systemParts.length === 0 ? {} : { systemInstruction: { parts: systemParts } }),

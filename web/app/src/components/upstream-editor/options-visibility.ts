@@ -55,12 +55,16 @@ const TEXT_ONLY_ENDPOINTS: ReadonlySet<ModelEndpointKey> = new Set([
  *   `applicableEndpoints` entry is natively active on a model (and
  *   `requiresTextOutput` holds).
  * - `target`: endpoint-group option; shown only when its group's endpoint is
- *   natively active on a model.
+ *   natively active on a model (and `requiresTextOutput` holds when set).
  * - `route-target`: target protocol routing selector on an endpoint group;
  *   shown only on a text-chat model where the endpoint is non-native and
  *   at least two alternate chat targets are natively active.
+ * - `translation-target`: endpoint-group option; shown only when its group's
+ *   endpoint is natively active on a model and at least one non-native chat
+ *   route resolves to it.
  * - `source`: endpoint-group option; shown when its group's endpoint is natively
- *   active or can receive translated text-chat requests (`CHAT_ENDPOINTS`).
+ *   active or can receive translated text-chat requests (`CHAT_ENDPOINTS`,
+ *   and `requiresTextOutput` holds when set).
  */
 type CommonOptionVisibilityMeta =
   | {
@@ -75,7 +79,8 @@ type CommonOptionVisibilityMeta =
   };
 
 interface ProtocolOptionVisibilityMeta {
-  readonly role: 'target' | 'source' | 'route-target';
+  readonly role: 'target' | 'translation-target' | 'source' | 'route-target';
+  readonly requiresTextOutput?: true | undefined;
 }
 
 type ProtocolOptionGroupId = Exclude<UpstreamOptionGroupId, 'general' | 'messagesAndTools'>;
@@ -158,6 +163,7 @@ const UPSTREAM_OPTION_VISIBILITY: UpstreamOptionVisibilityTable = {
   openaiChatCompletionsContinuousUsageStats: { role: 'target' },
   openaiChatCompletionsJsonSchemaFallback: { role: 'target' },
   openaiChatCompletionsStrictFieldWhitelist: { role: 'target' },
+  openaiChatCompletionsToolResultMedia: { role: 'target' },
   openaiChatCompletionsCustomTools: { role: 'target' },
 
   // OpenAI Responses
@@ -179,11 +185,13 @@ const UPSTREAM_OPTION_VISIBILITY: UpstreamOptionVisibilityTable = {
   anthropicMessagesWebSearch: { role: 'target' },
   anthropicMessagesSafeguards: { role: 'target' },
   anthropicMessagesStripBillingAttribution: { role: 'source' },
+  anthropicMessagesFallbackMaxTokens: { role: 'translation-target' },
 
   // Gemini GenerateContent
   geminiGenerateContentTargetProtocol: { role: 'route-target' },
   geminiGenerateContentWebSearch: { role: 'target' },
   geminiGenerateContentUrlContext: { role: 'target' },
+  geminiGenerateContentMissingThoughtSignature: { role: 'target', requiresTextOutput: true },
 };
 
 interface TargetProtocolRouteInfo {
@@ -244,7 +252,8 @@ export const computeOptionVisibility = (
   for (const profile of profiles) {
     const supportsText = modelSupportsTextOutput(profile);
     const hasActiveChat = supportsText && hasChatEndpoint(profile.endpoints);
-    const activeTranslationTargets = new Map<ChatEndpointKey, ChatEndpointKey>();
+    const translationTargetBySource = new Map<ChatEndpointKey, ChatEndpointKey>();
+    const activeTranslationTargets = new Set<ChatEndpointKey>();
     if (hasActiveChat) {
       for (const optionId of TARGET_PROTOCOL_OPTION_IDS) {
         const spec = UPSTREAM_OPTION_SPECS[optionId];
@@ -264,7 +273,8 @@ export const computeOptionVisibility = (
           && availableTargets.includes(effectiveOverride)
           ? effectiveOverride
           : defaultTarget;
-        activeTranslationTargets.set(spec.group, effectiveTarget);
+        translationTargetBySource.set(spec.group, effectiveTarget);
+        activeTranslationTargets.add(effectiveTarget);
 
         if (availableTargets.length < 2) continue;
 
@@ -298,7 +308,7 @@ export const computeOptionVisibility = (
       if (meta.role === 'common') {
         if (meta.requiresTextOutput === true && !supportsText) continue;
         if ('requiredTranslationPairs' in meta) {
-          if (meta.requiredTranslationPairs.some(([source, target]) => activeTranslationTargets.get(source) === target)) {
+          if (meta.requiredTranslationPairs.some(([source, target]) => translationTargetBySource.get(source) === target)) {
             visibleOptionIds.add(id);
           }
           continue;
@@ -316,7 +326,11 @@ export const computeOptionVisibility = (
         throw new Error(`Option "${id}" with role "${meta.role}" must belong to a protocol group, got "${group}".`);
       }
 
+      if (meta.requiresTextOutput === true && !supportsText) continue;
+
       if (meta.role === 'target' && isEndpointNativelyActive(profile, group, supportsText)) {
+        visibleOptionIds.add(id);
+      } else if (meta.role === 'translation-target' && activeTranslationTargets.has(group)) {
         visibleOptionIds.add(id);
       } else if (meta.role === 'source' && (hasActiveChat || isEndpointNativelyActive(profile, group, supportsText))) {
         visibleOptionIds.add(id);

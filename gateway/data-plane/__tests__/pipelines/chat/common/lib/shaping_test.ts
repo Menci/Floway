@@ -9,11 +9,13 @@ import {
   applyGeminiGenerateContentForceBreakPrefixCache,
   applyGeminiGenerateContentMergeConsecutiveSameRole,
   applyGeminiGenerateContentMinMaxTokens,
+  applyGeminiGenerateContentMissingThoughtSignature,
 } from '../../../../../src/pipelines/chat/gemini-generate-content/lib/shape.ts';
 import {
   applyOpenAIChatForceBreakPrefixCache,
   applyOpenAIChatMergeConsecutiveSameRole,
   applyOpenAIChatMinMaxTokens,
+  applyOpenAIChatToolResultMedia,
 } from '../../../../../src/pipelines/chat/openai-chat-completions/lib/shape.ts';
 import { normalizeOpenAIChatUsageObject } from '../../../../../src/pipelines/chat/openai-chat-completions/lib/usage.ts';
 import {
@@ -27,6 +29,10 @@ import {
   isLazyText,
   type TextValue,
 } from '@floway-dev/json-shared';
+import {
+  SKIP_THOUGHT_SIGNATURE_VALIDATOR,
+  type GeminiGenerateContentPayload,
+} from '@floway-dev/protocols/gemini-generate-content';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import { stubUpstreamOptions } from '@floway-dev/upstream/testing';
 
@@ -221,5 +227,111 @@ describe('common chat shaping across all four chat protocols', () => {
       },
     }, { declaredExclusive: false, reasoningAccounting: 'auto', identity: 'up/m' });
     expect('response' in normalizedEvent ? normalizedEvent.response.usage?.output_tokens : undefined).toBe(100);
+  });
+
+  test('applyOpenAIChatToolResultMedia hoists non-text tool parts after a contiguous tool run, preserves malformed arrays, or keeps them inline', () => {
+    const payload: OpenAIChatCompletionsPayloadEx = {
+      messages: [
+        { role: 'user', content: 'see tool images' },
+        {
+          role: 'assistant',
+          content: null,
+          tool_calls: [
+            { id: 'call_1', type: 'function', function: { name: 'snap', arguments: '{}' } },
+            { id: 'call_2', type: 'function', function: { name: 'pdf', arguments: '{}' } },
+          ],
+        },
+        {
+          role: 'tool',
+          tool_call_id: 'call_1',
+          content: [
+            { type: 'text', text: 'ok' },
+            { type: 'image_url', image_url: { url: 'data:image/png;base64,iVBORw0KGgo=' } },
+          ],
+        },
+        {
+          role: 'tool',
+          tool_call_id: 'call_2',
+          content: [
+            { type: 'file', file: { filename: 'report.pdf', file_data: 'data:application/pdf;base64,AA==' } },
+          ],
+        },
+        { role: 'user', content: 'next question' },
+      ],
+    };
+
+    const hoisted = applyOpenAIChatToolResultMedia(payload, stubUpstreamOptions({ openaiChatCompletionsToolResultMedia: 'hoist-to-user' }));
+    expect(hoisted.messages).toHaveLength(6);
+    expect(hoisted.messages[2]).toEqual({ role: 'tool', tool_call_id: 'call_1', content: 'ok' });
+    expect(hoisted.messages[3]).toEqual({
+      role: 'tool',
+      tool_call_id: 'call_2',
+      content: 'File output is attached in the following user message.',
+    });
+    expect(hoisted.messages[4]).toEqual({
+      role: 'user',
+      content: [
+        { type: 'text', text: 'Image output from tool call call_1:' },
+        { type: 'image_url', image_url: { url: 'data:image/png;base64,iVBORw0KGgo=' } },
+        { type: 'text', text: 'File output from tool call call_2:' },
+        { type: 'file', file: { filename: 'report.pdf', file_data: 'data:application/pdf;base64,AA==' } },
+      ],
+    });
+    expect(hoisted.messages[5]).toEqual({ role: 'user', content: 'next question' });
+
+    const inlined = applyOpenAIChatToolResultMedia(payload, stubUpstreamOptions({ openaiChatCompletionsToolResultMedia: 'inline' }));
+    expect(inlined).toBe(payload);
+
+    const malformed = {
+      messages: [{ role: 'tool', tool_call_id: 'call_bad', content: [null] }],
+    } as unknown as OpenAIChatCompletionsPayloadEx;
+    expect(applyOpenAIChatToolResultMedia(malformed, stubUpstreamOptions({ openaiChatCompletionsToolResultMedia: 'hoist-to-user' }))).toBe(malformed);
+  });
+
+  test('applyGeminiGenerateContentMissingThoughtSignature attaches skip sentinel to unsigned native model tool calls and passes malformed payloads through', () => {
+    const payload: GeminiGenerateContentPayload = {
+      contents: [
+        { role: 'user', parts: [{ text: 'run' }] },
+        {
+          role: 'model',
+          parts: [
+            { text: 'thinking summary', thoughtSignature: 'text_sig_not_on_call' },
+            { functionCall: { name: 'first', args: {} } },
+            { functionCall: { name: 'second', args: {} } },
+          ],
+        },
+        {
+          role: 'model',
+          parts: [
+            { functionCall: { name: 'already_signed', args: {} }, thoughtSignature: 'real_sig' },
+          ],
+        },
+      ],
+    };
+
+    const sentinel = applyGeminiGenerateContentMissingThoughtSignature(
+      payload,
+      stubUpstreamOptions({ geminiGenerateContentMissingThoughtSignature: 'skip-sentinel' }),
+    );
+    expect(sentinel.contents[1]!.parts).toEqual([
+      { text: 'thinking summary', thoughtSignature: 'text_sig_not_on_call' },
+      { functionCall: { name: 'first', args: {} }, thoughtSignature: SKIP_THOUGHT_SIGNATURE_VALIDATOR },
+      { functionCall: { name: 'second', args: {} } },
+    ]);
+    expect(sentinel.contents[2]!.parts).toEqual([
+      { functionCall: { name: 'already_signed', args: {} }, thoughtSignature: 'real_sig' },
+    ]);
+
+    const omitted = applyGeminiGenerateContentMissingThoughtSignature(
+      payload,
+      stubUpstreamOptions({ geminiGenerateContentMissingThoughtSignature: 'omit' }),
+    );
+    expect(omitted).toBe(payload);
+
+    const malformed = { contents: null } as unknown as GeminiGenerateContentPayload;
+    expect(applyGeminiGenerateContentMissingThoughtSignature(
+      malformed,
+      stubUpstreamOptions({ geminiGenerateContentMissingThoughtSignature: 'skip-sentinel' }),
+    )).toBe(malformed);
   });
 });

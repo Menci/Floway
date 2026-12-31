@@ -1,11 +1,12 @@
 import type { IRInputAssistantItemWithCallIds, IRInputClientItemWithCallIds, IRInputToolResultItemWithCallId, IRInputTurnWithCallIds } from '../../../composition/request/call-ids.ts';
 import { requireStreaming } from '../../../ir/input/streaming.ts';
-import type { IRInputRequestHeader, IRInputSettings, IRInputTool, IRInputToolChoice, IRInputDocument, IRInputMedia, IRInputToolResultContentPart, IRInputClientItem } from '../../../ir/input/types.ts';
+import type { IRInputRequestHeader, IRInputSettings, IRInputTool, IRInputToolChoice, IRInputDocument, IRInputMedia, IRInputToolResultContentPart } from '../../../ir/input/types.ts';
 import { requireKnownCustomToolFormat } from '../../../shared/custom-tool.ts';
 import { isDataURL, parseDataURL, toBase64DataURL } from '../../../shared/data-url.ts';
 import { DOCUMENT_CLOSE_TAG, documentImage, documentOpening } from '../../../shared/document.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
 import { reasoningEffortForBudget, type BudgetToEffortThresholds } from '../../../shared/reasoning-budget.ts';
+import type { TranslateOptions } from '../../../types.ts';
 import {
   concatTextValues,
   isTextValue,
@@ -87,9 +88,11 @@ const documentParts = (document: IRInputDocument): OpenAIChatCompletionsUserCont
   return [{ type: 'text', text: documentOpening(document) }, ...content, { type: 'text', text: DOCUMENT_CLOSE_TAG }];
 };
 
-const userContent = (item: Extract<IRInputClientItem, { type: 'message'; role: 'user' }>): TextValue | OpenAIChatCompletionsUserContentPart<TextValue>[] => {
-  if (item.content.every(part => part.type === 'text')) return concatTextValues(...item.content.map(part => part.text));
-  return item.content.flatMap(part => {
+const contentFromIRParts = (
+  parts: readonly IRInputToolResultContentPart[],
+): TextValue | OpenAIChatCompletionsUserContentPart<TextValue>[] => {
+  if (parts.every(part => part.type === 'text')) return concatTextValues(...parts.map(part => part.text));
+  return parts.flatMap(part => {
     switch (part.type) {
     case 'text': return { type: 'text' as const, text: part.text };
     case 'image': return imageUrlPart(part.image, part.detail);
@@ -101,9 +104,9 @@ const userContent = (item: Extract<IRInputClientItem, { type: 'message'; role: '
 };
 
 /**
- * A Chat `tool` message admits only text, while the input IR tool result may carry
- * attachments. Image, file, audio, and document parts are lifted into a user message
- * that follows the result, so the target still receives them.
+ * Standard Chat `tool` messages admit only text, so image, file, audio, and
+ * document parts are lifted into a following user message unless inline tool
+ * media is enabled for a compatible upstream.
  *
  * https://github.com/openai/openai-node/blob/61539248cbe04665de68a71e6fd878127ae4db87/src/resources/chat/completions/completions.ts#L1893-L1908
  * https://github.com/vercel/ai/blob/c093ee7458ccd5dada05d8461041e47c24ee55c0/packages/google/src/convert-to-google-messages.ts#L137-L180
@@ -178,26 +181,33 @@ const assistantMessage = (items: readonly IRInputAssistantItemWithCallIds[]): Op
 const clientMessages = (
   items: readonly IRInputClientItemWithCallIds[],
   legacyCallNames: ReadonlyMap<IRInputToolResultItemWithCallId, string>,
+  toolResultMedia: TranslateOptions['openaiChatCompletionsToolResultMedia'],
 ): OpenAIChatCompletionsMessageEx<TextValue>[] => {
   const toolMessages: OpenAIChatCompletionsMessageEx<TextValue>[] = [];
   const liftedAttachments: OpenAIChatCompletionsUserContentPart<TextValue>[] = [];
   const trailingMessages: OpenAIChatCompletionsMessageEx<TextValue>[] = [];
   for (const item of items) {
     if (item.type === 'tool_result') {
+      // Legacy `function` messages pair by name (no wire id) and admit only
+      // string content, so attachments are always hoisted for them.
+      const legacyCallName = legacyCallNames.get(item);
+      if (legacyCallName === undefined && toolResultMedia === 'inline') {
+        toolMessages.push({
+          role: 'tool',
+          tool_call_id: item.call_id,
+          content: isTextValue(item.output) ? item.output : contentFromIRParts(item.output),
+        });
+        continue;
+      }
       const projected = openaiChatCompletionsToolResultContent(item.call_id, item.output);
       liftedAttachments.push(...projected.lifted);
-      // This wire pairs a legacy `function_call` with a `function` message by
-      // name, and a call that states an id with a `tool` message by that id.
-      // Answering a legacy call with a `tool` message would name an id no
-      // assistant turn ever stated.
-      const legacyCallName = legacyCallNames.get(item);
       toolMessages.push(legacyCallName === undefined
         ? { role: 'tool', tool_call_id: item.call_id, content: projected.content }
         : { role: 'function', name: legacyCallName, content: projected.content });
       continue;
     }
     if (item.type === 'message' && item.role === 'user') {
-      trailingMessages.push({ role: 'user', content: userContent(item) });
+      trailingMessages.push({ role: 'user', content: contentFromIRParts(item.content) });
       continue;
     }
     trailingMessages.push({
@@ -219,9 +229,10 @@ const clientMessages = (
 export const openaiChatCompletionsConversationFromIR = (
   turns: readonly IRInputTurnWithCallIds[],
   legacyCallNames: ReadonlyMap<IRInputToolResultItemWithCallId, string>,
+  toolResultMedia?: TranslateOptions['openaiChatCompletionsToolResultMedia'],
 ): OpenAIChatCompletionsMessageEx<TextValue>[] => turns.flatMap(turn => turn.kind === 'assistant'
   ? assistantMessage(turn.items)
-  : clientMessages(turn.items, legacyCallNames));
+  : clientMessages(turn.items, legacyCallNames, toolResultMedia));
 
 // OpenAI's strict-mode validators reject an object schema without `properties`,
 // which is a target-side constraint rather than something the IR states.

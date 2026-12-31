@@ -8,6 +8,7 @@ import {
   applyOpenAIChatMinMaxTokens,
   applyOpenAIChatRoleCompatibility,
   applyOpenAIChatStrictFieldWhitelist,
+  applyOpenAIChatToolResultMedia,
   shapeOpenAIChatCompletionsRequestPayload,
 } from '../lib/shape.ts';
 import type { GatewayModelCandidate } from '@floway-dev/gateway-catalog';
@@ -42,6 +43,7 @@ export const shapeOpenAIChatCompletionsRequestStage = defineStep({
     payload = applyOpenAIChatJsonSchemaFallback(payload, options);
     payload = applyOpenAIChatForceBreakPrefixCache(payload, options);
     payload = applyOpenAIChatRoleCompatibility(payload, options);
+    payload = applyOpenAIChatToolResultMedia(payload, options);
     payload = applyOpenAIChatMergeConsecutiveSameRole(payload, options);
     if (req.candidate.rules !== undefined) {
       payload = applyRulesToOpenAIChatCompletions(payload, req.candidate.rules);

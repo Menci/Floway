@@ -8,7 +8,7 @@ import {
 import { UPSTREAM_OPTION_IDS } from '@floway-dev/upstream-shared';
 
 describe('computeOptionVisibility', () => {
-  it('shows every non-route non-translation-only option and hides target-protocol selectors and budgetToEffortThresholds when all four chat endpoints are native', () => {
+  it('shows every non-route non-translation-only option and hides target-protocol selectors and translation-target options when all four chat endpoints are native', () => {
     const profile: ModelOptionProfile = {
       kind: 'generation',
       endpoints: {
@@ -21,9 +21,36 @@ describe('computeOptionVisibility', () => {
     const visibility = computeOptionVisibility([profile], 'upstream');
     expect(visibility.showChatCompletionsPresets).toBe(true);
     expect(visibility.targetRoutes).toEqual({});
+    const translationOnlyIds = new Set([
+      'budgetToEffortThresholds',
+      'anthropicMessagesFallbackMaxTokens',
+    ]);
     expect([...visibility.visibleOptionIds].toSorted()).toEqual(
-      UPSTREAM_OPTION_IDS.filter(id => !isTargetProtocolOptionId(id) && id !== 'budgetToEffortThresholds').toSorted(),
+      UPSTREAM_OPTION_IDS.filter(id => !isTargetProtocolOptionId(id) && !translationOnlyIds.has(id)).toSorted(),
     );
+  });
+
+  it('shows translation-target options dynamically only when non-native routes resolve to that native target', () => {
+    const anthropicAndGemini: ModelOptionProfile = {
+      kind: 'generation',
+      endpoints: {
+        anthropicMessages: {},
+        geminiGenerateContent: {},
+      },
+    };
+    const defaultVis = computeOptionVisibility([anthropicAndGemini], 'upstream');
+    expect(defaultVis.visibleOptionIds.has('anthropicMessagesFallbackMaxTokens')).toBe(true);
+
+    const reroutedVis = computeOptionVisibility(
+      [anthropicAndGemini],
+      'upstream',
+      undefined,
+      {
+        openaiChatCompletionsTargetProtocol: 'geminiGenerateContent',
+        openaiResponsesTargetProtocol: 'geminiGenerateContent',
+      },
+    );
+    expect(reroutedVis.visibleOptionIds.has('anthropicMessagesFallbackMaxTokens')).toBe(false);
   });
 
   it('shows budgetToEffortThresholds only when a non-native Anthropic or Gemini route translates to OpenAI', () => {

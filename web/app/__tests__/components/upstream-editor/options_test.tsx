@@ -51,6 +51,7 @@ const BASE_DEFAULTS: UpstreamOptionDefaults = {
   openaiChatCompletionsContinuousUsageStats: false,
   openaiChatCompletionsJsonSchemaFallback: 'native',
   openaiChatCompletionsStrictFieldWhitelist: 'none',
+  openaiChatCompletionsToolResultMedia: 'hoist-to-user',
   openaiChatCompletionsCustomTools: 'shim',
   openaiResponsesTargetProtocol: 'auto',
   openaiResponsesDisableThinkingStyle: 'effort-none',
@@ -68,13 +69,19 @@ const BASE_DEFAULTS: UpstreamOptionDefaults = {
   anthropicMessagesWebSearch: 'shim',
   anthropicMessagesSafeguards: 'shim',
   anthropicMessagesStripBillingAttribution: true,
+  anthropicMessagesFallbackMaxTokens: { preset: 'auto' },
   geminiGenerateContentTargetProtocol: 'auto',
   geminiGenerateContentWebSearch: 'shim',
   geminiGenerateContentUrlContext: 'shim',
+  geminiGenerateContentMissingThoughtSignature: 'skip-sentinel',
 };
 
+const TRANSLATION_ONLY_OPTION_IDS = new Set([
+  'budgetToEffortThresholds',
+  'anthropicMessagesFallbackMaxTokens',
+]);
 const ALL_NATIVE_OPTION_IDS = UPSTREAM_OPTION_IDS.filter(
-  id => !isTargetProtocolOptionId(id) && id !== 'budgetToEffortThresholds',
+  id => !isTargetProtocolOptionId(id) && !TRANSLATION_ONLY_OPTION_IDS.has(id),
 );
 const ALL_NATIVE_COMBOBOX_COUNT = ALL_NATIVE_OPTION_IDS.filter(
   id => UPSTREAM_OPTION_SPECS[id].kind !== 'number',
@@ -594,5 +601,31 @@ describe('UpstreamOptionControl input kinds', () => {
     expect(lowInput.readOnly).toBe(true);
     expect(lowInput.value).toBe('1000');
     expect(lowInput.placeholder).toBe('1000');
+  });
+
+  it('wires anthropicMessagesFallbackMaxTokens suggestions and displays Field alert on invalid input', () => {
+    const onChangeSpy = vi.fn();
+    const anthropicOnlyProfiles: readonly ModelOptionProfile[] = [{
+      kind: 'generation',
+      endpoints: { anthropicMessages: {} },
+    }];
+    renderInApp(
+      <StatefulOptionsEditor
+        modelProfiles={anthropicOnlyProfiles}
+        onChangeSpy={onChangeSpy}
+      />,
+    );
+
+    const combobox = screen.getByRole('combobox', {
+      name: 'Anthropic Messages: Cross-protocol fallback max_tokens',
+    }) as HTMLInputElement;
+
+    fireEvent.click(combobox);
+    fireEvent.click(screen.getByRole('option', { name: '16384' }));
+    expect(onChangeSpy).toHaveBeenLastCalledWith({ anthropicMessagesFallbackMaxTokens: { value: '16384' } });
+
+    fireEvent.change(combobox, { target: { value: '123abc' } });
+    expect(screen.getByRole('alert')).toBeTruthy();
+    expect(onChangeSpy).toHaveBeenLastCalledWith({ anthropicMessagesFallbackMaxTokens: { value: '16384' } });
   });
 });

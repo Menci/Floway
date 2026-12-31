@@ -4,7 +4,6 @@ import type { IRInputRequestHeader, IRInputSettings, IRInputTool, IRInputToolCho
 import { buildCustomToolInputSchema } from '../../../shared/custom-tool.ts';
 import { isDataURL, parseDataURL, urlScheme, type ParsedDataURL } from '../../../shared/data-url.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
-import { type TranslateOptions } from '../../../types.ts';
 import {
   concatTextValues,
   isTextValue,
@@ -342,7 +341,7 @@ export const anthropicMessagesConversationFromIR = (
  */
 export const anthropicMessagesHeaderFromIR = (
   request: IRInputRequestHeader,
-  options: Pick<TranslateOptions, 'fallbackMaxOutputTokens'>,
+  fallbackMaxOutputTokens?: number,
 ): Omit<AnthropicMessagesPayload, 'messages' | 'system'> => {
   const tools = request.tools;
   const choice = toolChoiceForTools(request.tool_choice, tools);
@@ -354,7 +353,7 @@ export const anthropicMessagesHeaderFromIR = (
   return {
     ...anthropicMessagesSettingsFromIR(request.settings),
     max_tokens: request.settings.max_output_tokens ?? request.settings.max_visible_output_tokens
-      ?? options.fallbackMaxOutputTokens ?? ANTHROPIC_MESSAGES_FALLBACK_MAX_TOKENS,
+      ?? fallbackMaxOutputTokens ?? ANTHROPIC_MESSAGES_FALLBACK_MAX_TOKENS,
     // A trip guarantees a streaming request; a request that says otherwise
     // cannot be carried by this side at all.
     stream: requireStreaming(request.settings),
@@ -369,7 +368,6 @@ export const anthropicMessagesSettingsFromIR = (settings: IRInputSettings): Part
   const formatConfig = format?.type === 'json_schema' && format.schema !== undefined
     ? { format: { type: 'json_schema' as const, schema: format.schema } }
     : undefined;
-
   // Messages separates thinking mode and budget from output_config.effort. Dynamic thinking takes precedence over a numeric budget.
   // https://platform.claude.com/docs/en/build-with-claude/effort
   const thinking = settings.reasoning_budget_dynamic === true

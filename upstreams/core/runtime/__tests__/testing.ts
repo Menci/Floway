@@ -81,6 +81,9 @@ export const STUB_UPSTREAM_OPTIONS: UpstreamOptionValues = {
   mergeConsecutiveSameRole: false,
   minMaxTokens: 0,
   budgetToEffortThresholds: { lowMax: 2048, mediumMax: 8192, highMax: 32768 },
+  openaiChatCompletionsToolResultMedia: 'hoist-to-user',
+  anthropicMessagesFallbackMaxTokens: { preset: 'auto' },
+  geminiGenerateContentMissingThoughtSignature: 'skip-sentinel',
 };
 
 export const stubUpstreamOptions = (overrides: UpstreamOptionOverrides = {}): UpstreamOptionValues => ({

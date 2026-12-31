@@ -12,6 +12,7 @@ import {
 } from '../src/options.ts';
 
 const SAMPLE_DEFAULTS: UpstreamOptionDefaults = {
+  anthropicMessagesFallbackMaxTokens: { preset: 'auto' },
   anthropicMessagesSafeguards: 'shim',
   anthropicMessagesStripBillingAttribution: true,
   anthropicMessagesTargetProtocol: 'auto',
@@ -19,8 +20,9 @@ const SAMPLE_DEFAULTS: UpstreamOptionDefaults = {
   budgetToEffortThresholds: DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS,
   emptyToolsToolChoiceNone: false,
   forceBreakPrefixCache: false,
-  geminiGenerateContentUrlContext: 'shim',
+  geminiGenerateContentMissingThoughtSignature: 'skip-sentinel',
   geminiGenerateContentTargetProtocol: 'auto',
+  geminiGenerateContentUrlContext: 'shim',
   geminiGenerateContentWebSearch: 'shim',
   inlineSystem: 'keep',
   instructionRole: 'preserve',
@@ -34,6 +36,7 @@ const SAMPLE_DEFAULTS: UpstreamOptionDefaults = {
   openaiChatCompletionsTargetProtocol: 'auto',
   openaiChatCompletionsMaxTokensParam: 'max_completion_tokens',
   openaiChatCompletionsStrictFieldWhitelist: 'none',
+  openaiChatCompletionsToolResultMedia: 'hoist-to-user',
   openaiResponsesAgentMessages: 'native',
   openaiResponsesCollaboration: 'shim',
   openaiResponsesCompaction: 'shim',
@@ -114,6 +117,15 @@ describe('upstream options', () => {
       budgetToEffortThresholds: { highMax: 16000, lowMax: 1000, mediumMax: 4000 },
     })).toEqual({
       budgetToEffortThresholds: { lowMax: 1000, mediumMax: 4000, highMax: 16000 },
+    });
+
+    const fallbackSpec = { kind: 'presetOrString' as const, presets: ['auto'] as const, integerRange: { min: 1, max: 1_000_000 }, group: 'anthropicMessages' as const };
+    expect(describeOptionValueError(fallbackSpec, { value: '123abc' })).not.toBeNull();
+    expect(describeOptionValueError(fallbackSpec, { value: '1000001' })).not.toBeNull();
+    expect(parseOptionOverridesWire({
+      anthropicMessagesFallbackMaxTokens: { value: ' 16384 ' },
+    })).toEqual({
+      anthropicMessagesFallbackMaxTokens: { value: '16384' },
     });
 
     expect(describeOptionValueError({ kind: 'string', minLength: 2, maxLength: 4, group: 'general' }, 'abc')).toBeNull();

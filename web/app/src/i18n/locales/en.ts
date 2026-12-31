@@ -413,6 +413,15 @@ const en = {
                 mistral: 'Mistral',
               },
             },
+            openaiChatCompletionsToolResultMedia: {
+              label: 'Tool result images and media',
+              description: 'How non-text attachments inside `tool` messages are sent upstream',
+              details: 'Applies to both native OpenAI Chat Completions requests and cross-protocol translations. Standard OpenAI Chat Completions rejects `image_url`, `file`, and `input_audio` parts inside `tool` messages.\n**Move to user message** moves non-text attachments into a following `user` message after the tool responses; choose **Keep inline** only when the upstream accepts multimodal `tool` content directly.',
+              values: {
+                'hoist-to-user': 'Move to user message',
+                inline: 'Keep inline',
+              },
+            },
             openaiChatCompletionsCustomTools: {
               label: 'Custom tools',
               description: 'Pass `type: "custom"` tools through or emulate them with standard function tools',
@@ -576,6 +585,14 @@ const en = {
               description: 'Strip Claude Code billing headers and beta flag from Anthropic requests',
               details: 'Claude Code adds `x-anthropic-billing-header` lines and `cch=<hex>` markers to `system`, plus the `claude-code-20250219` `anthropic-beta` flag, so Anthropic bills requests against a Claude Code subscription.\nKeep this **on** for every upstream other than a Claude Code subscription (including Anthropic API keys): elsewhere these markers break prompt caching, and on Anthropic API-key accounts they cause “credit balance is too low” errors because Max/Team monthly API credits do not cover Claude Code billing.\nKeep this **off** for Claude Code subscription upstreams so requests count against the subscription quota.',
             },
+            anthropicMessagesFallbackMaxTokens: {
+              label: 'Cross-protocol fallback max_tokens',
+              description: 'Fallback `max_tokens` used when translating a request without an output limit to Anthropic Messages',
+              details: 'Anthropic Messages requires `max_tokens`, while OpenAI and Gemini requests often omit it.\n**Model limit** uses the model’s configured output token limit (falling back to `32768` when unset); pick a suggested value or enter any positive integer. Applies only to requests translated from other protocols; native Anthropic Messages requests are unaffected.',
+              values: {
+                auto: 'Model limit',
+              },
+            },
             geminiGenerateContentTargetProtocol: {
               label: 'Upstream protocol',
               description: {
@@ -609,6 +626,15 @@ const en = {
               values: {
                 native: 'Native',
                 shim: 'Floway handled',
+              },
+            },
+            geminiGenerateContentMissingThoughtSignature: {
+              label: 'Missing thought signature',
+              description: 'How Gemini `functionCall` turns without a valid `thoughtSignature` are sent upstream',
+              details: 'Applies to both native Gemini requests (for example, after failover strips an upstream-bound signature or when a client sends unsigned tool calls) and cross-protocol translations.\n**Inject skip sentinel** sets `thoughtSignature` to Google’s official `skip_thought_signature_validator` value to bypass strict validation; choose **Omit signature** for compatible upstreams that reject that value.',
+              values: {
+                'skip-sentinel': 'Inject skip sentinel',
+                omit: 'Omit signature',
               },
             },
           },

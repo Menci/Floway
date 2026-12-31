@@ -54,6 +54,9 @@ const EMPTY_OPTION_DEFAULTS: UpstreamOptionDefaults = {
   mergeConsecutiveSameRole: false,
   minMaxTokens: 0,
   budgetToEffortThresholds: { lowMax: 2048, mediumMax: 8192, highMax: 32768 },
+  openaiChatCompletionsToolResultMedia: 'hoist-to-user',
+  anthropicMessagesFallbackMaxTokens: { preset: 'auto' },
+  geminiGenerateContentMissingThoughtSignature: 'skip-sentinel',
 };
 
 const makeControlPlaneRegistration = <Kind extends string>(

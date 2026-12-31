@@ -23,8 +23,10 @@ import {
   serializeOpenAIResponsesStream,
   shouldSerializeStreamItems,
 } from '../../../../../src/pipelines/chat/common/lib/stream-compatibility.ts';
+import { buildChatTranslateOptions } from '../../../../../src/pipelines/chat/common/lib/translate.ts';
 import { reshapeTranslatedCountTokens } from '../../../../../src/pipelines/chat/common/lib/translated-count-tokens.ts';
 import { chatTargetPicker, countTokensTargetPicker } from '../../../../../src/pipelines/chat/common/target.ts';
+import type { GatewayServices } from '../../../../../src/pipelines/common/index.ts';
 import {
   makeTestCandidate,
   makeTestUpstreamModel,
@@ -44,6 +46,7 @@ import {
   ok,
   required,
   type Result,
+  type StageScope,
   type Stream,
 } from '@floway-dev/pipeline';
 import type { AnthropicMessagesPayload, AnthropicMessagesStreamEventEx } from '@floway-dev/protocols/anthropic-messages';
@@ -67,6 +70,7 @@ import {
   type OperationStreamError,
   type ProtocolOperationResult,
 } from '@floway-dev/upstream';
+import { stubUpstreamOptions } from '@floway-dev/upstream/testing';
 
 describe('chat/common domain libraries', () => {
   it('affinity codec wraps/unwraps blobs and selectAffinityCandidates orders preferred -> compatible -> degrading', async () => {
@@ -501,5 +505,44 @@ describe('chat/common domain libraries', () => {
       response: err({ kind: 'transport', error: transportCause }),
       upstreamTranslation: { targetApi: 'geminiGenerateContent' },
     });
+  });
+
+  it('buildChatTranslateOptions resolves anthropicMessagesFallbackMaxTokens and forwards protocol translation options', () => {
+    const scope = {
+      services: {
+        auth: { apiKey: { serverSecret: TEST_SERVER_SECRET } },
+        fileStore: undefined,
+      },
+    } as unknown as StageScope<GatewayServices>;
+
+    const baseModel = makeTestUpstreamModel({
+      id: 'claude-sonnet',
+      limits: { max_output_tokens: 64000 },
+      options: stubUpstreamOptions({
+        anthropicMessagesFallbackMaxTokens: { preset: 'auto' },
+        openaiChatCompletionsToolResultMedia: 'inline',
+        geminiGenerateContentMissingThoughtSignature: 'omit',
+      }),
+    });
+    const autoWithLimit = buildChatTranslateOptions(baseModel, scope);
+    expect(autoWithLimit.fallbackMaxOutputTokens).toBe(64000);
+    expect(autoWithLimit.openaiChatCompletionsToolResultMedia).toBe('inline');
+    expect(autoWithLimit.geminiGenerateContentMissingThoughtSignature).toBe('omit');
+
+    const autoWithoutLimit = buildChatTranslateOptions(
+      makeTestUpstreamModel({ id: 'claude-sonnet', limits: {} }),
+      scope,
+    );
+    expect(autoWithoutLimit.fallbackMaxOutputTokens).toBeUndefined();
+
+    const customOverride = buildChatTranslateOptions(
+      makeTestUpstreamModel({
+        id: 'claude-sonnet',
+        limits: { max_output_tokens: 64000 },
+        options: stubUpstreamOptions({ anthropicMessagesFallbackMaxTokens: { value: '16384' } }),
+      }),
+      scope,
+    );
+    expect(customOverride.fallbackMaxOutputTokens).toBe(16384);
   });
 });

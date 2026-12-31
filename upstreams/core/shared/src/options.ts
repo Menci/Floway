@@ -52,6 +52,7 @@ export type UpstreamOptionSpec =
     readonly presets: readonly [string, ...string[]];
     readonly minLength?: number;
     readonly maxLength?: number;
+    readonly integerRange?: { readonly min: number; readonly max: number };
     readonly group: UpstreamOptionGroupId;
   }
   | {
@@ -166,6 +167,11 @@ export const UPSTREAM_OPTION_SPECS = {
     values: ['none', 'mistral'] as const,
     group: 'openaiChatCompletions',
   },
+  openaiChatCompletionsToolResultMedia: {
+    kind: 'enum',
+    values: ['hoist-to-user', 'inline'] as const,
+    group: 'openaiChatCompletions',
+  },
   openaiChatCompletionsCustomTools: {
     kind: 'enum',
     values: ['native', 'shim'] as const,
@@ -254,6 +260,12 @@ export const UPSTREAM_OPTION_SPECS = {
     kind: 'boolean',
     group: 'anthropicMessages',
   },
+  anthropicMessagesFallbackMaxTokens: {
+    kind: 'presetOrString',
+    presets: ['auto'] as const,
+    integerRange: { min: 1, max: 1_000_000 },
+    group: 'anthropicMessages',
+  },
 
   // Gemini GenerateContent
   geminiGenerateContentTargetProtocol: {
@@ -269,6 +281,11 @@ export const UPSTREAM_OPTION_SPECS = {
   geminiGenerateContentUrlContext: {
     kind: 'enum',
     values: ['native', 'shim'] as const,
+    group: 'geminiGenerateContent',
+  },
+  geminiGenerateContentMissingThoughtSignature: {
+    kind: 'enum',
+    values: ['skip-sentinel', 'omit'] as const,
     group: 'geminiGenerateContent',
   },
 } as const satisfies Record<string, UpstreamOptionSpec>;
@@ -351,6 +368,15 @@ export const describeOptionValueError = (spec: UpstreamOptionSpec, value: unknow
     }
     if (keys.length === 1 && keys[0] === 'value') {
       if (typeof record.value !== 'string') return 'value must be a string';
+      if (spec.integerRange !== undefined) {
+        const trimmed = record.value.trim();
+        if (!/^(?:0|[1-9]\d*)$/.test(trimmed)) return `value must be an integer between ${spec.integerRange.min} and ${spec.integerRange.max}`;
+        const parsed = Number(trimmed);
+        if (parsed < spec.integerRange.min || parsed > spec.integerRange.max) {
+          return `value must be an integer between ${spec.integerRange.min} and ${spec.integerRange.max}`;
+        }
+        return null;
+      }
       if (spec.minLength !== undefined && record.value.trim().length < spec.minLength) return `value must be at least ${spec.minLength} characters`;
       if (spec.maxLength !== undefined && record.value.length > spec.maxLength) return `value must be at most ${spec.maxLength} characters`;
       return null;
@@ -403,12 +429,14 @@ export const validateOptionOverridesRecord = (
       unknown.push(id);
       continue;
     }
-    const spec = UPSTREAM_OPTION_SPECS[id];
+    const spec: UpstreamOptionSpec = UPSTREAM_OPTION_SPECS[id];
     const reason = describeOptionValueError(spec, entry);
     if (reason !== null) throw new Error(msg.invalidValue(id, reason));
     if (spec.kind === 'presetOrString') {
       const record = entry as PresetOrStringOptionValue;
-      result[id] = 'preset' in record ? { preset: record.preset } : { value: record.value };
+      result[id] = 'preset' in record
+        ? { preset: record.preset }
+        : { value: spec.integerRange !== undefined ? record.value.trim() : record.value };
     } else if (spec.kind === 'budgetThresholds') {
       const record = entry as BudgetToEffortThresholds;
       result[id] = { lowMax: record.lowMax, mediumMax: record.mediumMax, highMax: record.highMax };

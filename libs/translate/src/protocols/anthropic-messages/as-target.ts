@@ -30,9 +30,7 @@ export const anthropicMessagesTargetProtocol: TargetProtocol<
     const flattened = allocateToolNames(request, assigned);
     const enveloped = envelopeRootToolSchemas(flattened.request, flattened.turns);
     return {
-      payload: anthropicMessagesPayloadFromSegments(enveloped.request, enveloped.turns, {
-        fallbackMaxOutputTokens: options.fallbackMaxOutputTokens,
-      }),
+      payload: anthropicMessagesPayloadFromSegments(enveloped.request, enveloped.turns, options.fallbackMaxOutputTokens),
       // Both facts come from the same flattening that produced the request, so
       // the reader sees exactly the names the upstream was asked with.
       context: { ...flattened.context, envelopedFunctionToolNames: enveloped.names },
