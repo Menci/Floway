@@ -129,6 +129,23 @@ import {
 } from '@floway-dev/pricing';
 import { parseModelKind } from '@floway-dev/upstream-shared';
 
+const selectRows = <Row, Item>(select: string, decode: (row: Row) => Item) => {
+  const query = (db: SqlDatabase, clause: string, values: SqlBindValue[]) => {
+    const statement = db.prepare(`${select} ${clause}`);
+    return values.length ? statement.bind(...values) : statement;
+  };
+  return {
+    async all(db: SqlDatabase, clause: string, ...values: SqlBindValue[]) {
+      const { results } = await query(db, clause, values).all<Row>();
+      return results.map(decode);
+    },
+    async first(db: SqlDatabase, condition: string, ...values: SqlBindValue[]) {
+      const row = await query(db, `WHERE ${condition}`, values).first<Row>();
+      return row === null ? null : decode(row);
+    },
+  };
+};
+
 interface ApiKeyRow {
   id: string;
   user_id: number;
@@ -147,9 +164,9 @@ const API_KEY_COLUMNS = 'id, user_id, name, key, server_secret, created_at, last
 
 const serializeUpstreamIds = (value: readonly string[] | null): string | null => (value === null ? null : JSON.stringify(value));
 
-// D1 and node:sqlite bind SQLite scalars, not JavaScript booleans. SQLite's
-// conditional expressions represent boolean flags as integer 0/1 values.
-const sqliteBoolean = (value: boolean): 0 | 1 => value ? 1 : 0;
+// Bind presence separately: null clears a nullable column, undefined leaves it unchanged.
+const patchBinding = (value: SqlBindValue | boolean | undefined): [number, SqlBindValue] =>
+  [Number(value !== undefined), typeof value === 'boolean' ? Number(value) : value ?? null];
 
 // Throws on bad data: silently returning null would broaden the row's
 // upstream access beyond what the admin set.
@@ -180,53 +197,37 @@ const toApiKey = (row: ApiKeyRow): ApiKey => ({
   dumpRetentionSeconds: row.dump_retention_seconds,
 });
 
+const apiKeys = selectRows(`SELECT ${API_KEY_COLUMNS} FROM api_keys`, toApiKey);
+
 class SqlApiKeyRepo implements ApiKeyRepo {
   constructor(private db: SqlDatabase) {}
 
-  async list(): Promise<ApiKey[]> {
-    const { results } = await this.db
-      .prepare(`SELECT ${API_KEY_COLUMNS} FROM api_keys WHERE deleted_at IS NULL`)
-      .all<ApiKeyRow>();
-    return results.map(toApiKey).sort(compareApiKeysByName);
+  private async sorted(clause: string, ...values: SqlBindValue[]) {
+    return (await apiKeys.all(this.db, clause, ...values)).sort(compareApiKeysByName);
   }
 
-  async listIncludingDeleted(): Promise<ApiKey[]> {
-    const { results } = await this.db
-      .prepare(`SELECT ${API_KEY_COLUMNS} FROM api_keys`)
-      .all<ApiKeyRow>();
-    return results.map(toApiKey).sort(compareApiKeysByName);
+  list() {
+    return this.sorted('WHERE deleted_at IS NULL');
   }
 
-  async listByUserId(userId: number): Promise<ApiKey[]> {
-    const { results } = await this.db
-      .prepare(`SELECT ${API_KEY_COLUMNS} FROM api_keys WHERE user_id = ? AND deleted_at IS NULL`)
-      .bind(userId)
-      .all<ApiKeyRow>();
-    return results.map(toApiKey).sort(compareApiKeysByName);
+  listIncludingDeleted() {
+    return this.sorted('');
   }
 
-  async listByUserIdIncludingDeleted(userId: number): Promise<ApiKey[]> {
-    const { results } = await this.db
-      .prepare(`SELECT ${API_KEY_COLUMNS} FROM api_keys WHERE user_id = ?`)
-      .bind(userId)
-      .all<ApiKeyRow>();
-    return results.map(toApiKey).sort(compareApiKeysByName);
+  listByUserId(userId: number) {
+    return this.sorted('WHERE user_id = ? AND deleted_at IS NULL', userId);
   }
 
-  async findByRawKey(rawKey: string): Promise<ApiKey | null> {
-    const row = await this.db
-      .prepare(`SELECT ${API_KEY_COLUMNS} FROM api_keys WHERE key = ? AND deleted_at IS NULL`)
-      .bind(rawKey)
-      .first<ApiKeyRow>();
-    return row ? toApiKey(row) : null;
+  listByUserIdIncludingDeleted(userId: number) {
+    return this.sorted('WHERE user_id = ?', userId);
   }
 
-  async getById(id: string): Promise<ApiKey | null> {
-    const row = await this.db
-      .prepare(`SELECT ${API_KEY_COLUMNS} FROM api_keys WHERE id = ? AND deleted_at IS NULL`)
-      .bind(id)
-      .first<ApiKeyRow>();
-    return row ? toApiKey(row) : null;
+  findByRawKey(rawKey: string) {
+    return apiKeys.first(this.db, 'key = ? AND deleted_at IS NULL', rawKey);
+  }
+
+  getById(id: string) {
+    return apiKeys.first(this.db, 'id = ? AND deleted_at IS NULL', id);
   }
 
   async save(key: ApiKey): Promise<void> {
@@ -261,11 +262,6 @@ class SqlApiKeyRepo implements ApiKeyRepo {
   }
 
   async update(id: string, patch: ApiKeyUpdate): Promise<ApiKey | null> {
-    const hasName = sqliteBoolean(patch.name !== undefined);
-    const hasKey = sqliteBoolean(patch.key !== undefined);
-    const hasEnabled = sqliteBoolean(patch.enabled !== undefined);
-    const hasUpstreamIds = sqliteBoolean(patch.upstreamIds !== undefined);
-    const hasDumpRetention = sqliteBoolean(patch.dumpRetentionSeconds !== undefined);
     const row = await this.db
       .prepare(
         `UPDATE api_keys
@@ -278,11 +274,11 @@ class SqlApiKeyRepo implements ApiKeyRepo {
          RETURNING ${API_KEY_COLUMNS}`,
       )
       .bind(
-        hasName ? 1 : 0, patch.name ?? null,
-        hasKey ? 1 : 0, patch.key ?? null,
-        hasEnabled ? 1 : 0, patch.enabled ? 1 : 0,
-        hasUpstreamIds ? 1 : 0, hasUpstreamIds ? serializeUpstreamIds(patch.upstreamIds!) : null,
-        hasDumpRetention ? 1 : 0, patch.dumpRetentionSeconds ?? null,
+        ...patchBinding(patch.name),
+        ...patchBinding(patch.key),
+        ...patchBinding(patch.enabled),
+        ...patchBinding(patch.upstreamIds === undefined ? undefined : serializeUpstreamIds(patch.upstreamIds)),
+        ...patchBinding(patch.dumpRetentionSeconds),
         id,
       )
       .first<ApiKeyRow>();
@@ -348,45 +344,29 @@ const saveUserStatement = (db: SqlDatabase, user: User) => db.prepare(
      deleted_at = excluded.deleted_at`,
 ).bind(user.id, user.username, user.email, user.passwordHash, user.isAdmin ? 1 : 0, user.createdAt, user.deletedAt);
 
+const users = selectRows(`SELECT ${USER_COLUMNS} FROM users`, toUser);
+
 class SqlUsersRepo implements UsersRepo {
   constructor(private db: SqlDatabase) {}
 
-  async list(): Promise<User[]> {
-    const { results } = await this.db
-      .prepare(`SELECT ${USER_COLUMNS} FROM users WHERE deleted_at IS NULL ORDER BY id`)
-      .all<UserRow>();
-    return results.map(toUser);
+  list() {
+    return users.all(this.db, 'WHERE deleted_at IS NULL ORDER BY id');
   }
 
-  async listIncludingDeleted(): Promise<User[]> {
-    const { results } = await this.db
-      .prepare(`SELECT ${USER_COLUMNS} FROM users ORDER BY id`)
-      .all<UserRow>();
-    return results.map(toUser);
+  listIncludingDeleted() {
+    return users.all(this.db, 'ORDER BY id');
   }
 
-  async getById(id: number): Promise<User | null> {
-    const row = await this.db
-      .prepare(`SELECT ${USER_COLUMNS} FROM users WHERE id = ? AND deleted_at IS NULL`)
-      .bind(id)
-      .first<UserRow>();
-    return row ? toUser(row) : null;
+  getById(id: number) {
+    return users.first(this.db, 'id = ? AND deleted_at IS NULL', id);
   }
 
-  async findByUsername(username: string): Promise<User | null> {
-    const row = await this.db
-      .prepare(`SELECT ${USER_COLUMNS} FROM users WHERE username = ? AND deleted_at IS NULL`)
-      .bind(username)
-      .first<UserRow>();
-    return row ? toUser(row) : null;
+  findByUsername(username: string) {
+    return users.first(this.db, 'username = ? AND deleted_at IS NULL', username);
   }
 
-  async findByEmail(email: string): Promise<User | null> {
-    const row = await this.db
-      .prepare(`SELECT ${USER_COLUMNS} FROM users WHERE email = ? AND deleted_at IS NULL`)
-      .bind(email)
-      .first<UserRow>();
-    return row ? toUser(row) : null;
+  findByEmail(email: string) {
+    return users.first(this.db, 'email = ? AND deleted_at IS NULL', email);
   }
 
   async createNewUser(template: Omit<User, 'id'>): Promise<User> {
@@ -414,7 +394,7 @@ class SqlUsersRepo implements UsersRepo {
 
   async save(user: User, groupIds?: readonly number[]): Promise<void> {
     const save = saveUserStatement(this.db, user);
-    await runStatements(this.db, [save, ...(groupIds === undefined ? [] : userGroupStatements(this.db, user.id, groupIds))]);
+    await runStatements(this.db, [save, ...(groupIds === undefined ? [] : membershipStatements(this.db, 'user_id', user.id, groupIds))]);
   }
 
   async softDelete(id: number): Promise<boolean> {
@@ -443,14 +423,20 @@ const toGroup = (row: GroupRow): Group => ({
   deletedAt: row.deleted_at,
 });
 
-const userGroupStatements = (db: SqlDatabase, userId: number, groupIds: readonly number[]) => {
-  const ids = JSON.stringify(groupIds);
+const membershipStatements = (
+  db: SqlDatabase,
+  owner: 'group_id' | 'user_id',
+  id: number,
+  members: readonly number[],
+) => {
+  const other = owner === 'group_id' ? 'user_id' : 'group_id';
+  const ids = JSON.stringify(members);
   return [
-    db.prepare(`DELETE FROM group_members WHERE user_id = ?
-      AND group_id NOT IN (SELECT CAST(value AS INTEGER) FROM json_each(?))`).bind(userId, ids),
-    db.prepare(`INSERT OR IGNORE INTO group_members (group_id, user_id, created_at)
-      SELECT DISTINCT CAST(value AS INTEGER), ?, ? FROM json_each(?)`)
-      .bind(userId, new Date().toISOString(), ids),
+    db.prepare(`DELETE FROM group_members WHERE ${owner} = ?
+      AND ${other} NOT IN (SELECT CAST(value AS INTEGER) FROM json_each(?))`).bind(id, ids),
+    db.prepare(`INSERT OR IGNORE INTO group_members (${owner}, ${other}, created_at)
+      SELECT DISTINCT ?, CAST(value AS INTEGER), ? FROM json_each(?)`)
+      .bind(id, new Date().toISOString(), ids),
   ];
 };
 
@@ -459,38 +445,25 @@ const saveGroupStatement = (db: SqlDatabase, group: Group) => db.prepare(
    ON CONFLICT (id) DO UPDATE SET name = excluded.name, hue = excluded.hue, deleted_at = excluded.deleted_at`,
 ).bind(group.id, group.name, group.hue, group.createdAt, group.deletedAt);
 
-const groupMemberStatements = (db: SqlDatabase, groupId: number, userIds: readonly number[]) => {
-  const ids = JSON.stringify(userIds);
-  return [
-    db.prepare(`DELETE FROM group_members WHERE group_id = ?
-      AND user_id NOT IN (SELECT CAST(value AS INTEGER) FROM json_each(?))`).bind(groupId, ids),
-    db.prepare(`INSERT OR IGNORE INTO group_members (group_id, user_id, created_at)
-      SELECT ?, CAST(value AS INTEGER), ? FROM json_each(?) GROUP BY value`)
-      .bind(groupId, new Date().toISOString(), ids),
-  ];
-};
+const groups = selectRows(`SELECT ${GROUP_COLUMNS} FROM groups`, toGroup);
 
 class SqlGroupsRepo implements GroupsRepo {
   constructor(private db: SqlDatabase) {}
 
-  async list(): Promise<Group[]> {
-    const { results } = await this.db.prepare(`SELECT ${GROUP_COLUMNS} FROM groups WHERE deleted_at IS NULL ORDER BY id`).all<GroupRow>();
-    return results.map(toGroup);
+  list() {
+    return groups.all(this.db, 'WHERE deleted_at IS NULL ORDER BY id');
   }
 
-  async listIncludingDeleted(): Promise<Group[]> {
-    const { results } = await this.db.prepare(`SELECT ${GROUP_COLUMNS} FROM groups ORDER BY id`).all<GroupRow>();
-    return results.map(toGroup);
+  listIncludingDeleted() {
+    return groups.all(this.db, 'ORDER BY id');
   }
 
-  async getById(id: number): Promise<Group | null> {
-    const row = await this.db.prepare(`SELECT ${GROUP_COLUMNS} FROM groups WHERE id = ? AND deleted_at IS NULL`).bind(id).first<GroupRow>();
-    return row ? toGroup(row) : null;
+  getById(id: number) {
+    return groups.first(this.db, 'id = ? AND deleted_at IS NULL', id);
   }
 
-  async findByName(name: string): Promise<Group | null> {
-    const row = await this.db.prepare(`SELECT ${GROUP_COLUMNS} FROM groups WHERE name = ? AND deleted_at IS NULL`).bind(name).first<GroupRow>();
-    return row ? toGroup(row) : null;
+  findByName(name: string) {
+    return groups.first(this.db, 'name = ? AND deleted_at IS NULL', name);
   }
 
   async create(name: string, hue: number): Promise<Group> {
@@ -516,7 +489,7 @@ class SqlGroupsRepo implements GroupsRepo {
     await this.db.batch([
       this.db.prepare('UPDATE groups SET deleted_at = ? WHERE id IN (SELECT value FROM json_each(?))')
         .bind(new Date().toISOString(), JSON.stringify(groups.map(group => group.id))),
-      ...groups.flatMap(group => [saveGroupStatement(this.db, group), ...groupMemberStatements(this.db, group.id, group.memberIds)]),
+      ...groups.flatMap(group => [saveGroupStatement(this.db, group), ...membershipStatements(this.db, 'group_id', group.id, group.memberIds)]),
     ]);
   }
 
@@ -553,7 +526,7 @@ class SqlGroupsRepo implements GroupsRepo {
   }
 
   async replaceUserGroups(userId: number, groupIds: readonly number[]): Promise<void> {
-    await runStatements(this.db, userGroupStatements(this.db, userId, groupIds));
+    await runStatements(this.db, membershipStatements(this.db, 'user_id', userId, groupIds));
   }
 
   async listMemberIds(groupId: number): Promise<number[]> {
@@ -587,7 +560,7 @@ class SqlGroupsRepo implements GroupsRepo {
   }
 
   async replaceMembers(groupId: number, userIds: readonly number[]): Promise<void> {
-    await runStatements(this.db, groupMemberStatements(this.db, groupId, userIds));
+    await runStatements(this.db, membershipStatements(this.db, 'group_id', groupId, userIds));
   }
 
   async deleteMembershipsByUserId(userId: number): Promise<number> {
@@ -1497,19 +1470,12 @@ class SqlWebSearchConfigRepo implements WebSearchConfigRepo {
 class SqlProxyRepo implements ProxyRepo {
   constructor(private db: SqlDatabase) {}
 
-  async list(): Promise<ProxyRecord[]> {
-    const { results } = await this.db
-      .prepare('SELECT id, name, url, created_at, updated_at, dial_timeout_seconds FROM proxies ORDER BY created_at')
-      .all<ProxyRow>();
-    return results.map(toProxyRecord);
+  list() {
+    return proxies.all(this.db, 'ORDER BY created_at');
   }
 
-  async getById(id: string): Promise<ProxyRecord | null> {
-    const row = await this.db
-      .prepare('SELECT id, name, url, created_at, updated_at, dial_timeout_seconds FROM proxies WHERE id = ?')
-      .bind(id)
-      .first<ProxyRow>();
-    return row ? toProxyRecord(row) : null;
+  getById(id: string) {
+    return proxies.first(this.db, 'id = ?', id);
   }
 
   async insert(input: { id: string; name: string; url: string; dialTimeoutSeconds: number | null }): Promise<ProxyRecord> {
@@ -1532,28 +1498,16 @@ class SqlProxyRepo implements ProxyRepo {
     const existing = await this.getById(id);
     if (!existing) return null;
 
-    const nextName = patch.name ?? existing.name;
-    const nextUrl = patch.url ?? existing.url;
-    // dialTimeoutSeconds is nullable, so distinguish "not in patch" from
-    // "set to null" by hasOwn — `??` would collapse a deliberate clear.
-    const nextDialTimeout = Object.hasOwn(patch, 'dialTimeoutSeconds') ? patch.dialTimeoutSeconds! : existing.dialTimeoutSeconds;
-    const urlChanged = patch.url !== undefined && patch.url !== existing.url;
+    const { name = existing.name, url = existing.url, dialTimeoutSeconds = existing.dialTimeoutSeconds } = patch;
     const updatedAt = new Date().toISOString();
-
     await this.db
       .prepare('UPDATE proxies SET name = ?, url = ?, dial_timeout_seconds = ?, updated_at = ? WHERE id = ?')
-      .bind(nextName, nextUrl, nextDialTimeout, updatedAt, id)
+      .bind(name, url, dialTimeoutSeconds, updatedAt, id)
       .run();
 
     return {
-      record: {
-        ...existing,
-        name: nextName,
-        url: nextUrl,
-        dialTimeoutSeconds: nextDialTimeout,
-        updatedAt,
-      },
-      urlChanged,
+      record: { ...existing, name, url, dialTimeoutSeconds, updatedAt },
+      urlChanged: url !== existing.url,
     };
   }
 
@@ -1626,6 +1580,8 @@ const toProxyRecord = (row: ProxyRow): ProxyRecord => ({
   updatedAt: row.updated_at,
   dialTimeoutSeconds: row.dial_timeout_seconds,
 });
+
+const proxies = selectRows('SELECT id, name, url, created_at, updated_at, dial_timeout_seconds FROM proxies', toProxyRecord);
 
 export const proxyDialBackoffMaxShift = (policy: ProxyDialBackoffPolicy): number =>
   Math.ceil(Math.log2(policy.maxDelaySeconds / policy.initialDelaySeconds));
@@ -1770,83 +1726,49 @@ const toModelAliasRecord = (row: ModelAliasRow): ModelAliasRecord => ({
 const announcedMetadataBind = (value: AnnouncedMetadata | null): string | null =>
   value === null ? null : encodeAnnouncedMetadata(value);
 
+const modelAliases = selectRows(`SELECT ${MODEL_ALIAS_COLUMNS} FROM model_aliases`, toModelAliasRecord);
+
+const aliasValues = (record: ModelAliasRecord): SqlBindValue[] => [
+  record.name,
+  record.kind,
+  record.selection,
+  record.displayName,
+  Number(record.visibleInModelsList),
+  encodeAliasTargets(record.targets),
+  announcedMetadataBind(record.announcedMetadata),
+  record.sortOrder,
+  record.createdAt,
+  record.updatedAt,
+];
+
 class SqlModelAliasesRepo implements ModelAliasesRepo {
   constructor(private db: SqlDatabase) {}
 
-  async list(): Promise<ModelAliasRecord[]> {
-    const { results } = await this.db
-      .prepare(`SELECT ${MODEL_ALIAS_COLUMNS} FROM model_aliases ORDER BY sort_order, created_at`)
-      .all<ModelAliasRow>();
-    return results.map(toModelAliasRecord);
+  list() {
+    return modelAliases.all(this.db, 'ORDER BY sort_order, created_at');
   }
 
-  async getByName(name: string): Promise<ModelAliasRecord | null> {
-    const row = await this.db
-      .prepare(`SELECT ${MODEL_ALIAS_COLUMNS} FROM model_aliases WHERE name = ?`)
-      .bind(name)
-      .first<ModelAliasRow>();
-    return row ? toModelAliasRecord(row) : null;
+  getByName(name: string) {
+    return modelAliases.first(this.db, 'name = ?', name);
   }
 
-  async getById(id: string): Promise<ModelAliasRecord | null> {
-    const row = await this.db
-      .prepare(`SELECT ${MODEL_ALIAS_COLUMNS} FROM model_aliases WHERE id = ?`)
-      .bind(id)
-      .first<ModelAliasRow>();
-    return row ? toModelAliasRecord(row) : null;
+  getById(id: string) {
+    return modelAliases.first(this.db, 'id = ?', id);
   }
 
   async insert(record: ModelAliasRecord): Promise<void> {
-    await this.db
-      .prepare(
-        `INSERT INTO model_aliases (${MODEL_ALIAS_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .bind(
-        record.id,
-        record.name,
-        record.kind,
-        record.selection,
-        record.displayName,
-        record.visibleInModelsList ? 1 : 0,
-        encodeAliasTargets(record.targets),
-        announcedMetadataBind(record.announcedMetadata),
-        record.sortOrder,
-        record.createdAt,
-        record.updatedAt,
-      )
+    await this.db.prepare(`INSERT INTO model_aliases (${MODEL_ALIAS_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(record.id, ...aliasValues(record))
       .run();
   }
 
   async update(record: ModelAliasRecord): Promise<void> {
-    const result = await this.db
-      .prepare(
-        `UPDATE model_aliases SET
-           name = ?,
-           kind = ?,
-           selection = ?,
-           display_name = ?,
-           visible_in_models_list = ?,
-           targets = ?,
-           announced_metadata_json = ?,
-           sort_order = ?,
-           created_at = ?,
-           updated_at = ?
-         WHERE id = ?`,
-      )
-      .bind(
-        record.name,
-        record.kind,
-        record.selection,
-        record.displayName,
-        record.visibleInModelsList ? 1 : 0,
-        encodeAliasTargets(record.targets),
-        announcedMetadataBind(record.announcedMetadata),
-        record.sortOrder,
-        record.createdAt,
-        record.updatedAt,
-        record.id,
-      )
-      .run();
+    const result = await this.db.prepare(
+      `UPDATE model_aliases SET
+         name = ?, kind = ?, selection = ?, display_name = ?, visible_in_models_list = ?,
+         targets = ?, announced_metadata_json = ?, sort_order = ?, created_at = ?, updated_at = ?
+       WHERE id = ?`,
+    ).bind(...aliasValues(record), record.id).run();
     if ((result.meta.changes ?? 0) === 0) throw new Error(`alias ${record.id} not found`);
   }
 

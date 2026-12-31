@@ -48,6 +48,19 @@ for (const [backend, makeRepo] of REPO_BACKENDS) {
     assertEquals(ids, ['up_1', 'up_2']);
   });
 
+  test(`[${backend}] proxy edits preserve omitted settings, clear explicit nulls and distinguish URL changes`, async () => {
+    const { proxies } = await makeRepo();
+    const original = await proxies.insert({ id: 'p', name: 'P', url: 'http://host:3128', dialTimeoutSeconds: 30 });
+    const renamed = await proxies.patch(original.id, { name: 'Renamed' });
+    assertEquals(renamed?.urlChanged, false);
+    assertEquals(renamed?.record.dialTimeoutSeconds, 30);
+    const changed = await proxies.patch(original.id, { url: 'http://other:3128', dialTimeoutSeconds: null });
+    assertEquals(changed?.urlChanged, true);
+    assertEquals(changed?.record.name, 'Renamed');
+    assertEquals(changed?.record.dialTimeoutSeconds, null);
+    assertEquals(await proxies.getById(original.id), changed?.record);
+  });
+
   test(`[${backend}] proxies repo save on id collision preserves createdAt while overwriting config`, async () => {
     const repo = await makeRepo();
     await repo.proxies.insert({ id: 'a', name: 'Old', url: 'socks5://host-a:1080', dialTimeoutSeconds: null });
