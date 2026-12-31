@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   AffinityCodec,
   affinityIdentity,
-  defineAffinityAnalysis,
+  analyzeAffinity,
   selectAffinityCandidates,
 } from '../../../../../src/pipelines/chat/common/lib/affinity.ts';
 import {
@@ -143,10 +143,7 @@ describe('chat/common domain libraries', () => {
     expect(await codec.unwrap(legacyWrapped, 'anthropic:thinking')).toEqual({ kind: 'foreign', value: legacyWrapped });
     expect(() => new AffinityCodec('not-a-valid-secret')).toThrow(TypeError);
 
-    const analysis = defineAffinityAnalysis([identity], candidate =>
-      candidate.upstream.id === 'up_2'
-        ? { kind: 'accepted', degrades: false, preferred: true }
-        : { kind: 'rejected' });
+    const analysis = analyzeAffinity([], [identity]);
     const selected = selectAffinityCandidates([c1, c2], analysis);
     expect('kind' in selected).toBe(false);
     if (!('kind' in selected)) {

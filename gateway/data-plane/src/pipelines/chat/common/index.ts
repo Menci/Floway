@@ -1,19 +1,15 @@
 export {
-  ACCEPT_ALL_AFFINITY_ANALYSIS,
   AffinityCodec,
   affinityIdentity,
-  defineAffinityAnalysis,
-  analyzeOptionalAffinity,
-  type OptionalAffinity,
+  affinityIdentityOf,
+  analyzeAffinity,
   isIncompatibleAffinityProjection,
   projectOpaqueBlobForTarget,
-  projectOptionalAffinityBlob,
-  targetCompatibilityIdentity,
   toOpaqueBlobAffinity,
   type AffinityEgressOptions,
   type AffinityUnwrapResult,
-  type DecodedAffinityBlob,
-  type OpaqueBlobIngressAction,
+  type AffinityIdentity,
+  type OptionalAffinity,
 } from './lib/affinity.ts';
 export {
   applyRulesToAnthropicMessages,

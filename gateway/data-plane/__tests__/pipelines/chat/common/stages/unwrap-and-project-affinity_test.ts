@@ -6,12 +6,17 @@ import {
 } from '../../../../../src/pipelines/chat/anthropic-messages/lib/affinity.ts';
 import {
   affinityIdentity,
-  defineAffinityAnalysis,
+  analyzeAffinity,
+  selectAffinityCandidates,
 } from '../../../../../src/pipelines/chat/common/lib/affinity.ts';
 import { affinityCodecFor } from '../../../../../src/pipelines/chat/common/lib/codecs.ts';
 import { hasOpaqueBlobAffinity } from '../../../../../src/pipelines/chat/common/lib/opaque-blob-affinity.ts';
 import { createProjectAffinityIngressStage } from '../../../../../src/pipelines/chat/common/stages/project-affinity-ingress.ts';
 import { createUnwrapAffinityStage } from '../../../../../src/pipelines/chat/common/stages/unwrap-affinity.ts';
+import {
+  projectOpenAIResponsesAffinityIngress,
+  unwrapOpenAIResponsesAffinity,
+} from '../../../../../src/pipelines/chat/openai-responses/lib/affinity.ts';
 import {
   GATEWAY_CORE_RESPONSE,
   gatewaySpace,
@@ -58,11 +63,16 @@ describe('chat/common/stages/unwrap-and-project-affinity', () => {
         unwrapCalls += 1;
         return {
           payload: { ...payload, user: 'annotated' },
-          analysis: defineAffinityAnalysis([], candidate => ({
-            kind: 'accepted',
-            degrades: candidate.upstream.id === 'up_1',
-            preferred: candidate.upstream.id === 'up_2',
-          })),
+          analysis: analyzeAffinity([{
+            blob: {
+              kind: 'owned',
+              version: 2,
+              affinity: { upstreamId: c2.upstream.id, modelId: c2.model.id },
+              opaqueBlobCompatibilityIdentity: affinityIdentity(c2.upstream, c2.model).opaqueBlobCompatibilityIdentity,
+              value: 'native',
+            },
+            loss: 'reasoning',
+          }]),
         };
       },
       routingUnavailableError: message => protocolError(400, openaiErrorBody(message, 'invalid_request_error')),
@@ -114,7 +124,7 @@ describe('chat/common/stages/unwrap-and-project-affinity', () => {
     const stage = createUnwrapAffinityStage('anthropicMessages', {
       unwrap: payload => ({
         payload,
-        analysis: defineAffinityAnalysis([requiredIdentity], () => ({ kind: 'rejected' })),
+        analysis: analyzeAffinity([], [requiredIdentity]),
       }),
       routingUnavailableError: message => protocolError(400, {
         type: 'error',
@@ -164,6 +174,21 @@ describe('chat/common/stages/unwrap-and-project-affinity', () => {
       streamError: null,
     });
     expect(baseEnv.dumpStubs.stored[0]?.record.meta.error).toEqual({ kind: 'gateway' });
+  });
+
+  it('inherits a synthetic Responses carrier for program output and prefers the original model within a compatible pool', async () => {
+    const codec = affinityCodecFor(createTestPipelineEnv().services.auth);
+    const owner = makeTestCandidate();
+    const sibling = makeTestCandidate({ model: { id: 'sibling' } });
+    const other = makeTestCandidate({ upstream: { id: 'other' } });
+    const identity = affinityIdentity(owner.upstream, owner.model);
+    const encrypted = await codec.wrap(undefined, identity, 'openai-responses.reasoning.encrypted_content', { syntheticItem: true });
+    const output = { type: 'program_output', id: 'po', call_id: 'call', result: 'ok', status: 'completed' } as const;
+    const { payload, analysis } = await unwrapOpenAIResponsesAffinity({
+      input: [{ type: 'reasoning', summary: [], encrypted_content: encrypted }, output],
+    }, codec);
+    expect(selectAffinityCandidates([other, sibling, owner], analysis)).toEqual([owner, sibling]);
+    expect(projectOpenAIResponsesAffinityIngress(payload, identity.opaqueBlobCompatibilityIdentity).input).toEqual([output]);
   });
 
   it('projects [OPAQUE_BLOB_AFFINITY] per attempt across runFailoverStage retries immutably and strips symbols', async () => {
@@ -232,6 +257,8 @@ describe('chat/common/stages/unwrap-and-project-affinity', () => {
               role: 'assistant',
               content: [
                 { type: 'thinking', thinking: 'hmm', signature: wrappedSig },
+                { type: 'thinking', thinking: 'inherited', signature: '' },
+                { type: 'thinking', thinking: 'external', signature: 'external-signature' },
                 { type: 'text', text: 'answer' },
               ],
             },
@@ -260,7 +287,10 @@ describe('chat/common/stages/unwrap-and-project-affinity', () => {
     const c1Assistant = seenByAttempt[1]!.payload.messages[0]!;
     expect(c1Assistant.role).toBe('assistant');
     if (c1Assistant.role === 'assistant' && Array.isArray(c1Assistant.content)) {
-      expect(c1Assistant.content).toEqual([{ type: 'text', text: 'answer' }]);
+      expect(c1Assistant.content).toEqual([
+        { type: 'thinking', thinking: 'external', signature: 'external-signature' },
+        { type: 'text', text: 'answer' },
+      ]);
     }
   });
 });

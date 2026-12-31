@@ -1,5 +1,5 @@
 import {
-  analyzeOptionalAffinity,
+  analyzeAffinity,
   projectOpaqueBlobForTarget,
   toOpaqueBlobAffinity,
   type AffinityCodec,
@@ -45,7 +45,7 @@ export const createPartAffinity = <Payload, Turn, Part extends object>(spec: {
         if (blob.kind === 'foreign') continue;
         // Unmarked reasoning inherits the turn's affinity. A foreign signature
         // still marks its own part and never inherits from another carrier.
-        entries.push({ blob, carriesReasoning: unmarked || spec.reasoning(part) });
+        entries.push({ blob, loss: unmarked || spec.reasoning(part) ? 'reasoning' : 'value' });
         next ??= parts.slice();
         next[i] = withOpaqueBlobAffinity(part, { [carrier.slot]: toOpaqueBlobAffinity(blob) });
       }
@@ -55,7 +55,7 @@ export const createPartAffinity = <Payload, Turn, Part extends object>(spec: {
     }
     return {
       payload: annotated ? spec.withTurns(payload, annotated) : payload,
-      analysis: analyzeOptionalAffinity(entries),
+      analysis: analyzeAffinity(entries),
     };
   },
 

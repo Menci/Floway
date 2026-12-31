@@ -1,5 +1,5 @@
 import {
-  analyzeOptionalAffinity,
+  analyzeAffinity,
   hasOpaqueBlobAffinity,
   isIncompatibleAffinityProjection,
   projectOpaqueBlobForTarget,
@@ -81,7 +81,7 @@ export const unwrapOpenAIChatCompletionsAffinity = async <TText extends TextValu
     if (typeof message.reasoning_opaque === 'string') {
       const blob = await codec.unwrap(message.reasoning_opaque, 'openai-chat-completions.reasoning_opaque');
       if (blob.kind === 'owned') {
-        entries.push({ blob, carriesReasoning: hasReasoning(message) });
+        entries.push({ blob, loss: hasReasoning(message) ? 'reasoning' : 'value' });
         next = withOpaqueBlobAffinity(message, { reasoning_opaque: toOpaqueBlobAffinity(blob) });
       }
     }
@@ -93,7 +93,7 @@ export const unwrapOpenAIChatCompletionsAffinity = async <TText extends TextValu
         if (!isArrayAffinityCarrierEntry(entry, entryType)) continue;
         const blob = await codec.unwrap(entry.data, domain);
         if (blob.kind === 'foreign') continue;
-        entries.push({ blob, carriesReasoning: true });
+        entries.push({ blob, loss: 'reasoning' });
         annotated ??= values.slice();
         annotated[i] = withOpaqueBlobAffinity(entry, { data: toOpaqueBlobAffinity(blob) });
       }
@@ -107,7 +107,7 @@ export const unwrapOpenAIChatCompletionsAffinity = async <TText extends TextValu
       messages[index] = next;
     }
   }
-  return { payload: messages ? { ...payload, messages } : payload, analysis: analyzeOptionalAffinity(entries) };
+  return { payload: messages ? { ...payload, messages } : payload, analysis: analyzeAffinity(entries) };
 };
 
 export const projectOpenAIChatCompletionsAffinityIngress = <TText extends TextValue = string>(
