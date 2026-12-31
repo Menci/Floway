@@ -163,7 +163,7 @@ export function ScopeExpression({ className, data, framed = false, onChange, onN
     }
     // A replaced editor, even for the same segment, must not commit its predecessor's draft.
     window.setTimeout(() => {
-      if (inputRef.current === input) commitBlur();
+      if (inputRef.current === input && document.activeElement !== input) commitBlur();
     });
   };
 

@@ -81,7 +81,7 @@ test('read-only mode closes an active draft and cancels its deferred blur', asyn
   fireEvent.click(screen.getByRole('button', { name: 'gpt-5' }));
   const input = screen.getByRole('combobox', { name: 'Model' });
   fireEvent.change(input, { target: { value: 'uncommitted' } });
-  fireEvent.blur(input);
+  input.blur();
   rerender(<ScopeEditor data={data} onChange={changed} readOnly value={value} />);
   expect(screen.queryByRole('combobox')).toBeNull();
   expect(screen.queryByRole('button', { name: 'gpt-5' })).toBeNull();
@@ -130,9 +130,24 @@ test('preserves the existing regex kind when a model draft loses focus', async (
   fireEvent.click(container.querySelector('.floway-scope-expression-regex')!.closest('button')!);
   const input = screen.getByRole('combobox', { name: 'Model' });
   fireEvent.change(input, { target: { value: '^future-' } });
-  fireEvent.blur(input);
+  input.blur();
 
   await waitFor(() => expect(changed).toHaveBeenLastCalledWith({ kind: 'upstreamModel', upstreamId: 'up_a', model: { kind: 'regex', value: '^future-' } }));
+});
+
+test('refocusing the same input cancels its deferred blur without losing the draft', async () => {
+  const { changed } = renderEditor({ kind: 'upstreamModel', upstreamId: 'up_a', model: { kind: 'exact', value: 'gpt-5' } });
+  fireEvent.click(screen.getByRole('button', { name: 'gpt-5' }));
+  const input = screen.getByRole<HTMLInputElement>('combobox', { name: 'Model' });
+  fireEvent.change(input, { target: { value: 'draft-model' } });
+  input.blur();
+  input.focus();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(changed).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(input);
+  expect(input.value).toBe('draft-model');
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(changed).toHaveBeenLastCalledWith({ kind: 'upstreamModel', upstreamId: 'up_a', model: { kind: 'exact', value: 'draft-model' } });
 });
 
 test('commits a model synchronously before focus reaches a submit action', () => {
@@ -155,7 +170,7 @@ test('does not commit an upstream draft on blur without selecting a real upstrea
   fireEvent.change(input, { target: { value: 'up_future' } });
   expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual(['Copilot', 'vLLM']);
   fireEvent.keyDown(input, { key: 'Tab', code: 'Tab' });
-  fireEvent.blur(input);
+  input.blur();
 
   await waitFor(() => expect(screen.queryByRole('combobox')).toBeNull());
   expect(changed).not.toHaveBeenCalled();
@@ -266,7 +281,7 @@ test('blur commits the same top matching candidate as Enter for edited resource 
   fireEvent.click(screen.getByRole('button', { name: 'Copilot' }));
   const input = screen.getByRole('combobox', { name: 'Resource' });
   fireEvent.change(input, { target: { value: 'v' } });
-  fireEvent.blur(input);
+  input.blur();
 
   await waitFor(() => expect(changed).toHaveBeenLastCalledWith({ kind: 'upstream', upstreamId: 'up_b' }));
   expect(screen.queryByRole('combobox')).toBeNull();
