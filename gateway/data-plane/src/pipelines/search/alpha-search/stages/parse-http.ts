@@ -1,16 +1,9 @@
 import { z } from 'zod';
 
-import {
-  jsonErrorHttpResponse,
-  type GatewayServices,
-  type InboundHttpResponseValue,
-  type InboundHttpRequestBody,
-} from '../../../common/index.ts';
+import { createParseHttpStage } from '../../../common/index.ts';
 import { readSafeJsonInteger, type MaybeRaw } from '@floway-dev/json-shared';
-import { defineStep, required, service } from '@floway-dev/pipeline';
-import {
-  openaiErrorBody,
-} from '@floway-dev/protocols/common';
+import { required } from '@floway-dev/pipeline';
+import { openaiErrorBody } from '@floway-dev/protocols/common';
 import {
   OPENAI_ALPHA_SEARCH_CONTEXT_SIZES,
   type OpenAIAlphaSearchPayload,
@@ -62,43 +55,13 @@ const alphaSearchRequestSchema = z.looseObject({
   settings: searchSettingsSchema.exactOptional(),
 }) satisfies z.ZodType<OpenAIAlphaSearchPayload>;
 
-export const parseAlphaSearchHttpStage = defineStep({
-  name: 'gateway:alpha-search:parse-http',
-  services: service<GatewayServices>(),
-  request: {
-    needs: {
-      'inbound.http.url': required<string>(),
-      'inbound.http.method': required<string>(),
-      'inbound.http.body': required<InboundHttpRequestBody>(),
-    },
-    consumes: ['inbound.http.url', 'inbound.http.method', 'inbound.http.body'],
-    provides: {
-      payload: required<OpenAIAlphaSearchPayload>(),
-    },
+export const parseAlphaSearchHttpStage = createParseHttpStage(
+  'gateway:alpha-search:parse-http',
+  { payload: required<OpenAIAlphaSearchPayload>() },
+  body => {
+    if (body.kind !== 'json') return { error: openaiErrorBody('Malformed JSON in request body') };
+    const validated = alphaSearchRequestSchema.safeParse(body.value);
+    if (!validated.success) return { error: openaiErrorBody(validated.error.issues[0]?.message ?? 'Invalid input') };
+    return { payload: validated.data };
   },
-  shortCircuit: {
-    'inbound.http.response': required<InboundHttpResponseValue>(),
-  },
-  execute: async (req, scope) => {
-    const { 'inbound.http.url': _url, 'inbound.http.method': _method, 'inbound.http.body': rawBody, ...rest } = req;
-    const invalid = (message: string) => {
-      scope.services.dump?.error('gateway');
-      return jsonErrorHttpResponse(400, openaiErrorBody(message));
-    };
-
-    if (rawBody.kind !== 'json') {
-      return invalid('Malformed JSON in request body');
-    }
-
-    const validated = alphaSearchRequestSchema.safeParse(rawBody.value);
-    if (!validated.success) {
-      const issue = validated.error.issues[0];
-      return invalid(issue?.message ?? 'Invalid input');
-    }
-
-    return await scope.next({
-      ...rest,
-      payload: validated.data,
-    });
-  },
-});
+);

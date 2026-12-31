@@ -142,6 +142,7 @@ export {
   createEncodeInboundProtocolResponseStage,
   createEncodeProtocolResponseStage,
 } from './stages/encode-protocol-response.ts';
+export { createParseHttpStage } from './stages/parse-http.ts';
 export {
   createReadHttpRequestStage,
   readHttpRequestStage,
