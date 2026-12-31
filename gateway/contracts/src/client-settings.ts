@@ -69,36 +69,27 @@ export interface ModelPatternMatch {
   readonly modelId: string;
 }
 
-export const matchModelPattern = (
-  modelIds: readonly string[],
-  patterns: readonly string[],
-): ModelPatternMatch | null => {
-  for (let patternIndex = 0; patternIndex < patterns.length; patternIndex++) {
-    const pattern = patterns[patternIndex]!;
-    const fullMatch = new RegExp(`^(?:${pattern})$`);
-    const modelId = modelIds.find(candidate => fullMatch.test(candidate));
-    if (modelId !== undefined) return { patternIndex, modelId };
-  }
-  return null;
-};
-
-export const matchModelPatterns = (
-  modelIds: readonly string[],
-  patterns: readonly string[],
-): ModelPatternMatch[] => {
+function* matchingModels(modelIds: readonly string[], patterns: readonly string[]): Generator<ModelPatternMatch, void> {
   const seen = new Set<string>();
-  const matches: ModelPatternMatch[] = [];
-  for (let patternIndex = 0; patternIndex < patterns.length; patternIndex++) {
-    const pattern = patterns[patternIndex]!;
+  for (const [patternIndex, pattern] of patterns.entries()) {
     const fullMatch = new RegExp(`^(?:${pattern})$`);
     for (const modelId of modelIds) {
       if (seen.has(modelId) || !fullMatch.test(modelId)) continue;
       seen.add(modelId);
-      matches.push({ patternIndex, modelId });
+      yield { patternIndex, modelId };
     }
   }
-  return matches;
-};
+}
+
+export const matchModelPattern = (
+  modelIds: readonly string[],
+  patterns: readonly string[],
+): ModelPatternMatch | null => matchingModels(modelIds, patterns).next().value ?? null;
+
+export const matchModelPatterns = (
+  modelIds: readonly string[],
+  patterns: readonly string[],
+): ModelPatternMatch[] => [...matchingModels(modelIds, patterns)];
 
 export const isOpenAIResponsesRetentionSeconds = (value: unknown): value is number =>
   typeof value === 'number'

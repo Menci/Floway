@@ -5,6 +5,7 @@ import { useTranslation } from '../../i18n/translation';
 import { ChoiceDropdown, formatInheritedLabel } from './controls';
 import {
   isValidModelPattern,
+  matchModelPattern,
   matchModelPatterns,
   type ResolvedSettingValue,
 } from '@floway-dev/gateway-contracts';
@@ -157,10 +158,13 @@ export function ModelPatternListCard({
     },
   });
 
-  const allMatches = !hasInvalid && preview?.status === 'ready'
-    ? matchModelPatterns(preview.modelIds, effectiveRules)
-    : [];
-  const matchedEntries = matchMode === 'first' ? allMatches.slice(0, 1) : allMatches;
+  const matches = () => {
+    if (hasInvalid || preview?.status !== 'ready') return [];
+    if (matchMode === 'all') return matchModelPatterns(preview.modelIds, effectiveRules);
+    const first = matchModelPattern(preview.modelIds, effectiveRules);
+    return first ? [first] : [];
+  };
+  const matchedEntries = matches();
   const activePatternIndexes = new Set(matchedEntries.map(entry => entry.patternIndex));
 
   const customLabel = t('settings.client.modelPatterns.custom');
