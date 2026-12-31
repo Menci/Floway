@@ -61,33 +61,25 @@ const teeReplayableBody = (source: ReplayableBody): ReplayableBodyTee => {
   let pendingSourceRead: Promise<ReadableStreamReadResult<Uint8Array>> | null = null;
   let captureController: ReadableStreamDefaultController<Uint8Array> | null = null;
   let captureWaiting = false;
-  let resolveCaptureReady: (() => void) | null = null;
-  let resolveCapturePullWait: (() => void) | null = null;
+  const waiting: Record<'wire' | 'capture', (() => void) | null> = { wire: null, capture: null };
 
   // Helpers read closure-mutated state after `await` boundaries without stale narrowing.
   const currentWireState = (): WireState => wireState;
   const currentCaptureState = (): CaptureState => captureState;
   const isCaptureWaiting = (): boolean => captureWaiting;
 
-  const wake = (slot: 'wire' | 'capture'): void => {
-    if (slot === 'wire') {
-      const resolve = resolveCaptureReady;
-      resolveCaptureReady = null;
-      resolve?.();
-      return;
-    }
-    const resolve = resolveCapturePullWait;
-    resolveCapturePullWait = null;
-    resolve?.();
+  const wait = (side: keyof typeof waiting) => new Promise<void>(resolve => {
+    waiting[side] = resolve;
+  });
+
+  const wake = (side: keyof typeof waiting): void => {
+    waiting[side]?.();
+    waiting[side] = null;
   };
 
   const wakeAll = (): void => {
-    const wire = resolveCaptureReady;
-    const capture = resolveCapturePullWait;
-    resolveCaptureReady = null;
-    resolveCapturePullWait = null;
-    wire?.();
-    capture?.();
+    wake('wire');
+    wake('capture');
   };
 
   const ensureSourceReader = (): ReadableStreamDefaultReader<Uint8Array> =>
@@ -140,9 +132,7 @@ const teeReplayableBody = (source: ReplayableBody): ReplayableBodyTee => {
         while (currentWireState() === 'unopened' || currentWireState() === 'open') {
           captureWaiting = true;
           wake('wire');
-          await new Promise<void>(resolve => {
-            resolveCapturePullWait = resolve;
-          });
+          await wait('capture');
           if (currentCaptureState() === 'closed') return;
           if (!isCaptureWaiting()) return;
         }
@@ -174,6 +164,14 @@ const teeReplayableBody = (source: ReplayableBody): ReplayableBodyTee => {
     },
   }, { highWaterMark: 0 });
 
+  const detachWire = (reason?: unknown): Promise<void> | void => {
+    if (wireState !== 'unopened' && wireState !== 'open') return;
+    wireState = 'detached';
+    wake('wire');
+    if (currentCaptureState() !== 'active') return cancelSourceReader(reason);
+    if (pendingSourceRead === null) wake('capture');
+  };
+
   const wireBody: ReplayableBody = {
     contentLength: source.contentLength,
     open: () => {
@@ -186,9 +184,7 @@ const teeReplayableBody = (source: ReplayableBody): ReplayableBodyTee => {
       return new ReadableStream<Uint8Array>({
         async pull(wireController) {
           if (fallbackReader === null && currentWireState() === 'open' && currentCaptureState() === 'active' && !isCaptureWaiting()) {
-            await new Promise<void>(resolve => {
-              resolveCaptureReady = resolve;
-            });
+            await wait('wire');
           }
           if (fallbackReader !== null || (currentWireState() !== 'open' && !wirePulled)) {
             try {
@@ -275,28 +271,10 @@ const teeReplayableBody = (source: ReplayableBody): ReplayableBodyTee => {
             await cancelReader(reader, reason);
             return;
           }
-          if (currentWireState() !== 'open') return;
-          wireState = 'detached';
-          wake('wire');
-          if (currentCaptureState() === 'active') {
-            if (pendingSourceRead === null) wake('capture');
-          } else {
-            await cancelSourceReader(reason);
-          }
+          await detachWire(reason);
         },
       }, { highWaterMark: 0 });
     },
-  };
-
-  const detachWire = (): void => {
-    if (wireState !== 'unopened' && wireState !== 'open') return;
-    wireState = 'detached';
-    wake('wire');
-    if (currentCaptureState() === 'active') {
-      if (pendingSourceRead === null) wake('capture');
-    } else {
-      void cancelSourceReader();
-    }
   };
 
   return {
@@ -313,7 +291,7 @@ const teeReplayableBody = (source: ReplayableBody): ReplayableBodyTee => {
       wireState = 'detached';
       wakeAll();
     },
-    detachWire,
+    detachWire: () => { void detachWire(); },
     isWireOpen: () => wireState === 'open',
     abortCapture: () => {
       wireState = 'detached';
@@ -408,7 +386,8 @@ export const beginCapturedRequestBody = <TBody extends CapturableRequestBody>(
         activeTee = null;
       };
       return {
-        ...recorder,
+        recordResponse: response => recorder.recordResponse(response),
+        recordChunk: chunk => recorder.recordChunk(chunk),
         finish: () => { detachOnce(); recorder.finish(); },
         cancel: reason => { detachOnce(); recorder.cancel(reason); },
         fail: error => { detachOnce(); recorder.fail(error); },

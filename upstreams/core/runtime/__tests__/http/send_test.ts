@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from 'vitest';
 
-import { sendHttp } from '../../src/http/send.ts';
+import { beginCapturedRequestBody, sendHttp } from '../../src/http/send.ts';
 import type { HttpCaptureRecorder, HttpCaptureRequest } from '../../src/http/types.ts';
 import { OAuthRefreshTimeoutError } from '../../src/oauth.ts';
 import {
@@ -219,6 +219,48 @@ describe('sendHttp', () => {
         expect(new TextDecoder().decode(capturedBytes)).toContain('name="model"\r\n\r\nwhisper-1');
       }
     }
+  });
+
+  test('forwards recorder methods when the response starts during an active upload', async () => {
+    class Recorder implements HttpCaptureRecorder {
+      readonly chunks: Uint8Array[] = [];
+      recordResponse() {}
+      recordChunk(chunk: Uint8Array) { this.chunks.push(chunk); }
+      finish() {}
+      cancel() {}
+      fail() {}
+    }
+    const recorder = new Recorder();
+    let captured!: Promise<Uint8Array>;
+    const request = beginCapturedRequestBody(({ body }) => {
+      if (!(body instanceof ReadableStream)) throw new Error('Expected streaming capture');
+      captured = new Response(body).bytes();
+      return recorder;
+    }, {
+      upstreamId: 'partial',
+      url: 'https://api.example.test/upload',
+      method: 'POST',
+      headers: [],
+      body: {
+        contentLength: 2,
+        open: () => new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(Uint8Array.of(1));
+            controller.enqueue(Uint8Array.of(2));
+            controller.close();
+          },
+        }),
+      },
+    });
+
+    const reader = request.wireBody.open().getReader();
+    expect((await reader.read()).value).toEqual(Uint8Array.of(1));
+    const response = request.onResponseStarted({ status: 200, headers: [] })!;
+    response.recordChunk(Uint8Array.of(3));
+    response.finish();
+    expect(await captured).toEqual(Uint8Array.of(1, 2));
+    expect(recorder.chunks).toEqual([Uint8Array.of(3)]);
+    await reader.cancel();
   });
 
   test('tee handles proxy retry re-opens, unopened wire on dial failure, abort cleanup, and unlocked metadata spies', async () => {
