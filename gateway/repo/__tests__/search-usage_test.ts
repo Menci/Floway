@@ -20,6 +20,7 @@ const exerciseWebSearchUsageRepo = async (repo: WebSearchUsageRepo) => {
   await repo.record({ backend: 'microsoft-web-iq', keyId: 'key_a', action: 'search', hour: '2026-04-25T11', requests: 4 });
   await repo.record({ backend: 'tavily', keyId: 'key_b', action: 'search', hour: '2026-04-25T12', requests: 8 });
   await repo.record({ backend: 'tavily', keyId: 'key_a', action: 'search', hour: '2026-04-25T13', requests: 16 });
+  await repo.record({ backend: 'deepseek', keyId: 'key_a', action: 'fetch_page', hour: '2026-04-25T12', requests: 2 });
 
   assertEquals(
     await repo.query({
@@ -65,6 +66,13 @@ const exerciseWebSearchUsageRepo = async (repo: WebSearchUsageRepo) => {
         action: 'search',
         hour: '2026-04-25T11',
         requests: 4,
+      },
+      {
+        backend: 'deepseek',
+        keyId: 'key_a',
+        action: 'fetch_page',
+        hour: '2026-04-25T12',
+        requests: 2,
       },
       {
         backend: 'tavily',

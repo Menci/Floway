@@ -11,11 +11,9 @@ test('resolveConfiguredWebSearchBackend returns disabled, missing-credential, or
 
   assertEquals(
     resolveConfiguredWebSearchBackend({
+      ...DEFAULT_WEB_SEARCH_CONFIG,
       backend: 'tavily',
-      tavily: { apiKey: '' },
       microsoftWebIq: { apiKey: 'ms-test' },
-      jina: { apiKey: '' },
-      passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
     }),
     {
       type: 'missing-credential',
@@ -24,11 +22,10 @@ test('resolveConfiguredWebSearchBackend returns disabled, missing-credential, or
   );
 
   const resolved = resolveConfiguredWebSearchBackend({
+    ...DEFAULT_WEB_SEARCH_CONFIG,
     backend: 'microsoft-web-iq',
     tavily: { apiKey: 'tvly-test' },
     microsoftWebIq: { apiKey: 'ms-test' },
-    jina: { apiKey: '' },
-    passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
   });
 
   assertEquals(resolved.type, 'enabled');
@@ -50,11 +47,9 @@ test('testWebSearchConfigConnection returns structured disabled and missing-cred
 
   expect(
     await testWebSearchConfigConnection({
+      ...DEFAULT_WEB_SEARCH_CONFIG,
       backend: 'tavily',
-      tavily: { apiKey: '' },
       microsoftWebIq: { apiKey: 'ms-test' },
-      jina: { apiKey: '' },
-      passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
     }),
   ).toMatchObject(
     {

@@ -15,6 +15,7 @@ test('loadWebSearchConfig strict-parses a stored row and trims valid api keys', 
     tavily: { apiKey: '  tvly-trim  ' },
     microsoftWebIq: { apiKey: '  ms-trim  ' },
     jina: { apiKey: '  jina-trim  ' },
+    deepseek: { apiKey: '  deepseek-trim  ' },
     passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
   });
 
@@ -23,13 +24,14 @@ test('loadWebSearchConfig strict-parses a stored row and trims valid api keys', 
     tavily: { apiKey: 'tvly-trim' },
     microsoftWebIq: { apiKey: 'ms-trim' },
     jina: { apiKey: 'jina-trim' },
+    deepseek: { apiKey: 'deepseek-trim' },
     passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
   });
 });
 
 test('parseWebSearchConfigStrict throws on missing required fields', () => {
   assertThrows(
-    () => parseWebSearchConfigStrict({ backend: 'disabled', tavily: {}, microsoftWebIq: { apiKey: '' }, jina: { apiKey: '' } }),
+    () => parseWebSearchConfigStrict({ ...DEFAULT_WEB_SEARCH_CONFIG, tavily: {} }),
     Error,
   );
 });
@@ -41,16 +43,15 @@ test('parseWebSearchConfigStrict requires upstream and model when passthrough is
   }), Error);
 });
 
-test('current SQL schema round-trips Microsoft Web IQ configuration', async () => {
+test('current SQL schema round-trips Microsoft Web IQ and DeepSeek credentials', async () => {
   const repo = new SqlRepo(await createSqliteTestDb());
   initRepo(repo);
 
   const config: WebSearchConfig = {
-    backend: 'microsoft-web-iq',
-    tavily: { apiKey: '' },
+    ...DEFAULT_WEB_SEARCH_CONFIG,
+    backend: 'deepseek',
     microsoftWebIq: { apiKey: 'web-iq-test' },
-    jina: { apiKey: '' },
-    passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
+    deepseek: { apiKey: 'deepseek-test' },
   };
   await repo.webSearchConfig.save(config);
   assertEquals(await loadWebSearchConfig(), config);

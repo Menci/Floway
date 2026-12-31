@@ -43,6 +43,7 @@ test('/api/search-config PUT persists config and POST /test returns preview', as
         tavily: { apiKey: 'tvly-test' },
         microsoftWebIq: { apiKey: 'ms-test' },
         jina: { apiKey: 'jina-test' },
+        deepseek: { apiKey: 'deepseek-test' },
         passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
       };
 
@@ -52,6 +53,7 @@ test('/api/search-config PUT persists config and POST /test returns preview', as
         body: JSON.stringify(config),
       });
       assertEquals(putResponse.status, 200);
+      assertEquals(await putResponse.json(), config);
 
       const testResponse = await requestApp('/api/search-config/test', {
         method: 'POST',

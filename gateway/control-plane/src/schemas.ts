@@ -44,6 +44,7 @@ import {
   SUPPORTED_LANGUAGES,
   type MetricsBucketGranularity,
   tokenUsageUnattributedUserId,
+  WEB_SEARCH_BACKEND_NAMES,
 } from '@floway-dev/gateway-contracts';
 import type { SingleSignOnSettings } from '@floway-dev/gateway-repo';
 import {
@@ -415,10 +416,11 @@ export const upstreamOptionsQuery = z.object({ view: z.enum(['key', 'view', 'all
 // --- search config ---
 
 export const webSearchConfigSchema = z.object({
-  backend: z.enum(['disabled', 'tavily', 'microsoft-web-iq', 'jina']),
+  backend: z.enum(['disabled', ...WEB_SEARCH_BACKEND_NAMES]),
   tavily: z.object({ apiKey: z.string() }),
   microsoftWebIq: z.object({ apiKey: z.string() }),
   jina: z.object({ apiKey: z.string() }),
+  deepseek: z.object({ apiKey: z.string() }),
   passthroughOpenAiSearch: z.object({
     enabled: z.boolean(),
     upstreamId: z.string(),

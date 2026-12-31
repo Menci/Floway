@@ -798,7 +798,11 @@ export const parseImportData = async (
 
   let searchConfig: WebSearchConfig;
   try {
-    searchConfig = parseWebSearchConfigStrict(value.searchConfig);
+    const raw = value.searchConfig;
+    // Backups from before DeepSeek have no credential slot for it.
+    searchConfig = parseWebSearchConfigStrict(
+      isRecord(raw) && raw.backend !== 'deepseek' && !hasOwn(raw, 'deepseek') ? { ...raw, deepseek: { apiKey: '' } } : raw,
+    );
   } catch (cause) {
     return { type: 'invalid', error: `invalid searchConfig: ${messageFor(cause)}` };
   }
