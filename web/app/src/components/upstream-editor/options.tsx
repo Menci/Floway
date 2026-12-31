@@ -172,16 +172,12 @@ function OverridableEnumControl({
   );
 }
 
-const presetOrStringEquals = (
-  a: PresetOrStringOptionValue | undefined,
-  b: PresetOrStringOptionValue | undefined,
-): boolean => {
-  if (a === b) return true;
-  if (a === undefined || b === undefined) return false;
-  if ('preset' in a && 'preset' in b) return a.preset === b.preset;
-  if ('value' in a && 'value' in b) return a.value === b.value;
-  return false;
-};
+const presetOrStringToken = (value: PresetOrStringOptionValue | undefined): string =>
+  value === undefined
+    ? INHERIT_OPTION_VALUE
+    : 'preset' in value
+      ? `${PRESET_OPTION_PREFIX}${value.preset}`
+      : `${SUGGESTION_OPTION_PREFIX}${value.value}`;
 
 function OverridablePresetComboboxControl({
   ariaLabel,
@@ -210,10 +206,11 @@ function OverridablePresetComboboxControl({
 
   const isPreset = value !== undefined && 'preset' in value;
   const customFromProp = value !== undefined && 'value' in value ? value.value : '';
-  const [syncedValue, setSyncedValue] = useState(value);
+  const currentToken = presetOrStringToken(value);
+  const [syncedToken, setSyncedToken] = useState(currentToken);
   const [draft, setDraft] = useState(customFromProp);
-  if (!presetOrStringEquals(value, syncedValue)) {
-    setSyncedValue(value);
+  if (currentToken !== syncedToken) {
+    setSyncedToken(currentToken);
     setDraft(customFromProp);
   }
 
@@ -225,23 +222,26 @@ function OverridablePresetComboboxControl({
   const placeholder = showingCustomText ? undefined : (presetLabel ?? inheritLabel);
   const selectedOptions = showingCustomText
     ? uniqueSuggestions.includes(draft) ? [`${SUGGESTION_OPTION_PREFIX}${draft}`] : []
-    : value === undefined
-      ? [INHERIT_OPTION_VALUE]
-      : isPreset
-        ? [`${PRESET_OPTION_PREFIX}${value.preset}`]
-        : [];
+    : value === undefined || isPreset
+      ? [currentToken]
+      : [];
+
+  const commit = (next: PresetOrStringOptionValue | undefined, nextDraft = '') => {
+    setDraft(nextDraft);
+    setSyncedToken(presetOrStringToken(next));
+    onChange(next);
+  };
 
   const handleTextChange = (raw: string) => {
     if (readOnly) return;
-    setDraft(raw);
     if (raw === '') {
-      setSyncedValue(undefined);
-      onChange(undefined);
+      commit(undefined);
       return;
     }
+    setDraft(raw);
     if (describeOptionValueError(spec, { value: raw }) !== null) return;
     const next: PresetOrStringOptionValue = { value: raw.trim() };
-    setSyncedValue(next);
+    setSyncedToken(presetOrStringToken(next));
     onChange(next);
   };
 
@@ -266,24 +266,16 @@ function OverridablePresetComboboxControl({
         onOptionSelect={(_, data) => {
           if (readOnly || data.optionValue === undefined) return;
           if (data.optionValue === INHERIT_OPTION_VALUE) {
-            setDraft('');
-            setSyncedValue(undefined);
-            onChange(undefined);
+            commit(undefined);
             return;
           }
           if (data.optionValue.startsWith(PRESET_OPTION_PREFIX)) {
-            const next: PresetOrStringOptionValue = { preset: data.optionValue.slice(PRESET_OPTION_PREFIX.length) };
-            setDraft('');
-            setSyncedValue(next);
-            onChange(next);
+            commit({ preset: data.optionValue.slice(PRESET_OPTION_PREFIX.length) });
             return;
           }
           if (data.optionValue.startsWith(SUGGESTION_OPTION_PREFIX)) {
             const suggestion = data.optionValue.slice(SUGGESTION_OPTION_PREFIX.length);
-            const next: PresetOrStringOptionValue = { value: suggestion };
-            setDraft(suggestion);
-            setSyncedValue(next);
-            onChange(next);
+            commit({ value: suggestion }, suggestion);
           }
         }}
         {...(placeholder === undefined ? {} : { placeholder })}
@@ -618,18 +610,14 @@ function BudgetToEffortExpander({
     mediumMax: String(source.mediumMax),
     highMax: String(source.highMax),
   });
+  const thresholdToken = (custom: boolean, source: BudgetToEffortThresholds) =>
+    `${custom}:${source.lowMax}:${source.mediumMax}:${source.highMax}`;
 
-  const [syncedCustom, setSyncedCustom] = useState(isCustom);
-  const [synced, setSynced] = useState(effective);
+  const currentToken = thresholdToken(isCustom, effective);
+  const [syncedToken, setSyncedToken] = useState(currentToken);
   const [drafts, setDrafts] = useState(() => toDrafts(effective));
-  if (
-    isCustom !== syncedCustom
-    || effective.lowMax !== synced.lowMax
-    || effective.mediumMax !== synced.mediumMax
-    || effective.highMax !== synced.highMax
-  ) {
-    setSyncedCustom(isCustom);
-    setSynced(effective);
+  if (currentToken !== syncedToken) {
+    setSyncedToken(currentToken);
     setDrafts(toDrafts(effective));
   }
 
@@ -664,7 +652,7 @@ function BudgetToEffortExpander({
     setDrafts(nextDrafts);
     const evaluated = evaluateThresholds(nextDrafts);
     if (evaluated.valid === null) return;
-    setSynced(evaluated.valid);
+    setSyncedToken(thresholdToken(true, evaluated.valid));
     onChange(evaluated.valid);
   };
 
@@ -731,31 +719,19 @@ const VENDOR_PRESET_OPTION_IDS = [
 type VendorPresetOptionId = (typeof VENDOR_PRESET_OPTION_IDS)[number];
 type VendorPresetId = 'openai' | 'deepseek' | 'qwen' | 'mistral' | 'vllm';
 
-const vendorPreset = (
-  id: VendorPresetId,
-  openaiChatCompletionsMaxTokensParam: UpstreamOptionValues['openaiChatCompletionsMaxTokensParam'],
-  openaiChatCompletionsDisableThinkingStyle: UpstreamOptionValues['openaiChatCompletionsDisableThinkingStyle'],
-  openaiChatCompletionsContinuousUsageStats: boolean,
-  openaiChatCompletionsJsonSchemaFallback: UpstreamOptionValues['openaiChatCompletionsJsonSchemaFallback'],
-  openaiChatCompletionsStrictFieldWhitelist: UpstreamOptionValues['openaiChatCompletionsStrictFieldWhitelist'],
-) => ({
+const CHAT_COMPLETIONS_VENDOR_PRESETS: ReadonlyArray<{
+  readonly id: VendorPresetId;
+  readonly values: Pick<UpstreamOptionValues, VendorPresetOptionId>;
+}> = ([
+  ['openai', 'max_completion_tokens', 'effort-none', false, 'native', 'none'],
+  ['deepseek', 'max_tokens', 'deepseek-thinking-disabled', false, 'downgrade-json-object', 'none'],
+  ['qwen', 'max_tokens', 'qwen-enable-thinking-false', false, 'native', 'none'],
+  ['mistral', 'max_tokens', 'effort-none', false, 'native', 'mistral'],
+  ['vllm', 'max_tokens', 'effort-none', true, 'native', 'none'],
+] as const).map(([id, ...tuple]) => ({
   id,
-  values: {
-    openaiChatCompletionsMaxTokensParam,
-    openaiChatCompletionsDisableThinkingStyle,
-    openaiChatCompletionsContinuousUsageStats,
-    openaiChatCompletionsJsonSchemaFallback,
-    openaiChatCompletionsStrictFieldWhitelist,
-  },
-});
-
-const CHAT_COMPLETIONS_VENDOR_PRESETS = [
-  vendorPreset('openai', 'max_completion_tokens', 'effort-none', false, 'native', 'none'),
-  vendorPreset('deepseek', 'max_tokens', 'deepseek-thinking-disabled', false, 'downgrade-json-object', 'none'),
-  vendorPreset('qwen', 'max_tokens', 'qwen-enable-thinking-false', false, 'native', 'none'),
-  vendorPreset('mistral', 'max_tokens', 'effort-none', false, 'native', 'mistral'),
-  vendorPreset('vllm', 'max_tokens', 'effort-none', true, 'native', 'none'),
-] as const;
+  values: Object.fromEntries(VENDOR_PRESET_OPTION_IDS.map((key, index) => [key, tuple[index]])) as Pick<UpstreamOptionValues, VendorPresetOptionId>,
+}));
 
 function ChatCompletionsPresetLink({
   onChange,
