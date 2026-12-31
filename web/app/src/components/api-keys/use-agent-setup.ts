@@ -21,14 +21,24 @@ const REQUEST_TIMEOUT_MS = 20_000;
 
 const isRetryableStatus = (status: number) =>
   status === 0 || status === 408 || status === 429 || status >= 500;
+// Cloning and edits preserve property order, allowing serialized JSON comparisons.
 const comparableConfiguration = (configuration: AgentSetupConfiguration): string => JSON.stringify(configuration);
 
 export const agentSetupCommand = (origin: string, path: string, platform: 'unix' | 'windows'): string => platform === 'unix'
   ? `export SETUP_ENDPOINT='${origin.replaceAll("'", "'\\''")}'; curl -fsSL "$SETUP_ENDPOINT${path}" | bash`
   : `$SetupEndpoint = '${origin.replaceAll("'", "''")}'; irm "$SetupEndpoint${path}" | iex`;
 
+// The lease is external state: a server owns it, timers renew and expire it,
+// and the save and heartbeat callbacks have to act on what it holds when they
+// run rather than on the render that created them. Holding the whole session in
+// one store gives every fact a single writer and puts render and callbacks on
+// the same snapshot.
 interface SetupSessionState {
   lease: AgentSetupLease | null;
+  // The form is editable before a lease exists, so the draft outlives one.
+  // baseline is the last configuration a server answered for -- what a lease
+  // seeded, or what a save stored -- and the difference between the two is the
+  // unsaved edit set the next lease must keep.
   draft: AgentSetupConfiguration;
   baseline: AgentSetupConfiguration;
   generation: number;
@@ -124,6 +134,8 @@ const createSetupController = (initial: InitialResource | null, getTimedOutMessa
     activeRequests.add(entry);
     try {
       const result = await callApi(() => send(controller.signal));
+      // Our own deadline is a request timeout, and it is described in our own
+      // words; the abort we raised to enforce it says nothing an operator can use.
       if (result.error && timedOut && isAbortError(result.error.cause)) {
         return { error: { status: 408, message: getTimedOutMessage(), cause: result.error.cause } };
       }
@@ -203,6 +215,9 @@ const createSetupController = (initial: InitialResource | null, getTimedOutMessa
     adoptLease(result.data);
     store.setState(current => ({
       saveError: null,
+      // The stored configuration is no longer an unsaved edit, so it leaves the
+      // set the next lease carries over: without this the fields edited under
+      // one key would be copied onto the configuration of the next.
       baseline: sentConfiguration,
       confirmedGeneration: Math.max(current.confirmedGeneration, sentGeneration),
     }));
@@ -228,6 +243,10 @@ const createSetupController = (initial: InitialResource | null, getTimedOutMessa
     scheduleHeartbeat(HEARTBEAT_INTERVAL_MS);
   };
 
+  // A lease answers with the configuration the account last stored. The fields
+  // the draft still holds unsaved survive it and are unsaved against it; every
+  // other field takes the server's value, and the draft becomes the baseline
+  // the next lease is measured from.
   const adoptCreatedLease = (next: AgentSetupLease) => {
     adoptLease(next);
     store.setState(current => {
@@ -250,7 +269,13 @@ const createSetupController = (initial: InitialResource | null, getTimedOutMessa
     clearAllTimers();
     queue = Promise.resolve();
     const loaded = useInitial && initialResource?.apiKeyId === apiKeyId ? initialResource : null;
+    // Discarding here rather than on the adopting pass keeps a re-entered
+    // lifecycle for the same key idempotent.
     if (!loaded) initialResource = null;
+    // The draft and its baseline deliberately survive the teardown: the form
+    // keeps showing the configuration it is showing until a lease answers for
+    // the new key, and anything edited in the meantime is still measured
+    // against the baseline and merged over what that lease brings.
     store.setState({
       lease: null,
       generation: 0,

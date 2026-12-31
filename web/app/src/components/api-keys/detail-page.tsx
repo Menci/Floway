@@ -4,7 +4,7 @@ import {
   KeyReset24Regular,
   TextEditStyle24Regular,
 } from '@fluentui/react-icons';
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useBlocker, useLocation, useNavigate, type BlockerFunction } from 'react-router';
 
 import { api, callApi } from '../../api/client';
@@ -22,13 +22,12 @@ import { UpstreamAccessControl } from '../upstreams/access-control';
 import { AgentSetupCard } from './agent-setup-card';
 import { deleteApiKeyAndSync, syncApiKeysAfterMutation, useApiKeysDataStore } from './data-store';
 import { KeyIcon } from './key-icons';
-import { sortApiKeysByName, type KeySource, type ResolvedClientSettings } from '@floway-dev/gateway-contracts';
+import { RotateKeyDialog } from './rotate-dialog';
+import { sortApiKeysByName, type ResolvedClientSettings } from '@floway-dev/gateway-contracts';
 import { canonicalJson, pageNavigation, slideBackNavigation, useEntryRewrite } from '@floway-dev/web-lib';
 import {
-  ChoiceGroup,
   ConfirmDialog,
   ConfirmFlyoutPopover,
-  DialogShell,
   Input,
   OutcomeMessageBar,
   PageHeader,
@@ -43,13 +42,11 @@ import {
   SettingsSwitch,
   parsedRetention,
   useCopyToClipboard,
-  useDangerTextClass,
   useDialogInvocation,
-  useDiscardGuard,
   useOutcomeToasts,
   type RetentionValue,
 } from '@floway-dev/web-ui';
-import { Button, DialogActions, DialogTitle, Field, Text } from '@floway-dev/web-winui';
+import { Button, Field } from '@floway-dev/web-winui';
 
 interface KeyDraft {
   enabled: boolean;
@@ -389,21 +386,22 @@ export function ApiKeyDetailPage({
         <Button disabled={saving} onClick={() => void navigate('/dashboard/services/api-keys', slideBackNavigation)}>
           {t('ui.cancel')}
         </Button>
-        {([
-          { primary: false, labelKey: isCreate ? 'apiKeys.actions.create' : 'ui.save' },
-          { primary: true, labelKey: isCreate ? 'apiKeys.actions.createAndReturn' : 'apiKeys.actions.saveAndReturn' },
-        ] as const).map(button => (
-          <Button
-            appearance={button.primary ? 'primary' : 'secondary'}
-            disabled={!isCreate && !hasUnsavedChanges}
-            disabledFocusable={saving || hasInvalidClientSettings}
-            key={button.labelKey}
-            onClick={button.primary ? () => void persist(true) : undefined}
-            type={button.primary ? 'button' : 'submit'}
-          >
-            {t(button.labelKey)}
-          </Button>
-        ))}
+        <Button
+          appearance="secondary"
+          disabled={!isCreate && !hasUnsavedChanges}
+          disabledFocusable={saving || hasInvalidClientSettings}
+          type="submit"
+        >
+          {isCreate ? t('apiKeys.actions.create') : t('ui.save')}
+        </Button>
+        <Button
+          appearance="primary"
+          disabled={!isCreate && !hasUnsavedChanges}
+          disabledFocusable={saving || hasInvalidClientSettings}
+          onClick={() => void persist(true)}
+        >
+          {isCreate ? t('apiKeys.actions.createAndReturn') : t('apiKeys.actions.saveAndReturn')}
+        </Button>
       </div>
     </form>
 
@@ -502,108 +500,3 @@ const retentionWarningText = (
   if (next < previous) return t('apiKeys.retention.warningShrink');
   return null;
 };
-
-function RotateKeyDialog({
-  apiKey,
-  onOpenChange,
-  open,
-  onSaved,
-}: {
-  apiKey: ApiKey;
-  onOpenChange: (open: boolean) => void;
-  open: boolean;
-  onSaved: (key: ApiKey) => Promise<void> | void;
-}) {
-  const { t } = useTranslation();
-  const dangerText = useDangerTextClass();
-  const toasts = useOutcomeToasts();
-  const [keySource, setKeySource] = useState<KeySource>('generate');
-  const [customKey, setCustomKey] = useState('');
-  const [submitted, setSubmitted] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const errorId = useId();
-  const close = useCallback(() => onOpenChange(false), [onOpenChange]);
-  const { discardConfirmation, requestClose } = useDiscardGuard({
-    onClose: close,
-    values: { customKey, keySource },
-  });
-  const label = t('apiKeys.form.customKey');
-  const trimmedKey = customKey.trim();
-  const customKeyError = submitted && keySource === 'custom' && !trimmedKey
-    ? t('apiKeys.validation.customKeyRequired')
-    : undefined;
-
-  const rotate = async () => {
-    if (saving) return;
-    setSubmitted(true);
-    if (keySource === 'custom' && !trimmedKey) return;
-    setSaving(true);
-    setError(null);
-    try {
-      const handle = toasts.start(t('apiKeys.toast.rotate.pending', { name: apiKey.name }));
-      const result = await callApi(() => api.api.keys[':id'].rotate.$post({
-        param: { id: apiKey.id },
-        json: keySource === 'custom'
-          ? { key_source: 'custom', custom_key: trimmedKey }
-          : { key_source: 'generate' },
-      }));
-      if (result.error) {
-        handle.settle();
-        setError(result.error.message);
-        return;
-      }
-      onOpenChange(false);
-      handle.succeed(t('apiKeys.toast.rotate.success', { name: apiKey.name }));
-      await onSaved(result.data);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return <>
-    {discardConfirmation}
-    <DialogShell
-      actions={<DialogActions>
-        <Button disabled={saving} onClick={requestClose}>{t('ui.cancel')}</Button>
-        <Button appearance="primary" disabledFocusable={saving} type="submit">{t('apiKeys.actions.rotate')}</Button>
-      </DialogActions>}
-      onOpenChange={(_, data) => { if (!data.open && !saving) requestClose(); }}
-      onSubmit={() => void rotate()}
-      open={open}
-      title={<DialogTitle>{t('apiKeys.rotate.title')}</DialogTitle>}
-    >
-      <Text className="text-fui-fg2" size={200}>{t('apiKeys.rotate.message', { name: apiKey.name })}</Text>
-      <div
-        aria-describedby={customKeyError ? errorId : undefined}
-        aria-label={label}
-        className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 min-w-0 max-[620px]:grid-cols-1"
-        role="group"
-      >
-        <ChoiceGroup
-          ariaLabel={label}
-          items={[
-            { value: 'generate', label: t('apiKeys.source.generate'), disabled: saving },
-            { value: 'custom', label: t('apiKeys.source.custom'), disabled: saving },
-          ]}
-          onChange={value => setKeySource(value as KeySource)}
-          value={keySource}
-        />
-        <Input
-          aria-invalid={Boolean(customKeyError)}
-          aria-label={label}
-          disabled={saving || keySource !== 'custom'}
-          onChange={(_, data) => setCustomKey(data.value)}
-          placeholder={t('apiKeys.form.customKeyPlaceholder')}
-          value={customKey}
-        />
-        {customKeyError && (
-          <Text className={`col-start-2 max-[620px]:col-start-1 ${dangerText}`} id={errorId} role="alert" size={200}>
-            {customKeyError}
-          </Text>
-        )}
-      </div>
-      {error && <OutcomeMessageBar onDismiss={() => setError(null)}>{error}</OutcomeMessageBar>}
-    </DialogShell>
-  </>;
-}
