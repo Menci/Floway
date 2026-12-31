@@ -8,8 +8,13 @@
 // After changing this table, run the unit-price backfill for existing rows.
 // Refresh procedure: .agents/skills/fetching-models-pricing/.
 import { modelPricing, type ModelPricing, tokenBasePricing, tokenPricingEntry } from '@floway-dev/pricing';
+import { tokenContextBands } from '@floway-dev/pricing/context-bands';
 
 type PricingRule = readonly [key: string | RegExp, pricing: ModelPricing];
+
+// Standard and long-context rates each list input, cache read, cache write, and output in USD per million tokens.
+// https://developers.openai.com/api/docs/pricing
+const contextBands = tokenContextBands({ operator: 'gt', value: 272_000 });
 
 const COPILOT_MODEL_PRICING: readonly PricingRule[] = [
   ['claude-opus-4-5', tokenBasePricing({ input_tokens: '5', input_cache_read_tokens: '0.5', input_cache_write_tokens: '6.25', output_tokens: '25' })],
@@ -96,12 +101,10 @@ const COPILOT_MODEL_PRICING: readonly PricingRule[] = [
   // https://developers.openai.com/api/docs/pricing
   // https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing
   // https://github.com/anomalyco/models.dev/blob/b73d94632480f2819a9c61cf9e62751a1480e369/providers/openai/models/gpt-6.3-astra.toml
-  ['gpt-6.3-astra', modelPricing(
-    tokenPricingEntry({ input_tokens: '8', input_cache_read_tokens: '0.4', input_cache_write_tokens: '10', output_tokens: '40' }),
-    tokenPricingEntry({ input_tokens: '16', input_cache_read_tokens: '0.8', input_cache_write_tokens: '20', output_tokens: '60' }, { inputTokens: { operator: 'gt', value: 272000 } }),
-    tokenPricingEntry({ input_tokens: '16', input_cache_read_tokens: '0.8', input_cache_write_tokens: '20', output_tokens: '80' }, { serviceTier: 'priority' }),
-    tokenPricingEntry({ input_tokens: '32', input_cache_read_tokens: '1.6', input_cache_write_tokens: '40', output_tokens: '120' }, { serviceTier: 'priority', inputTokens: { operator: 'gt', value: 272000 } }),
-  )],
+  ['gpt-6.3-astra', contextBands({
+    base: [['8', '0.4', '10', '40'], ['16', '0.8', '20', '60']],
+    priority: [['16', '0.8', '20', '80'], ['32', '1.6', '40', '120']],
+  })],
   // GPT-6.2 Astra and Sol launched on 2026-11-17, and neither GitHub's
   // changelog nor its pricing reference listed them yet when these entries
   // were written; no Copilot catalog was probed. They therefore carry OpenAI's
@@ -114,29 +117,23 @@ const COPILOT_MODEL_PRICING: readonly PricingRule[] = [
   // https://developers.openai.com/api/docs/models/gpt-6.2-sol
   // https://developers.openai.com/api/docs/pricing
   // https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing
-  ['gpt-6.2-astra', modelPricing(
-    tokenPricingEntry({ input_tokens: '8', input_cache_read_tokens: '0.4', input_cache_write_tokens: '10', output_tokens: '40' }),
-    tokenPricingEntry({ input_tokens: '16', input_cache_read_tokens: '0.8', input_cache_write_tokens: '20', output_tokens: '60' }, { inputTokens: { operator: 'gt', value: 272000 } }),
-    tokenPricingEntry({ input_tokens: '16', input_cache_read_tokens: '0.8', input_cache_write_tokens: '20', output_tokens: '80' }, { serviceTier: 'priority' }),
-    tokenPricingEntry({ input_tokens: '32', input_cache_read_tokens: '1.6', input_cache_write_tokens: '40', output_tokens: '120' }, { serviceTier: 'priority', inputTokens: { operator: 'gt', value: 272000 } }),
-  )],
-  ['gpt-6.2-sol', modelPricing(
-    tokenPricingEntry({ input_tokens: '2', input_cache_read_tokens: '0.1', input_cache_write_tokens: '2.5', output_tokens: '10' }),
-    tokenPricingEntry({ input_tokens: '4', input_cache_read_tokens: '0.2', input_cache_write_tokens: '5', output_tokens: '15' }, { inputTokens: { operator: 'gt', value: 272000 } }),
-    tokenPricingEntry({ input_tokens: '4', input_cache_read_tokens: '0.2', input_cache_write_tokens: '5', output_tokens: '20' }, { serviceTier: 'priority' }),
-    tokenPricingEntry({ input_tokens: '8', input_cache_read_tokens: '0.4', input_cache_write_tokens: '10', output_tokens: '30' }, { serviceTier: 'priority', inputTokens: { operator: 'gt', value: 272000 } }),
-  )],
+  ['gpt-6.2-astra', contextBands({
+    base: [['8', '0.4', '10', '40'], ['16', '0.8', '20', '60']],
+    priority: [['16', '0.8', '20', '80'], ['32', '1.6', '40', '120']],
+  })],
+  ['gpt-6.2-sol', contextBands({
+    base: [['2', '0.1', '2.5', '10'], ['4', '0.2', '5', '15']],
+    priority: [['4', '0.2', '5', '20'], ['8', '0.4', '10', '30']],
+  })],
   // Keep the API-equivalent rates ready for Copilot's eventual catalog entry.
   // A Fast lane becomes selectable only if Copilot publishes a `-fast` sibling;
   // until then these priority selectors cannot be reached through the catalog.
   // https://developers.openai.com/api/docs/models/gpt-6.1-sol
   // https://docs.github.com/en/copilot/reference/ai-models/supported-models
-  ['gpt-6.1-sol', modelPricing(
-    tokenPricingEntry({ input_tokens: '2', input_cache_read_tokens: '0.1', input_cache_write_tokens: '2.5', output_tokens: '10' }),
-    tokenPricingEntry({ input_tokens: '4', input_cache_read_tokens: '0.2', input_cache_write_tokens: '5', output_tokens: '15' }, { inputTokens: { operator: 'gt', value: 272000 } }),
-    tokenPricingEntry({ input_tokens: '4', input_cache_read_tokens: '0.2', input_cache_write_tokens: '5', output_tokens: '20' }, { serviceTier: 'priority' }),
-    tokenPricingEntry({ input_tokens: '8', input_cache_read_tokens: '0.4', input_cache_write_tokens: '10', output_tokens: '30' }, { serviceTier: 'priority', inputTokens: { operator: 'gt', value: 272000 } }),
-  )],
+  ['gpt-6.1-sol', contextBands({
+    base: [['2', '0.1', '2.5', '10'], ['4', '0.2', '5', '15']],
+    priority: [['4', '0.2', '5', '20'], ['8', '0.4', '10', '30']],
+  })],
   // GPT-6.1 Terra reached Copilot's catalog with OpenAI's standard and
   // long-context bands quoted in credits, and no `-fast` sibling, so the
   // accelerated lane the vendor sells stays out of this table the same way the
@@ -144,10 +141,9 @@ const COPILOT_MODEL_PRICING: readonly PricingRule[] = [
   // https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing
   // https://developers.openai.com/api/docs/models/gpt-6.1-terra
   // https://developers.openai.com/api/docs/pricing
-  ['gpt-6.1-terra', modelPricing(
-    tokenPricingEntry({ input_tokens: '1', input_cache_read_tokens: '0.05', input_cache_write_tokens: '1.25', output_tokens: '5' }),
-    tokenPricingEntry({ input_tokens: '2', input_cache_read_tokens: '0.1', input_cache_write_tokens: '2.5', output_tokens: '7.5' }, { inputTokens: { operator: 'gt', value: 272000 } }),
-  )],
+  ['gpt-6.1-terra', contextBands({
+    base: [['1', '0.05', '1.25', '5'], ['2', '0.1', '2.5', '7.5']],
+  })],
   // Two Copilot accounts began returning GPT-6 Astra on 2026-09-05 and served
   // a real `/responses` request as `model: "gpt-6-astra"` with
   // `service_tier: "default"`. Their catalogs quote exactly OpenAI's standard
@@ -156,10 +152,9 @@ const COPILOT_MODEL_PRICING: readonly PricingRule[] = [
   // GitHub path neither catalog exposes. models.dev has no Astra row yet.
   // https://developers.openai.com/api/docs/models/gpt-6-astra
   // https://openai.com/index/gpt-6-astra/
-  ['gpt-6-astra', modelPricing(
-    tokenPricingEntry({ input_tokens: '10', input_cache_read_tokens: '1', input_cache_write_tokens: '12.5', output_tokens: '50' }),
-    tokenPricingEntry({ input_tokens: '20', input_cache_read_tokens: '2', input_cache_write_tokens: '25', output_tokens: '75' }, { inputTokens: { operator: 'gt', value: 272000 } }),
-  )],
+  ['gpt-6-astra', contextBands({
+    base: [['10', '1', '12.5', '50'], ['20', '2', '25', '75']],
+  })],
   // Copilot already publishes the base GPT-6 Sol and Luna ids. OpenAI's
   // public card prices their accelerated lane at exactly 2x Standard, in both
   // context bands. Keep that lane ready before GitHub adds the conventional
@@ -171,18 +166,14 @@ const COPILOT_MODEL_PRICING: readonly PricingRule[] = [
   // https://developers.openai.com/api/docs/pricing
   // https://github.com/anomalyco/models.dev/blob/67cb71f2b5ea59a6d076a70a509cdbe663e152c7/providers/openai/models/gpt-6-sol.toml
   // https://github.com/anomalyco/models.dev/blob/67cb71f2b5ea59a6d076a70a509cdbe663e152c7/providers/openai/models/gpt-6-luna.toml
-  ['gpt-6-sol', modelPricing(
-    tokenPricingEntry({ input_tokens: '2', input_cache_read_tokens: '0.2', input_cache_write_tokens: '2.5', output_tokens: '10' }),
-    tokenPricingEntry({ input_tokens: '4', input_cache_read_tokens: '0.4', input_cache_write_tokens: '5', output_tokens: '15' }, { inputTokens: { operator: 'gt', value: 272000 } }),
-    tokenPricingEntry({ input_tokens: '4', input_cache_read_tokens: '0.4', input_cache_write_tokens: '5', output_tokens: '20' }, { serviceTier: 'priority' }),
-    tokenPricingEntry({ input_tokens: '8', input_cache_read_tokens: '0.8', input_cache_write_tokens: '10', output_tokens: '30' }, { serviceTier: 'priority', inputTokens: { operator: 'gt', value: 272000 } }),
-  )],
-  ['gpt-6-luna', modelPricing(
-    tokenPricingEntry({ input_tokens: '0.1', input_cache_read_tokens: '0.01', input_cache_write_tokens: '0.125', output_tokens: '0.5' }),
-    tokenPricingEntry({ input_tokens: '0.2', input_cache_read_tokens: '0.02', input_cache_write_tokens: '0.25', output_tokens: '0.75' }, { inputTokens: { operator: 'gt', value: 272000 } }),
-    tokenPricingEntry({ input_tokens: '0.2', input_cache_read_tokens: '0.02', input_cache_write_tokens: '0.25', output_tokens: '1' }, { serviceTier: 'priority' }),
-    tokenPricingEntry({ input_tokens: '0.4', input_cache_read_tokens: '0.04', input_cache_write_tokens: '0.5', output_tokens: '1.5' }, { serviceTier: 'priority', inputTokens: { operator: 'gt', value: 272000 } }),
-  )],
+  ['gpt-6-sol', contextBands({
+    base: [['2', '0.2', '2.5', '10'], ['4', '0.4', '5', '15']],
+    priority: [['4', '0.4', '5', '20'], ['8', '0.8', '10', '30']],
+  })],
+  ['gpt-6-luna', contextBands({
+    base: [['0.1', '0.01', '0.125', '0.5'], ['0.2', '0.02', '0.25', '0.75']],
+    priority: [['0.2', '0.02', '0.25', '1'], ['0.4', '0.04', '0.5', '1.5']],
+  })],
   // Copilot serves OpenAI's Decisions endpoint under `gpt-6-luna-decisions`
   // while GitHub's billing page lists only chat `gpt-6-luna`. OpenAI bills
   // Decisions at GPT-6 Luna's standard input and prompt-caching rates across
@@ -210,12 +201,10 @@ const COPILOT_MODEL_PRICING: readonly PricingRule[] = [
   // lane, which OpenAI sells as Fast mode, and not a second model.
   // https://platform.openai.com/docs/pricing
   // https://github.com/sst/models.dev/blob/0b2318a699fb140b7e568228e05d3212c9f095dc/providers/openai/models/gpt-5.6-sol.toml
-  ['gpt-5.6-sol', modelPricing(
-    tokenPricingEntry({ input_tokens: '4', input_cache_read_tokens: '0.4', input_cache_write_tokens: '5', output_tokens: '20' }),
-    tokenPricingEntry({ input_tokens: '8', input_cache_read_tokens: '0.8', input_cache_write_tokens: '10', output_tokens: '30' }, { inputTokens: { operator: 'gt', value: 272000 } }),
-    tokenPricingEntry({ input_tokens: '8', input_cache_read_tokens: '0.8', input_cache_write_tokens: '10', output_tokens: '40' }, { serviceTier: 'priority' }),
-    tokenPricingEntry({ input_tokens: '16', input_cache_read_tokens: '1.6', input_cache_write_tokens: '20', output_tokens: '60' }, { serviceTier: 'priority', inputTokens: { operator: 'gt', value: 272000 } }),
-  )],
+  ['gpt-5.6-sol', contextBands({
+    base: [['4', '0.4', '5', '20'], ['8', '0.8', '10', '30']],
+    priority: [['8', '0.8', '10', '40'], ['16', '1.6', '20', '60']],
+  })],
   // Terra and Luna at OpenAI's current standard rates; the values they
   // replace were the launch card OpenAI has since cut, Luna's by a factor of
   // five. Neither publishes a `-fast` sibling in Copilot's catalog, so
@@ -226,14 +215,12 @@ const COPILOT_MODEL_PRICING: readonly PricingRule[] = [
   // the rate card it prices against.
   // https://platform.openai.com/docs/pricing
   // https://github.com/sst/models.dev/blob/9b6e58f1e296f12af4d06a04bb216dcf73baba5a/providers/openai/models/gpt-5.6-terra.toml
-  ['gpt-5.6-terra', modelPricing(
-    tokenPricingEntry({ input_tokens: '2', input_cache_read_tokens: '0.2', input_cache_write_tokens: '2.5', output_tokens: '12' }),
-    tokenPricingEntry({ input_tokens: '4', input_cache_read_tokens: '0.4', input_cache_write_tokens: '5', output_tokens: '18' }, { inputTokens: { operator: 'gt', value: 272000 } }),
-  )],
-  ['gpt-5.6-luna', modelPricing(
-    tokenPricingEntry({ input_tokens: '0.2', input_cache_read_tokens: '0.02', input_cache_write_tokens: '0.25', output_tokens: '1.2' }),
-    tokenPricingEntry({ input_tokens: '0.4', input_cache_read_tokens: '0.04', input_cache_write_tokens: '0.5', output_tokens: '1.8' }, { inputTokens: { operator: 'gt', value: 272000 } }),
-  )],
+  ['gpt-5.6-terra', contextBands({
+    base: [['2', '0.2', '2.5', '12'], ['4', '0.4', '5', '18']],
+  })],
+  ['gpt-5.6-luna', contextBands({
+    base: [['0.2', '0.02', '0.25', '1.2'], ['0.4', '0.04', '0.5', '1.8']],
+  })],
   // Copilot's live catalog exposes a 1.05M context window for GPT-5.5/5.4;
   // OpenAI reprices the whole request above 272k input tokens.
   // https://web.archive.org/web/20260709205359/https://platform.openai.com/docs/pricing
@@ -385,7 +372,7 @@ const COPILOT_MODEL_PRICING: readonly PricingRule[] = [
   // vendor sells that model.
 ];
 
-const matchPricing = (publicName: string): ModelPricing | null => {
+export const pricingForCopilotPublicModelId = (publicName: string): ModelPricing | null => {
   for (const [key, pricing] of COPILOT_MODEL_PRICING) {
     if (typeof key === 'string' ? publicName === key : key.test(publicName)) {
       return pricing;
@@ -393,6 +380,3 @@ const matchPricing = (publicName: string): ModelPricing | null => {
   }
   return null;
 };
-
-// Lookup by post-variant-merge public id (e.g. `claude-opus-4-7`).
-export const pricingForCopilotPublicModelId = (publicName: string): ModelPricing | null => matchPricing(publicName);

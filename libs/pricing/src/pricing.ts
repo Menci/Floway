@@ -47,7 +47,7 @@ export type PriceVector = Partial<Record<BillingMetric, DecimalString>>;
 
 export type PricingThresholdOperator = 'gt' | 'gte';
 
-interface PricingThresholdCoordinate {
+export interface PricingThresholdCoordinate {
   operator: PricingThresholdOperator;
   value: number;
 }

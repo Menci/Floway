@@ -8,6 +8,10 @@
     ".": {
       "import": "./src/index.ts",
       "types": "./src/index.ts"
+    },
+    "./context-bands": {
+      "import": "./src/context-bands.ts",
+      "types": "./src/context-bands.ts"
     }
   },
   "scripts": {
