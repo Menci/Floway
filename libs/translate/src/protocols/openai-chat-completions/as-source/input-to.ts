@@ -17,7 +17,7 @@ import type {
 
 } from '../../../ir/input/types.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
-import { readCommonOpenAISettings, requireOpenAIStringToolChoice } from '../../../shared/openai-settings.ts';
+import { copyPenalties, copySampling, requireOpenAIStringToolChoice, type OpenAISettingsDraft } from '../../../shared/openai-settings.ts';
 import { isAllowedToolsMode } from '../../../shared/tool-choice.ts';
 import { partitionOpenAIChatCompletionsTurns, type OpenAIChatCompletionsConversationMessage, type OpenAIChatCompletionsConversationTurn } from './conversation-turns.ts';
 import type { OpenAIChatCompletionsSourceAssistantTurn } from './round-trip.ts';
@@ -306,21 +306,29 @@ const openaiChatCompletionsSettingsToIR = (payload: OpenAIChatCompletionsPayload
         }
       : { type: format.type };
 
-  return {
-    ...readCommonOpenAISettings(payload),
-    ...(payload.stop == null ? {} : { stop: typeof payload.stop === 'string' ? [payload.stop] : [...payload.stop] }),
-    ...(payload.seed == null ? {} : { seed: payload.seed }),
-    ...(payload.max_tokens === undefined ? {} : { max_visible_output_tokens: payload.max_tokens }),
-    ...(payload.max_completion_tokens === undefined ? {} : { max_output_tokens: payload.max_completion_tokens }),
-    ...(outputFormat === undefined ? {} : { output_format: outputFormat }),
-    ...(payload.metadata == null ? {} : { metadata: payload.metadata }),
-    ...(payload.service_tier == null ? {} : { service_tier: payload.service_tier }),
-    ...(payload.reasoning_effort == null ? {} : { reasoning_effort: payload.reasoning_effort }),
-    ...(payload.prompt_cache_options === undefined ? {} : { prompt_cache_options: payload.prompt_cache_options }),
-    ...(payload.logprobs === undefined ? {} : { logprobs: payload.logprobs }),
-    ...(payload.verbosity == null ? {} : { verbosity: payload.verbosity }),
-    ...(payload.n == null ? {} : { choice_count: payload.n }),
-  };
+  const settings: OpenAISettingsDraft = { stream: payload.stream === true };
+  copySampling(settings, payload);
+  if (payload.stop != null) settings.stop = typeof payload.stop === 'string' ? [payload.stop] : [...payload.stop];
+  if (payload.seed != null) settings.seed = payload.seed;
+  if (payload.max_tokens !== undefined) settings.max_visible_output_tokens = payload.max_tokens;
+  if (payload.max_completion_tokens !== undefined) settings.max_output_tokens = payload.max_completion_tokens;
+  if (outputFormat !== undefined) settings.output_format = outputFormat;
+  if (payload.metadata != null) settings.metadata = payload.metadata;
+  if (payload.store !== undefined) settings.store = payload.store;
+  if (payload.service_tier != null) settings.service_tier = payload.service_tier;
+  if (payload.parallel_tool_calls !== undefined) settings.parallel_tool_calls = payload.parallel_tool_calls;
+  if (payload.reasoning_effort != null) settings.reasoning_effort = payload.reasoning_effort;
+  if (payload.prompt_cache_key !== undefined) settings.prompt_cache_key = payload.prompt_cache_key;
+  if (payload.prompt_cache_retention !== undefined) settings.prompt_cache_retention = payload.prompt_cache_retention;
+  if (payload.prompt_cache_options !== undefined) settings.prompt_cache_options = payload.prompt_cache_options;
+  if (payload.safety_identifier !== undefined) settings.safety_identifier = payload.safety_identifier;
+  if (payload.user !== undefined) settings.user = payload.user;
+  if (payload.logprobs !== undefined) settings.logprobs = payload.logprobs;
+  if (payload.top_logprobs !== undefined) settings.top_logprobs = payload.top_logprobs;
+  if (payload.verbosity != null) settings.verbosity = payload.verbosity;
+  if (payload.n != null) settings.choice_count = payload.n;
+  copyPenalties(settings, payload);
+  return settings;
 };
 
 const openaiChatCompletionsCallIds = (turn: OpenAIChatCompletionsSourceAssistantTurn<TextValue>): readonly (string | undefined)[] => [

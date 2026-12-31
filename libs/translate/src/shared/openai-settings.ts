@@ -2,7 +2,7 @@ import type { IRInputSettings, IRInputToolChoice } from '../ir/input/types.ts';
 import type { IROutputUsage } from '../ir/output/types.ts';
 import { TranslateInputException } from './input-error.ts';
 import { reasoningEffortForBudget, type BudgetToEffortThresholds } from './reasoning-budget.ts';
-import { requireNonNegativeSafeJsonInteger, type MaybeRaw, type TextValue } from '@floway-dev/json-shared';
+import { requireNonNegativeSafeJsonInteger, type MaybeRaw } from '@floway-dev/json-shared';
 import { splitInclusiveInputTokens } from '@floway-dev/protocols/common';
 import type { OpenAIChatCompletionsPayloadEx } from '@floway-dev/protocols/openai-chat-completions';
 import type { CanonicalOpenAIResponsesPayload } from '@floway-dev/protocols/openai-responses';
@@ -30,45 +30,20 @@ export const writeCacheAndIdentity = (target: Target, settings: IRInputSettings)
   if (settings.user !== undefined) target.user = settings.user;
 };
 
-export const writeCommonOpenAISettings = (target: Target, settings: IRInputSettings): void => {
-  if (settings.temperature !== undefined) target.temperature = settings.temperature;
-  if (settings.top_p !== undefined) target.top_p = settings.top_p;
-  if (settings.presence_penalty !== undefined) target.presence_penalty = settings.presence_penalty;
-  if (settings.frequency_penalty !== undefined) target.frequency_penalty = settings.frequency_penalty;
-  writePersistence(target, settings);
-  writeCacheAndIdentity(target, settings);
-  if (settings.top_logprobs !== undefined) target.top_logprobs = settings.top_logprobs;
+export type OpenAISettingsDraft = { -readonly [K in keyof IRInputSettings]: IRInputSettings[K] };
+
+type Sampling = Pick<IRInputSettings, 'temperature' | 'top_p'>;
+type Penalties = Pick<IRInputSettings, 'presence_penalty' | 'frequency_penalty'>;
+
+export const copySampling = (target: Target | OpenAISettingsDraft, source: Sampling) => {
+  if (source.temperature !== undefined) target.temperature = source.temperature;
+  if (source.top_p !== undefined) target.top_p = source.top_p;
 };
 
-type OpenAISourceSettingsSource = Pick<
-  CanonicalOpenAIResponsesPayload<TextValue>,
-  | 'stream'
-  | 'temperature'
-  | 'top_p'
-  | 'presence_penalty'
-  | 'frequency_penalty'
-  | 'store'
-  | 'parallel_tool_calls'
-  | 'prompt_cache_key'
-  | 'prompt_cache_retention'
-  | 'safety_identifier'
-  | 'top_logprobs'
-> & { readonly user?: string | null };
-
-export const readCommonOpenAISettings = (payload: OpenAISourceSettingsSource): IRInputSettings => ({
-  stream: payload.stream === true,
-  ...(payload.temperature === undefined ? {} : { temperature: payload.temperature }),
-  ...(payload.top_p === undefined ? {} : { top_p: payload.top_p }),
-  ...(payload.presence_penalty === undefined ? {} : { presence_penalty: payload.presence_penalty }),
-  ...(payload.frequency_penalty === undefined ? {} : { frequency_penalty: payload.frequency_penalty }),
-  ...(payload.store === undefined ? {} : { store: payload.store }),
-  ...(payload.parallel_tool_calls === undefined ? {} : { parallel_tool_calls: payload.parallel_tool_calls }),
-  ...(payload.prompt_cache_key === undefined ? {} : { prompt_cache_key: payload.prompt_cache_key }),
-  ...(payload.prompt_cache_retention === undefined ? {} : { prompt_cache_retention: payload.prompt_cache_retention }),
-  ...(payload.safety_identifier === undefined ? {} : { safety_identifier: payload.safety_identifier }),
-  ...(payload.user == null ? {} : { user: payload.user }),
-  ...(payload.top_logprobs === undefined ? {} : { top_logprobs: payload.top_logprobs }),
-});
+export const copyPenalties = (target: Target | OpenAISettingsDraft, source: Penalties) => {
+  if (source.presence_penalty !== undefined) target.presence_penalty = source.presence_penalty;
+  if (source.frequency_penalty !== undefined) target.frequency_penalty = source.frequency_penalty;
+};
 
 export const requireOpenAIStringToolChoice = (choice: string, protocolLabel: string): Extract<IRInputToolChoice, string> => {
   if (choice === 'auto' || choice === 'none' || choice === 'required') return choice;

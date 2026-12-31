@@ -19,7 +19,7 @@ import type {
 import { lowerOpenAIResponsesAgentMessageContent } from '../../../lowering/openai-responses/agent-message.ts';
 import { lowerOpenAIResponsesStandaloneToolOutputContent } from '../../../lowering/openai-responses/standalone-tool-output.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
-import { readCommonOpenAISettings, requireOpenAIStringToolChoice } from '../../../shared/openai-settings.ts';
+import { copyPenalties, copySampling, requireOpenAIStringToolChoice, type OpenAISettingsDraft } from '../../../shared/openai-settings.ts';
 import { isAllowedToolsMode } from '../../../shared/tool-choice.ts';
 import { requireCallableSelector } from './allowed-tools.ts';
 import { partitionOpenAIResponsesTurns, type OpenAIResponsesConversationTurn } from './conversation-turns.ts';
@@ -365,23 +365,32 @@ const openaiResponsesSettingsToIR = (payload: CanonicalOpenAIResponsesPayload<Te
         }
       : { type: format.type };
 
-  return {
-    ...readCommonOpenAISettings(payload),
-    ...(payload.max_output_tokens === undefined ? {} : { max_output_tokens: payload.max_output_tokens }),
-    ...(outputFormat === undefined ? {} : { output_format: outputFormat }),
-    ...(payload.metadata === undefined ? {} : { metadata: payload.metadata }),
-    ...(payload.service_tier === undefined ? {} : { service_tier: payload.service_tier }),
-    ...(payload.reasoning?.effort == null ? {} : { reasoning_effort: payload.reasoning.effort }),
-    ...(payload.reasoning?.summary == null ? {} : { reasoning_summary: payload.reasoning.summary }),
-    ...(payload.prompt_cache_options === undefined ? {} : {
-      prompt_cache_options: {
-        ...(payload.prompt_cache_options.mode === undefined ? {} : { mode: payload.prompt_cache_options.mode }),
-        ...(payload.prompt_cache_options.ttl === undefined ? {} : { ttl: payload.prompt_cache_options.ttl }),
-      },
-    }),
-    ...(payload.include === undefined ? {} : { logprobs: payload.include === null ? null : payload.include.includes('message.output_text.logprobs') }),
-    ...(payload.text?.verbosity == null ? {} : { verbosity: payload.text.verbosity }),
-  };
+  const settings: OpenAISettingsDraft = { stream: payload.stream === true };
+  copySampling(settings, payload);
+  copyPenalties(settings, payload);
+  if (payload.max_output_tokens !== undefined) settings.max_output_tokens = payload.max_output_tokens;
+  if (outputFormat !== undefined) settings.output_format = outputFormat;
+  if (payload.metadata !== undefined) settings.metadata = payload.metadata;
+  if (payload.store !== undefined) settings.store = payload.store;
+  if (payload.service_tier !== undefined) settings.service_tier = payload.service_tier;
+  if (payload.parallel_tool_calls !== undefined) settings.parallel_tool_calls = payload.parallel_tool_calls;
+  if (payload.reasoning?.effort != null) settings.reasoning_effort = payload.reasoning.effort;
+  if (payload.reasoning?.summary != null) settings.reasoning_summary = payload.reasoning.summary;
+  if (payload.prompt_cache_key !== undefined) settings.prompt_cache_key = payload.prompt_cache_key;
+  if (payload.prompt_cache_retention !== undefined) settings.prompt_cache_retention = payload.prompt_cache_retention;
+  if (payload.prompt_cache_options !== undefined) {
+    const cache = payload.prompt_cache_options;
+    settings.prompt_cache_options = {
+      ...(cache.mode === undefined ? {} : { mode: cache.mode }),
+      ...(cache.ttl === undefined ? {} : { ttl: cache.ttl }),
+    };
+  }
+  if (payload.safety_identifier !== undefined) settings.safety_identifier = payload.safety_identifier;
+  if (payload.user !== undefined) settings.user = payload.user;
+  if (payload.include !== undefined) settings.logprobs = payload.include === null ? null : payload.include.includes('message.output_text.logprobs');
+  if (payload.top_logprobs !== undefined) settings.top_logprobs = payload.top_logprobs;
+  if (payload.text?.verbosity != null) settings.verbosity = payload.text.verbosity;
+  return settings;
 };
 
 const openaiResponsesCallIds = (turn: OpenAIResponsesSourceAssistantTurn<TextValue>): readonly (string | undefined)[] => {
