@@ -5,7 +5,7 @@ import { requireKnownCustomToolFormat } from '../../../shared/custom-tool.ts';
 import { isDataURL, toBase64DataURL } from '../../../shared/data-url.ts';
 import { DOCUMENT_CLOSE_TAG, documentImage, documentOpening } from '../../../shared/document.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
-import { openAIOutputControls, writeCacheAndIdentity, writePersistence } from '../../../shared/openai-settings.ts';
+import { openAIOutputControls, openAIToolParameters, writeCacheAndIdentity, writePersistence } from '../../../shared/openai-settings.ts';
 import type { BudgetToEffortThresholds } from '../../../shared/reasoning-budget.ts';
 import {
   concatTextValues,
@@ -203,16 +203,6 @@ const requireSchema = (format: IRInputOutputFormat): Readonly<Record<string, unk
   return format.schema;
 };
 
-// OpenAI's strict-mode validators reject an object schema that states no
-// `properties`, which is a target-side constraint rather than something the IR
-// states.
-const normalizeParameters = (schema: Readonly<Record<string, unknown>> | undefined): Record<string, unknown> => {
-  if (schema === undefined) return { type: 'object', properties: {} };
-  return schema.type === 'object' && schema.properties === undefined
-    ? { ...schema, properties: {} }
-    : schema as Record<string, unknown>;
-};
-
 const toolFromIR = (tool: IRInputTool): OpenAIResponsesTool => {
   if (tool.type === 'custom') {
     const format = requireKnownCustomToolFormat(tool.format);
@@ -231,7 +221,7 @@ const toolFromIR = (tool: IRInputTool): OpenAIResponsesTool => {
     type: 'function',
     name: tool.name,
     ...(tool.description === undefined ? {} : { description: tool.description }),
-    parameters: normalizeParameters(tool.parameters),
+    parameters: tool.parameters === undefined ? { type: 'object', properties: {} } : openAIToolParameters(tool.parameters),
     // A Responses function tool requires `strict`; an omitted value states the
     // schema is not enforced rather than letting the field go missing.
     strict: tool.strict ?? false,
@@ -244,9 +234,7 @@ const toolChoiceFromIR = (choice: IRInputToolChoice): NonNullable<CanonicalOpenA
     return {
       type: 'allowed_tools',
       mode: choice.mode,
-      tools: choice.tools.map(selection => selection.type === 'custom'
-        ? { type: 'custom' as const, name: selection.name }
-        : { type: 'function' as const, name: selection.name }),
+      tools: choice.tools.map(({ type, name }) => ({ type, name })),
     };
   }
   return { type: choice.type, name: choice.name };

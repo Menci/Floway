@@ -1,11 +1,11 @@
 import type { IRInputAssistantItemWithCallIds, IRInputClientItemWithCallIds, IRInputToolResultItemWithCallId, IRInputTurnWithCallIds } from '../../../composition/request/call-ids.ts';
 import { requireStreaming } from '../../../ir/input/streaming.ts';
-import type { IRInputRequestHeader, IRInputSettings, IRInputTool, IRInputToolChoice, IRInputDocument, IRInputMedia, IRInputToolResultContentPart } from '../../../ir/input/types.ts';
+import type { IRInputRequestHeader, IRInputSettings, IRInputTool, IRInputToolChoice, IRInputToolSelector, IRInputDocument, IRInputMedia, IRInputToolResultContentPart } from '../../../ir/input/types.ts';
 import { requireKnownCustomToolFormat } from '../../../shared/custom-tool.ts';
 import { isDataURL, parseDataURL, toBase64DataURL } from '../../../shared/data-url.ts';
 import { DOCUMENT_CLOSE_TAG, documentImage, documentOpening } from '../../../shared/document.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
-import { openAIOutputControls, writeCacheAndIdentity, writePersistence } from '../../../shared/openai-settings.ts';
+import { openAIOutputControls, openAIToolParameters, writeCacheAndIdentity, writePersistence } from '../../../shared/openai-settings.ts';
 import type { BudgetToEffortThresholds } from '../../../shared/reasoning-budget.ts';
 import type { TranslateOptions } from '../../../types.ts';
 import {
@@ -235,13 +235,6 @@ export const openaiChatCompletionsConversationFromIR = (
   ? assistantMessage(turn.items)
   : clientMessages(turn.items, legacyCallNames, toolResultMedia));
 
-// OpenAI's strict-mode validators reject an object schema without `properties`,
-// which is a target-side constraint rather than something the IR states.
-const normalizeParameters = (schema: Readonly<Record<string, unknown>>): Record<string, unknown> =>
-  schema.type === 'object' && schema.properties === undefined
-    ? { ...schema, properties: {} }
-    : schema as Record<string, unknown>;
-
 const toolFromIR = (tool: IRInputTool): OpenAIChatCompletionsTool => {
   if (tool.type === 'custom') {
     const format = requireKnownCustomToolFormat(tool.format);
@@ -263,27 +256,24 @@ const toolFromIR = (tool: IRInputTool): OpenAIChatCompletionsTool => {
     function: {
       name: tool.name,
       ...(tool.description === undefined ? {} : { description: tool.description }),
-      ...(tool.parameters === undefined ? {} : { parameters: normalizeParameters(tool.parameters) }),
+      ...(tool.parameters === undefined ? {} : { parameters: openAIToolParameters(tool.parameters) }),
       // Keep omitted strictness absent so the Chat target applies its own default.
       ...(tool.strict === undefined ? {} : { strict: tool.strict }),
     },
   };
 };
 
+const namedTool = ({ type, name }: IRInputToolSelector) => type === 'custom'
+  ? { type, custom: { name } }
+  : { type, function: { name } };
+
 const toolChoiceFromIR = (choice: IRInputToolChoice): NonNullable<OpenAIChatCompletionsPayloadEx['tool_choice']> => {
   if (typeof choice === 'string') return choice;
-  if (choice.type === 'allowed_tools') return {
-    type: 'allowed_tools',
-    allowed_tools: {
-      mode: choice.mode,
-      tools: choice.tools.map(tool => tool.type === 'custom'
-        ? { type: 'custom', custom: { name: tool.name } }
-        : { type: 'function', function: { name: tool.name } }),
-    },
+  if (choice.type !== 'allowed_tools') return namedTool(choice);
+  return {
+    type: choice.type,
+    allowed_tools: { mode: choice.mode, tools: choice.tools.map(namedTool) },
   };
-  return choice.type === 'custom'
-    ? { type: 'custom', custom: { name: choice.name } }
-    : { type: 'function', function: { name: choice.name } };
 };
 
 /**

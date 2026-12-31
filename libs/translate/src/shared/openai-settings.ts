@@ -25,3 +25,7 @@ export const writeCacheAndIdentity = (target: Target, settings: IRInputSettings)
   if (settings.safety_identifier !== undefined) target.safety_identifier = settings.safety_identifier;
   if (settings.user !== undefined) target.user = settings.user;
 };
+
+// Strict object schemas need a properties map on both OpenAI targets.
+export const openAIToolParameters = (schema: Readonly<Record<string, unknown>>): Record<string, unknown> =>
+  schema.type === 'object' && schema.properties === undefined ? { ...schema, properties: {} } : schema;
