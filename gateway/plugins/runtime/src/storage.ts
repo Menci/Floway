@@ -407,8 +407,12 @@ const createPluginKvStore = (
 const createPluginFileStore = (
   pluginId: string,
   isActive: () => boolean,
-): PluginFileStore => ({
-  async get(key: string, options?: PluginFileReadOptions): Promise<PluginFileEntry | null> {
+): PluginFileStore => {
+  const readBlob = async <TBlob>(
+    key: string,
+    options: PluginFileReadOptions | undefined,
+    read: (fileStore: FileStore, storageKey: string, range?: FileStoreByteRange) => Promise<TBlob | null>,
+  ): Promise<{ readonly metadata: PluginFileMetadata; readonly blob: TBlob } | null> => {
     assertStorageActive(pluginId, 'ctx.files', isActive);
     assertStorageKey(key);
     const range = resolveReadOptions(options);
@@ -416,133 +420,114 @@ const createPluginFileStore = (
     const fileStore = getFileStore();
     const stored = await repo.pluginStorage.fileGet(pluginId, key, Date.now());
     if (stored === null) return null;
-    const data = range !== undefined
-      ? await fileStore.get(stored.storageKey, range)
-      : await fileStore.get(stored.storageKey);
-    if (data === null) return null;
-    return {
-      ...toFileMetadata(stored),
-      data,
-    };
-  },
+    const blob = await read(fileStore, stored.storageKey, range);
+    return blob === null ? null : { metadata: toFileMetadata(stored), blob };
+  };
 
-  async getStream(
+  const preparePut = (
     key: string,
-    options?: PluginFileReadOptions,
-  ): Promise<PluginFileStreamEntry | null> {
-    assertStorageActive(pluginId, 'ctx.files', isActive);
-    assertStorageKey(key);
-    const range = resolveReadOptions(options);
-    const repo = getRepo();
-    const fileStore = getFileStore();
-    const stored = await repo.pluginStorage.fileGet(pluginId, key, Date.now());
-    if (stored === null) return null;
-    const body = range !== undefined
-      ? await fileStore.getStream(stored.storageKey, range)
-      : await fileStore.getStream(stored.storageKey);
-    if (body === null) return null;
-    return {
-      ...toFileMetadata(stored),
-      body,
-    };
-  },
-
-  async head(key: string): Promise<PluginFileMetadata | null> {
-    assertStorageActive(pluginId, 'ctx.files', isActive);
-    assertStorageKey(key);
-    const stored = await getRepo().pluginStorage.fileGet(pluginId, key, Date.now());
-    return stored ? toFileMetadata(stored) : null;
-  },
-
-  async put(
-    key: string,
-    data: Uint8Array | string,
-    options?: PluginFilePutOptions,
-  ): Promise<PluginFileMetadata> {
-    assertStorageActive(pluginId, 'ctx.files', isActive);
-    assertStorageKey(key);
-    const body = encodeFileData(data);
+    defaultContentType: string,
+    options: PluginFilePutOptions | undefined,
+  ): { readonly contentType: string; readonly ttlMs: number | undefined } => {
     assertOptionsObject(options, 'Plugin file put options');
-    const defaultContentType = typeof data === 'string'
-      ? 'text/plain; charset=utf-8'
-      : 'application/octet-stream';
     const contentType = resolveContentType(defaultContentType, options?.contentType);
     const ttlMs = options?.ttlMs;
+    // Validate ttlMs upfront before consuming input or allocating a blob.
     resolveExpiresAt(ttlMs, Date.now());
+    void key;
+    return { contentType, ttlMs };
+  };
 
-    return await commitPluginFile(pluginId, key, contentType, ttlMs, async (fileStore, storageKey) => {
-      await fileStore.put(storageKey, body);
-      return body.byteLength;
-    });
-  },
+  return {
+    async get(key: string, options?: PluginFileReadOptions): Promise<PluginFileEntry | null> {
+      const hit = await readBlob(key, options, (fs, sk, range) => (range !== undefined ? fs.get(sk, range) : fs.get(sk)));
+      return hit === null ? null : { ...hit.metadata, data: hit.blob };
+    },
 
-  async putStream(
-    key: string,
-    body: ReadableStream<Uint8Array>,
-    options?: PluginFilePutOptions,
-  ): Promise<PluginFileMetadata> {
-    assertStorageActive(pluginId, 'ctx.files', isActive);
-    assertStorageKey(key);
-    if (!(body instanceof ReadableStream)) {
-      throw new TypeError('Plugin file storage body must be a ReadableStream');
-    }
-    assertOptionsObject(options, 'Plugin file put options');
-    const contentType = resolveContentType('application/octet-stream', options?.contentType);
-    const ttlMs = options?.ttlMs;
-    // Validate ttlMs upfront before consuming `body` or allocating a blob.
-    resolveExpiresAt(ttlMs, Date.now());
+    async getStream(key: string, options?: PluginFileReadOptions): Promise<PluginFileStreamEntry | null> {
+      const hit = await readBlob(key, options, (fs, sk, range) => (range !== undefined ? fs.getStream(sk, range) : fs.getStream(sk)));
+      return hit === null ? null : { ...hit.metadata, body: hit.blob };
+    },
 
-    let sizeBytes = 0;
-    const counter = new TransformStream<Uint8Array, Uint8Array>(
-      {
-        transform(chunk, controller) {
-          if (!(chunk instanceof Uint8Array)) {
-            throw new TypeError('Plugin file storage stream must yield Uint8Array chunks');
-          }
-          sizeBytes += chunk.byteLength;
-          controller.enqueue(chunk);
-        },
-      },
-      { highWaterMark: 1 },
-      { highWaterMark: 0 },
-    );
-    const countedStream = body.pipeThrough(counter);
+    async head(key: string): Promise<PluginFileMetadata | null> {
+      assertStorageActive(pluginId, 'ctx.files', isActive);
+      assertStorageKey(key);
+      const stored = await getRepo().pluginStorage.fileGet(pluginId, key, Date.now());
+      return stored ? toFileMetadata(stored) : null;
+    },
 
-    return await commitPluginFile(pluginId, key, contentType, ttlMs, async (fileStore, storageKey) => {
-      try {
-        await fileStore.putStream(storageKey, countedStream);
-      } catch (error) {
-        await countedStream.cancel(error).catch(() => {});
-        throw error;
+    async put(key: string, data: Uint8Array | string, options?: PluginFilePutOptions): Promise<PluginFileMetadata> {
+      assertStorageActive(pluginId, 'ctx.files', isActive);
+      assertStorageKey(key);
+      const body = encodeFileData(data);
+      const { contentType, ttlMs } = preparePut(
+        key,
+        typeof data === 'string' ? 'text/plain; charset=utf-8' : 'application/octet-stream',
+        options,
+      );
+      return await commitPluginFile(pluginId, key, contentType, ttlMs, async (fileStore, storageKey) => {
+        await fileStore.put(storageKey, body);
+        return body.byteLength;
+      });
+    },
+
+    async putStream(
+      key: string,
+      body: ReadableStream<Uint8Array>,
+      options?: PluginFilePutOptions,
+    ): Promise<PluginFileMetadata> {
+      assertStorageActive(pluginId, 'ctx.files', isActive);
+      assertStorageKey(key);
+      if (!(body instanceof ReadableStream)) {
+        throw new TypeError('Plugin file storage body must be a ReadableStream');
       }
-      return sizeBytes;
-    });
-  },
+      const { contentType, ttlMs } = preparePut(key, 'application/octet-stream', options);
 
-  async delete(key: string): Promise<boolean> {
-    assertStorageActive(pluginId, 'ctx.files', isActive);
-    assertStorageKey(key);
-    const repo = getRepo();
-    const fileStore = getFileStore();
-    const result = await repo.pluginStorage.fileDelete(pluginId, key, Date.now());
-    if (result.storageKey !== null) {
-      await fileStore.deleteKeys([result.storageKey]);
-    }
-    return result.deleted;
-  },
+      let sizeBytes = 0;
+      const countedStream = body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>(
+        {
+          transform(chunk, controller) {
+            if (!(chunk instanceof Uint8Array)) {
+              throw new TypeError('Plugin file storage stream must yield Uint8Array chunks');
+            }
+            sizeBytes += chunk.byteLength;
+            controller.enqueue(chunk);
+          },
+        },
+        { highWaterMark: 1 },
+        { highWaterMark: 0 },
+      ));
 
-  async list(
-    options?: PluginStorageListOptions,
-  ): Promise<PluginStorageListPage<PluginFileMetadata>> {
-    assertStorageActive(pluginId, 'ctx.files', isActive);
-    const validated = validateListOptions(options);
-    const page = await getRepo().pluginStorage.fileList(pluginId, validated, Date.now());
-    return {
-      items: page.items.map(toFileMetadata),
-      nextCursor: page.nextCursor,
-    };
-  },
-});
+      return await commitPluginFile(pluginId, key, contentType, ttlMs, async (fileStore, storageKey) => {
+        try {
+          await fileStore.putStream(storageKey, countedStream);
+        } catch (error) {
+          await countedStream.cancel(error).catch(() => {});
+          throw error;
+        }
+        return sizeBytes;
+      });
+    },
+
+    async delete(key: string): Promise<boolean> {
+      assertStorageActive(pluginId, 'ctx.files', isActive);
+      assertStorageKey(key);
+      const repo = getRepo();
+      const fileStore = getFileStore();
+      const result = await repo.pluginStorage.fileDelete(pluginId, key, Date.now());
+      if (result.storageKey !== null) {
+        await fileStore.deleteKeys([result.storageKey]);
+      }
+      return result.deleted;
+    },
+
+    async list(options?: PluginStorageListOptions): Promise<PluginStorageListPage<PluginFileMetadata>> {
+      assertStorageActive(pluginId, 'ctx.files', isActive);
+      const page = await getRepo().pluginStorage.fileList(pluginId, validateListOptions(options), Date.now());
+      return { items: page.items.map(toFileMetadata), nextCursor: page.nextCursor };
+    },
+  };
+};
 
 const alwaysActive = (): boolean => true;
 

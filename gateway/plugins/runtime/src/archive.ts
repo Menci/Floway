@@ -6,6 +6,7 @@ import {
   type Expression,
   type FunctionDeclaration,
   type FunctionExpression,
+  type Literal,
   type Program,
 } from 'acorn';
 import { unzipSync } from 'fflate';
@@ -128,33 +129,20 @@ const extractRawIdentity = (raw: unknown): PluginArchiveRawIdentity | null => {
   };
 };
 
-interface EstreeNodeLike {
-  readonly type: string;
-  readonly [key: string]: unknown;
-}
-
-const isEstreeNode = (value: unknown): value is EstreeNodeLike =>
+const isAcornNode = (value: unknown): value is AnyNode =>
   typeof value === 'object' && value !== null && typeof (value as { type?: unknown }).type === 'string';
 
-const readStaticSpecifier = (node: unknown): string | undefined => {
-  if (!isEstreeNode(node)) return undefined;
+const readStaticSpecifier = (node: Expression): string | undefined => {
   if (node.type === 'Literal' && typeof node.value === 'string') return node.value;
-  if (node.type === 'TemplateLiteral') {
-    const expressions = node.expressions as readonly unknown[];
-    const quasis = node.quasis as readonly { readonly value: { readonly cooked: string | null } }[];
-    if (expressions.length === 0 && quasis.length === 1) {
-      return quasis[0]!.value.cooked ?? undefined;
-    }
+  if (node.type === 'TemplateLiteral' && node.expressions.length === 0 && node.quasis.length === 1) {
+    return node.quasis[0]!.value.cooked ?? undefined;
   }
   return undefined;
 };
 
-const readStringSourceValue = (node: EstreeNodeLike): string | undefined => {
-  const source = node.source;
-  if (isEstreeNode(source) && source.type === 'Literal' && typeof source.value === 'string') {
-    return source.value;
-  }
-  return undefined;
+const readStringLiteral = (source: Literal | null | undefined, nodeType: string): string => {
+  if (source !== null && source !== undefined && typeof source.value === 'string') return source.value;
+  throw new Error(`Expected string literal source on ${nodeType}`);
 };
 
 const SKIPPED_TLA_SUBTREE_TYPES = new Set([
@@ -174,14 +162,15 @@ const SKIPPED_RETURN_SUBTREE_TYPES = new Set([
 
 const AST_METADATA_KEYS = new Set(['type', 'start', 'end', 'loc', 'range']);
 
-const isAcornNode = (value: unknown): value is AnyNode => isEstreeNode(value);
-
-const pushAstChildren = (node: object, stack: AnyNode[]): void => {
-  for (const [key, child] of Object.entries(node)) {
+const pushAstChildren = (node: object, stack: AnyNode[], reverse = false): void => {
+  const entries = Object.entries(node);
+  const step = reverse ? -1 : 1;
+  for (let i = reverse ? entries.length - 1 : 0; i >= 0 && i < entries.length; i += step) {
+    const [key, child] = entries[i]!;
     if (AST_METADATA_KEYS.has(key)) continue;
     if (Array.isArray(child)) {
-      for (const item of child) {
-        if (isAcornNode(item)) stack.push(item);
+      for (let j = reverse ? child.length - 1 : 0; j >= 0 && j < child.length; j += step) {
+        if (isAcornNode(child[j])) stack.push(child[j]);
       }
     } else if (isAcornNode(child)) {
       stack.push(child);
@@ -272,14 +261,6 @@ const detectTopLevelAwait = (root: Program): boolean => {
   return false;
 };
 
-const requireStringSourceValue = (node: EstreeNodeLike): string => {
-  const value = readStringSourceValue(node);
-  if (value === undefined) {
-    throw new Error(`Expected string literal source on ${node.type}`);
-  }
-  return value;
-};
-
 export const scanPluginEntryModule = (entryPath: string, source: string): PluginEntryScanResult => {
   let program: Program;
   try {
@@ -295,39 +276,30 @@ export const scanPluginEntryModule = (entryPath: string, source: string): Plugin
   }
 
   const disallowedImports: PluginDisallowedImport[] = [];
-  const stack: unknown[] = [...program.body].reverse();
-
+  const stack: AnyNode[] = [...program.body].reverse();
   while (stack.length > 0) {
-    const current = stack.pop();
-    if (Array.isArray(current)) {
-      for (let i = current.length - 1; i >= 0; i -= 1) stack.push(current[i]);
-      continue;
-    }
-    if (!isEstreeNode(current)) continue;
-
+    const current = stack.pop()!;
     if (current.type === 'ImportDeclaration') {
-      const specifier = requireStringSourceValue(current);
+      const specifier = readStringLiteral(current.source, current.type);
       disallowedImports.push({
         kind: 'static-import',
         specifier,
         message: `Disallowed static import from "${specifier}" in "${entryPath}". Plugins must resolve host dependencies via the injected host import function.`,
       });
     } else if (current.type === 'ExportAllDeclaration') {
-      const specifier = requireStringSourceValue(current);
+      const specifier = readStringLiteral(current.source, current.type);
       disallowedImports.push({
         kind: 'export-all',
         specifier,
         message: `Disallowed re-export from "${specifier}" in "${entryPath}". Plugins must resolve host dependencies via the injected host import function.`,
       });
-    } else if (current.type === 'ExportNamedDeclaration') {
-      const specifier = readStringSourceValue(current);
-      if (specifier !== undefined) {
-        disallowedImports.push({
-          kind: 'export-named',
-          specifier,
-          message: `Disallowed re-export from "${specifier}" in "${entryPath}". Plugins must resolve host dependencies via the injected host import function.`,
-        });
-      }
+    } else if (current.type === 'ExportNamedDeclaration' && current.source !== null) {
+      const specifier = readStringLiteral(current.source, current.type);
+      disallowedImports.push({
+        kind: 'export-named',
+        specifier,
+        message: `Disallowed re-export from "${specifier}" in "${entryPath}". Plugins must resolve host dependencies via the injected host import function.`,
+      });
     } else if (current.type === 'ImportExpression') {
       const specifier = readStaticSpecifier(current.source);
       disallowedImports.push({
@@ -338,23 +310,16 @@ export const scanPluginEntryModule = (entryPath: string, source: string): Plugin
           : `Disallowed dynamic import() expression in "${entryPath}". Plugins must not use dynamic import().`,
       });
     }
-
-    const keys = Object.keys(current);
-    for (let i = keys.length - 1; i >= 0; i -= 1) {
-      const child = current[keys[i]!];
-      if (child !== null && typeof child === 'object') stack.push(child);
-    }
+    pushAstChildren(current, stack, true);
   }
 
   const hasTopLevelAwait = detectTopLevelAwait(program);
-
-  let defaultFactory: FactoryFunctionNode | undefined;
-  for (const statement of program.body) {
-    if (statement.type === 'ExportDefaultDeclaration' && isFactoryFunctionNode(statement.declaration)) {
-      defaultFactory = statement.declaration;
-      break;
-    }
-  }
+  const defaultExport = program.body.find(
+    (stmt): stmt is ExportDefaultDeclaration => stmt.type === 'ExportDefaultDeclaration',
+  );
+  const defaultFactory = defaultExport !== undefined && isFactoryFunctionNode(defaultExport.declaration)
+    ? defaultExport.declaration
+    : undefined;
   const hasDefaultFactory = defaultFactory !== undefined;
   const missingSetupExport = defaultFactory !== undefined && detectMissingSetupExport(defaultFactory);
 

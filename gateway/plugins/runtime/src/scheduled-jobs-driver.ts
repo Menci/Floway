@@ -33,6 +33,14 @@ interface RawScheduledJobRegistration {
   readonly handler: unknown;
 }
 
+const setupError = (message: string, detail: string): PluginDiagnosticItem => ({
+  side: 'server',
+  severity: 'error',
+  code: 'SETUP_THROW',
+  message,
+  detail,
+});
+
 const stagePluginScheduledJobs = (
   pluginId: string,
   manifest: PluginManifest,
@@ -40,76 +48,44 @@ const stagePluginScheduledJobs = (
 ) => {
   const declaredJobs = manifest.contributions.scheduledJobs ?? [];
   const declaredIds = new Set(declaredJobs.map(entry => entry.id));
-
   const diagnostics: PluginDiagnosticItem[] = [];
   const healthyJobs = new Map<string, PluginScheduledJobHandler>();
   const seenIds = new Set<string>();
 
   for (const { id, handler } of registrations) {
     if (typeof id !== 'string' || id.length === 0) {
-      diagnostics.push({
-        side: 'server',
-        severity: 'error',
-        code: 'SETUP_THROW',
-        message: `Plugin "${pluginId}" registered a scheduled job with an invalid id.`,
-        detail: String(id),
-      });
+      diagnostics.push(setupError(`Plugin "${pluginId}" registered a scheduled job with an invalid id.`, String(id)));
       continue;
     }
-
     if (!declaredIds.has(id)) {
-      diagnostics.push({
-        side: 'server',
-        severity: 'error',
-        code: 'SETUP_THROW',
-        message: `Plugin "${pluginId}" registered scheduled job "${id}" which is not declared in manifest.json contributions.scheduledJobs.`,
-        detail: id,
-      });
+      diagnostics.push(setupError(
+        `Plugin "${pluginId}" registered scheduled job "${id}" which is not declared in manifest.json contributions.scheduledJobs.`,
+        id,
+      ));
       continue;
     }
-
     if (seenIds.has(id)) {
-      diagnostics.push({
-        side: 'server',
-        severity: 'error',
-        code: 'SETUP_THROW',
-        message: `Plugin "${pluginId}" registered duplicate scheduled job "${id}".`,
-        detail: id,
-      });
+      diagnostics.push(setupError(`Plugin "${pluginId}" registered duplicate scheduled job "${id}".`, id));
       continue;
     }
     seenIds.add(id);
-
     if (typeof handler !== 'function') {
-      diagnostics.push({
-        side: 'server',
-        severity: 'error',
-        code: 'SETUP_THROW',
-        message: `Plugin "${pluginId}" registered scheduled job "${id}" with a non-function handler.`,
-        detail: id,
-      });
+      diagnostics.push(setupError(`Plugin "${pluginId}" registered scheduled job "${id}" with a non-function handler.`, id));
       continue;
     }
-
     healthyJobs.set(id, handler as PluginScheduledJobHandler);
   }
 
   for (const declared of declaredJobs) {
-    if (seenIds.has(declared.id)) continue;
-    diagnostics.push({
-      side: 'server',
-      severity: 'error',
-      code: 'SETUP_THROW',
-      message: `Plugin "${pluginId}" declared scheduled job "${declared.id}" in manifest.json but did not register it during setup().`,
-      detail: declared.id,
-    });
+    if (!seenIds.has(declared.id)) {
+      diagnostics.push(setupError(
+        `Plugin "${pluginId}" declared scheduled job "${declared.id}" in manifest.json but did not register it during setup().`,
+        declared.id,
+      ));
+    }
   }
 
-  return {
-    declaredCount: declaredJobs.length,
-    diagnostics,
-    healthyJobs,
-  };
+  return { declaredCount: declaredJobs.length, diagnostics, healthyJobs };
 };
 
 export class ScheduledJobsPluginDriver implements PluginContributionDriver<Pick<Repo, 'pluginScheduledJobs'>> {
@@ -119,11 +95,7 @@ export class ScheduledJobsPluginDriver implements PluginContributionDriver<Pick<
   inspectUsage(
     manifests: ReadonlyMap<string, PluginManifest>,
   ): Promise<ReadonlyMap<string, readonly PluginUsageRef[]>> {
-    const usage = new Map<string, readonly PluginUsageRef[]>();
-    for (const pluginId of manifests.keys()) {
-      usage.set(pluginId, []);
-    }
-    return Promise.resolve(usage);
+    return Promise.resolve(new Map(Array.from(manifests.keys(), id => [id, []])));
   }
 
   validateUpdate(): ContributionUpdateValidationResult {
@@ -132,6 +104,25 @@ export class ScheduledJobsPluginDriver implements PluginContributionDriver<Pick<
 
   createSetupSession(pluginId: string, manifest: PluginManifest): ContributionSetupSession {
     const registrations: RawScheduledJobRegistration[] = [];
+    const summarize = (apply: boolean): ContributionActivationSummary => {
+      const staged = stagePluginScheduledJobs(pluginId, manifest, registrations);
+      let overlayChanged = false;
+      if (apply) {
+        if (staged.healthyJobs.size === 0) {
+          overlayChanged = this.jobsByPlugin.delete(pluginId);
+        } else {
+          this.jobsByPlugin.set(pluginId, staged.healthyJobs);
+          overlayChanged = true;
+        }
+      }
+      return {
+        hasDeclaredContributions: staged.declaredCount > 0,
+        hasActiveContributions: staged.healthyJobs.size > 0,
+        hasErrors: staged.diagnostics.length > 0,
+        overlayChanged,
+        diagnostics: staged.diagnostics,
+      };
+    };
 
     return {
       attachContext(ctx) {
@@ -139,27 +130,8 @@ export class ScheduledJobsPluginDriver implements PluginContributionDriver<Pick<
           registrations.push({ id, handler });
         };
       },
-      preflight(): ContributionActivationSummary {
-        const staged = stagePluginScheduledJobs(pluginId, manifest, registrations);
-        return {
-          hasDeclaredContributions: staged.declaredCount > 0,
-          hasActiveContributions: staged.healthyJobs.size > 0,
-          hasErrors: staged.diagnostics.some(item => item.severity === 'error'),
-          overlayChanged: false,
-          diagnostics: staged.diagnostics,
-        };
-      },
-      activate: (): ContributionActivationSummary => {
-        const staged = stagePluginScheduledJobs(pluginId, manifest, registrations);
-        const overlayChanged = this.setPluginJobs(pluginId, staged.healthyJobs);
-        return {
-          hasDeclaredContributions: staged.declaredCount > 0,
-          hasActiveContributions: staged.healthyJobs.size > 0,
-          hasErrors: staged.diagnostics.some(item => item.severity === 'error'),
-          overlayChanged,
-          diagnostics: staged.diagnostics,
-        };
-      },
+      preflight: () => summarize(false),
+      activate: () => summarize(true),
     };
   }
 
@@ -191,19 +163,13 @@ export class ScheduledJobsPluginDriver implements PluginContributionDriver<Pick<
     requirements?: PluginLeaseRequirements,
   ): Promise<readonly string[]> {
     const requested = requirements?.[this.type];
-    if (requested === undefined) {
-      return Promise.resolve([]);
-    }
-
+    if (requested === undefined) return Promise.resolve([]);
     const targetIds = new Set(requested);
-    const matching: string[] = [];
-    for (const record of records) {
-      const declared = record.manifest.contributions.scheduledJobs ?? [];
-      if (declared.some(entry => targetIds.has(entry.id))) {
-        matching.push(record.id);
-      }
-    }
-    return Promise.resolve(matching);
+    return Promise.resolve(
+      records
+        .filter(record => (record.manifest.contributions.scheduledJobs ?? []).some(entry => targetIds.has(entry.id)))
+        .map(record => record.id),
+    );
   }
 
   createExecutor(
@@ -234,16 +200,5 @@ export class ScheduledJobsPluginDriver implements PluginContributionDriver<Pick<
 
   getHandlerForTesting(pluginId: string, jobId: string): PluginScheduledJobHandler | null {
     return this.jobsByPlugin.get(pluginId)?.get(jobId) ?? null;
-  }
-
-  private setPluginJobs(
-    pluginId: string,
-    jobs: ReadonlyMap<string, PluginScheduledJobHandler>,
-  ): boolean {
-    if (jobs.size === 0) {
-      return this.jobsByPlugin.delete(pluginId);
-    }
-    this.jobsByPlugin.set(pluginId, jobs);
-    return true;
   }
 }
