@@ -12,8 +12,8 @@ import type {
   IRInputToolChoice,
 } from '../../../ir/input/types.ts';
 import { buildCustomToolInputSchema } from '../../../shared/custom-tool.ts';
-import { isDataURL, parseDataURL } from '../../../shared/data-url.ts';
-import { DOCUMENT_CLOSE_TAG, documentImage, documentOpening } from '../../../shared/document.ts';
+import { inlineBytesOf, isDataURL, parseDataURL } from '../../../shared/data-url.ts';
+import { frameDocument, liftedAttachmentNoun } from '../../../shared/document.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
 import { isPlainJSONObject } from '../../../shared/json/object.ts';
 import type { TranslateOptions } from '../../../types.ts';
@@ -74,9 +74,10 @@ const mediaPart = (media: IRInputMedia): GeminiGenerateContentPart<TextValue> =>
           },
         };
   case 'data':
-    return isDataURL(media.data) ? dataURLPart(media.data) : { inlineData: inlineBlob(media.data, undefined) };
-  case 'base64':
-    return { inlineData: inlineBlob(media.data, media.media_type) };
+  case 'base64': {
+    const inline = inlineBytesOf(media);
+    return { inlineData: inlineBlob(inline.data, inline.media_type) };
+  }
   case 'file':
     // A file id names an object in the source vendor's file store; GenerateContent
     // `fileData.fileUri` cannot resolve it.
@@ -84,17 +85,12 @@ const mediaPart = (media: IRInputMedia): GeminiGenerateContentPart<TextValue> =>
   }
 };
 
-const documentParts = (document: IRInputDocument): GeminiGenerateContentPart<TextValue>[] => {
-  const source = document.source;
-  const content: GeminiGenerateContentPart<TextValue>[] = source.source_kind === 'media'
-    ? [mediaPart(source.media)]
-    : source.source_kind === 'text'
-      ? [{ text: source.text }]
-      : source.content.map(part => part.type === 'text'
-          ? { text: part.text }
-          : mediaPart(documentImage(part)));
-  return [{ text: documentOpening(document) }, ...content, { text: DOCUMENT_CLOSE_TAG }];
-};
+const documentParts = (document: IRInputDocument): GeminiGenerateContentPart<TextValue>[] =>
+  frameDocument(document, {
+    text: text => ({ text }),
+    media: mediaPart,
+    image: media => mediaPart(media),
+  });
 
 const parseFunctionCallArguments = (argumentsJson: string): Record<string, unknown> => {
   if (argumentsJson.trim() === '') return {};
@@ -182,15 +178,8 @@ const buildToolResult = (
 
     let liftedPlaceholder = '';
     if (rawLiftedParts.length > 0) {
-      const [noun, verb] = liftedKinds.size > 1
-        ? ['Attachments', 'are']
-        : liftedKinds.has('image')
-          ? ['Image output', 'is']
-          : liftedKinds.has('file')
-            ? ['File output', 'is']
-            : liftedKinds.has('audio')
-              ? ['Audio output', 'is']
-              : ['Document output', 'is'];
+      const noun = liftedAttachmentNoun(liftedKinds);
+      const verb = liftedKinds.size > 1 ? 'are' : 'is';
       liftedPlaceholder = `${noun} ${verb} attached in the following user content.`;
       liftedParts = [
         { text: `${noun} from tool call ${matched.wireId ?? matched.name}:` },

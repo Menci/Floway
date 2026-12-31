@@ -1,8 +1,8 @@
 import type { IRInputAssistantItemWithCallIds, IRInputTurnWithCallIds } from '../../../composition/request/call-ids.ts';
 import { requireStreaming } from '../../../ir/input/streaming.ts';
-import type { IRInputRequestHeader, IRInputSettings, IRInputTool, IRInputToolChoice, IRInputDocument, IRInputMedia, IRInputTextPart, IRInputToolResultContentPart, IRInputClientItem } from '../../../ir/input/types.ts';
+import type { IRInputRequestHeader, IRInputSettings, IRInputTool, IRInputToolChoice, IRInputDocument, IRInputMedia, IRInputTextPart, IRInputToolResultContentPart, IRInputClientItem, IRInputUserContentPart } from '../../../ir/input/types.ts';
 import { buildCustomToolInputSchema } from '../../../shared/custom-tool.ts';
-import { isDataURL, parseDataURL, urlScheme, type ParsedDataURL } from '../../../shared/data-url.ts';
+import { inlineBytesOf, isDataURL, parseDataURL, urlScheme } from '../../../shared/data-url.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
 import {
   concatTextValues,
@@ -27,58 +27,50 @@ import type {
 import { ANTHROPIC_MESSAGES_FALLBACK_MAX_TOKENS } from '@floway-dev/protocols/anthropic-messages';
 import { isFastServiceTier } from '@floway-dev/protocols/common';
 
-const requiredMediaType = (media: ParsedDataURL): string => media.media_type ?? 'application/octet-stream';
-
-const inlineMedia = (media: Extract<IRInputMedia, { source_kind: 'data' | 'base64' }>): ParsedDataURL => {
-  if (media.source_kind === 'base64') return media;
-  return isDataURL(media.data) ? parseDataURL(media.data) : { data: media.data };
-};
-
-const imageSource = (media: IRInputMedia): AnthropicMessagesImageSource<TextValue> => {
+/**
+ * Inline media remains bytes. The target requires a media type, so an untyped
+ * raw base64 value receives `application/octet-stream` at this boundary.
+ */
+const binarySource = (
+  media: IRInputMedia,
+  requireHttpUrl: boolean,
+): { readonly type: 'base64'; readonly media_type: string; readonly data: TextValue }
+  | { readonly type: 'url'; readonly url: TextValue }
+  | { readonly type: 'file'; readonly file_id: string } => {
   switch (media.source_kind) {
   case 'url': {
     if (isDataURL(media.url)) {
       const inline = parseDataURL(media.url);
-      return { type: 'base64', media_type: requiredMediaType(inline) as Extract<AnthropicMessagesImageSource<TextValue>, { type: 'base64' }>['media_type'], data: inline.data };
+      return { type: 'base64', media_type: inline.media_type ?? 'application/octet-stream', data: inline.data };
     }
-    // Messages remote images require HTTP(S) URLs; invalid schemes are translation input errors.
-    const scheme = urlScheme(media.url);
-    if (scheme !== 'http' && scheme !== 'https') {
-      const rendered = typeof media.url === 'string' ? media.url : '<lazy-text>';
-      throw new TranslateInputException(`Messages image input requires an http or https URL, got '${rendered}'.`);
+    if (requireHttpUrl) {
+      // Messages remote images require HTTP(S) URLs; invalid schemes are translation input errors.
+      const scheme = urlScheme(media.url);
+      if (scheme !== 'http' && scheme !== 'https') {
+        const rendered = typeof media.url === 'string' ? media.url : '<lazy-text>';
+        throw new TranslateInputException(`Messages image input requires an http or https URL, got '${rendered}'.`);
+      }
     }
     return { type: 'url', url: media.url };
   }
   case 'file': return { type: 'file', file_id: media.file_id };
   case 'data':
   case 'base64': {
-    const inline = inlineMedia(media);
-    return { type: 'base64', media_type: requiredMediaType(inline) as Extract<AnthropicMessagesImageSource<TextValue>, { type: 'base64' }>['media_type'], data: inline.data };
+    const inline = inlineBytesOf(media);
+    return { type: 'base64', media_type: inline.media_type ?? 'application/octet-stream', data: inline.data };
   }
   }
 };
 
-const imageBlock = (media: IRInputMedia): AnthropicMessagesImageBlock<TextValue> => ({ type: 'image', source: imageSource(media) });
+const imageBlock = (media: IRInputMedia): AnthropicMessagesImageBlock<TextValue> => ({
+  type: 'image',
+  source: binarySource(media, true) as AnthropicMessagesImageSource<TextValue>,
+});
 
-/**
- * Inline documents remain bytes. The target requires a media type, so an
- * untyped raw base64 value receives the generic binary type at this boundary.
- */
-const mediaDocumentBlock = (media: IRInputMedia): Extract<AnthropicMessagesUserContentBlock<TextValue>, { type: 'document' }> => {
-  switch (media.source_kind) {
-  case 'url': {
-    if (!isDataURL(media.url)) return { type: 'document', source: { type: 'url', url: media.url } };
-    const inline = parseDataURL(media.url);
-    return { type: 'document', source: { type: 'base64', media_type: requiredMediaType(inline), data: inline.data } };
-  }
-  case 'file': return { type: 'document', source: { type: 'file', file_id: media.file_id } };
-  case 'data':
-  case 'base64': {
-    const inline = inlineMedia(media);
-    return { type: 'document', source: { type: 'base64', media_type: requiredMediaType(inline), data: inline.data } };
-  }
-  }
-};
+const mediaDocumentBlock = (media: IRInputMedia): Extract<AnthropicMessagesUserContentBlock<TextValue>, { type: 'document' }> => ({
+  type: 'document',
+  source: binarySource(media, false),
+});
 
 const documentBlock = (document: IRInputDocument): Extract<AnthropicMessagesUserContentBlock<TextValue>, { type: 'document' }> => {
   const source = document.source;
@@ -123,41 +115,30 @@ const audioUnsupportedError = (media: IRInputMedia): TranslateInputException => 
   );
 };
 
+const contentBlockFromPart = (
+  part: IRInputUserContentPart | IRInputToolResultContentPart,
+): AnthropicMessagesUserContentBlock<TextValue> & AnthropicMessagesToolResultContentBlock<TextValue> => {
+  switch (part.type) {
+  case 'text': return { type: 'text', text: part.text };
+  case 'image': return imageBlock(part.image);
+  case 'file': return mediaDocumentBlock(part.file);
+  case 'document': return documentBlock(part.document);
+  case 'audio': throw audioUnsupportedError(part.audio);
+  default: throw new TranslateInputException(`Invalid '${(part as { type: string }).type}' content part.`);
+  }
+};
+
 const userContent = (
   item: Extract<IRInputClientItem, { type: 'message'; role: 'user' }>,
-): AnthropicMessagesUserContentBlock<TextValue>[] => {
-  const blocks: AnthropicMessagesUserContentBlock<TextValue>[] = [];
-  for (const part of item.content) {
-    switch (part.type) {
-    case 'text': blocks.push({ type: 'text', text: part.text }); break;
-    case 'image': blocks.push(imageBlock(part.image)); break;
-    case 'file':
-      blocks.push(mediaDocumentBlock(part.file));
-      break;
-    case 'document':
-      blocks.push(documentBlock(part.document));
-      break;
-    case 'audio': throw audioUnsupportedError(part.audio);
-    default: throw new TranslateInputException(`Invalid '${(part as { type: string }).type}' content part.`);
-    }
-  }
-  return blocks.length === 0 ? [{ type: 'text', text: '' }] : blocks;
-};
+): AnthropicMessagesUserContentBlock<TextValue>[] =>
+  item.content.length === 0 ? [{ type: 'text', text: '' }] : item.content.map(contentBlockFromPart);
 
 const toolResultContent = (
   output: TextValue | readonly IRInputToolResultContentPart[],
 ): TextValue | AnthropicMessagesToolResultContentBlock<TextValue>[] => {
   if (isTextValue(output)) return output;
-  const blocks: AnthropicMessagesToolResultContentBlock<TextValue>[] = [];
-  for (const part of output) {
-    if (part.type === 'text') { blocks.push({ type: 'text', text: part.text }); continue; }
-    if (part.type === 'file') { blocks.push(mediaDocumentBlock(part.file)); continue; }
-    if (part.type === 'document') { blocks.push(documentBlock(part.document)); continue; }
-    if (part.type === 'audio') throw audioUnsupportedError(part.audio);
-    blocks.push(imageBlock(part.image));
-  }
   // Messages spells an empty tool result as the empty string.
-  return blocks.length === 0 ? '' : blocks;
+  return output.length === 0 ? '' : output.map(contentBlockFromPart);
 };
 
 const assistantBlocks = (items: readonly IRInputAssistantItemWithCallIds[]): AnthropicMessagesAssistantInputContentBlock<TextValue>[] => {

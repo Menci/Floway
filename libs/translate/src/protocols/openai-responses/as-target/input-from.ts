@@ -1,9 +1,9 @@
 import type { IRInputAssistantItemWithCallIds, IRInputTurnWithCallIds, IRInputClientItemWithCallIds } from '../../../composition/request/call-ids.ts';
 import { requireStreaming } from '../../../ir/input/streaming.ts';
-import type { IRInputRequestHeader, IRInputSettings, IRInputTool, IRInputToolChoice, IRInputOutputFormat, IRInputCacheControl, IRInputDocument, IRInputMedia, IRInputToolResultContentPart, IRInputClientItem } from '../../../ir/input/types.ts';
+import type { IRInputRequestHeader, IRInputSettings, IRInputTool, IRInputToolChoice, IRInputOutputFormat, IRInputCacheControl, IRInputDocument, IRInputMedia, IRInputToolResultContentPart, IRInputClientItem, IRInputUserContentPart } from '../../../ir/input/types.ts';
 import { requireKnownCustomToolFormat } from '../../../shared/custom-tool.ts';
-import { isDataURL, toBase64DataURL } from '../../../shared/data-url.ts';
-import { DOCUMENT_CLOSE_TAG, documentImage, documentOpening } from '../../../shared/document.ts';
+import { inlineDataUrlOf } from '../../../shared/data-url.ts';
+import { frameDocument } from '../../../shared/document.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
 import { openAIOutputControls, openAIToolParameters, writeCacheAndIdentity, writePersistence } from '../../../shared/openai-settings.ts';
 import type { BudgetToEffortThresholds } from '../../../shared/reasoning-budget.ts';
@@ -28,9 +28,8 @@ const inputContent = (media: IRInputMedia, detail?: string | null): OpenAIRespon
   case 'file':
     return { type: 'input_image', file_id: media.file_id, ...(detail == null ? {} : { detail }) };
   case 'data':
-    return { type: 'input_image', image_url: isDataURL(media.data) ? media.data : toBase64DataURL('application/octet-stream', media.data), ...(detail == null ? {} : { detail }) };
   case 'base64':
-    return { type: 'input_image', image_url: toBase64DataURL(media.media_type ?? 'application/octet-stream', media.data), ...(detail == null ? {} : { detail }) };
+    return { type: 'input_image', image_url: inlineDataUrlOf(media, true), ...(detail == null ? {} : { detail }) };
   }
 };
 
@@ -42,15 +41,10 @@ const fileContent = (media: IRInputMedia, filename?: string | null): OpenAIRespo
   case 'file':
     return { type: 'input_file', file_id: media.file_id, ...name };
   case 'data':
-    return { type: 'input_file', file_data: media.data, ...name };
   case 'base64':
     // Responses accepts the bytes either raw or as a data URL; a MIME type the
     // source stated is carried in the data URL so the target can act on it.
-    return {
-      type: 'input_file',
-      file_data: media.media_type === undefined ? media.data : toBase64DataURL(media.media_type, media.data),
-      ...name,
-    };
+    return { type: 'input_file', file_data: inlineDataUrlOf(media, false), ...name };
   }
 };
 
@@ -58,22 +52,14 @@ const withDocumentCache = (part: OpenAIResponsesInputContent<TextValue>, cache: 
   cache === undefined ? part : { ...part, prompt_cache_breakpoint: cache === null ? null : { mode: 'explicit' } };
 
 const documentContent = (document: IRInputDocument): OpenAIResponsesInputContent<TextValue>[] => {
-  const source = document.source;
-  if (source.source_kind === 'media' && document.title == null && document.context == null) {
-    return [withDocumentCache(fileContent(source.media), document.cache_control)];
+  if (document.source.source_kind === 'media' && document.title == null && document.context == null) {
+    return [withDocumentCache(fileContent(document.source.media), document.cache_control)];
   }
-  const content: OpenAIResponsesInputContent<TextValue>[] = source.source_kind === 'media'
-    ? [fileContent(source.media)]
-    : source.source_kind === 'text'
-      ? [{ type: 'input_text', text: source.text }]
-      : source.content.map(part => withDocumentCache(part.type === 'text'
-          ? { type: 'input_text', text: part.text }
-          : inputContent(documentImage(part), part.detail), part.cache_control));
-  return [
-    { type: 'input_text', text: documentOpening(document) },
-    ...content,
-    withDocumentCache({ type: 'input_text', text: DOCUMENT_CLOSE_TAG }, document.cache_control),
-  ];
+  return frameDocument(document, {
+    text: (text, cache) => withDocumentCache({ type: 'input_text', text }, cache),
+    media: media => fileContent(media),
+    image: (media, detail, cache) => withDocumentCache(inputContent(media, detail), cache),
+  });
 };
 
 const audioContent = (media: IRInputMedia): OpenAIResponsesInputContent<TextValue> => {
@@ -83,33 +69,30 @@ const audioContent = (media: IRInputMedia): OpenAIResponsesInputContent<TextValu
   case 'file':
     return { type: 'input_audio', file_id: media.file_id };
   case 'data':
-    return { type: 'input_audio', audio_url: isDataURL(media.data) ? media.data : toBase64DataURL('application/octet-stream', media.data) };
   case 'base64':
-    return { type: 'input_audio', audio_url: toBase64DataURL(media.media_type ?? 'application/octet-stream', media.data) };
+    return { type: 'input_audio', audio_url: inlineDataUrlOf(media, true) };
   }
 };
 
-// Responses tool output admits text, images, files, and audio, but not refusals,
-// so it is projected from the tool-result parts rather than the message-part union.
-const toolResultOutput = (output: TextValue | readonly IRInputToolResultContentPart[]): TextValue | OpenAIResponsesToolOutputContent<TextValue>[] => isTextValue(output)
-  ? output
-  : [...output].flatMap(part => {
-      if (part.type === 'text') return { type: 'input_text' as const, text: part.text };
-      if (part.type === 'image') return inputContent(part.image, part.detail);
-      if (part.type === 'file') return fileContent(part.file, part.filename);
-      if (part.type === 'audio') return audioContent(part.audio);
-      return documentContent(part.document);
-    });
-
-const userContent = (item: Extract<IRInputClientItem, { type: 'message' }>): OpenAIResponsesInputContent<TextValue>[] => item.content.flatMap(part => {
+const inputPartFromIR = (
+  part: IRInputUserContentPart | IRInputToolResultContentPart,
+): OpenAIResponsesInputContent<TextValue> | OpenAIResponsesInputContent<TextValue>[] => {
   switch (part.type) {
-  case 'text': return { type: 'input_text' as const, text: part.text };
+  case 'text': return { type: 'input_text', text: part.text };
   case 'image': return inputContent(part.image, part.detail);
   case 'file': return fileContent(part.file, part.filename);
   case 'document': return documentContent(part.document);
   case 'audio': return audioContent(part.audio);
   }
-});
+};
+
+// Responses tool output admits text, images, files, and audio, but not refusals,
+// so it is projected from the tool-result parts rather than the message-part union.
+const toolResultOutput = (output: TextValue | readonly IRInputToolResultContentPart[]): TextValue | OpenAIResponsesToolOutputContent<TextValue>[] =>
+  isTextValue(output) ? output : output.flatMap(inputPartFromIR);
+
+const userContent = (item: Extract<IRInputClientItem, { type: 'message' }>): OpenAIResponsesInputContent<TextValue>[] =>
+  item.content.flatMap(inputPartFromIR);
 
 const assistantItems = (items: readonly IRInputAssistantItemWithCallIds[]): CanonicalOpenAIResponsesInputItem<TextValue>[] => items.map(item => {
   switch (item.type) {

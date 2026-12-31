@@ -2,8 +2,8 @@ import type { IRInputAssistantItemWithCallIds, IRInputClientItemWithCallIds, IRI
 import { requireStreaming } from '../../../ir/input/streaming.ts';
 import type { IRInputRequestHeader, IRInputSettings, IRInputTool, IRInputToolChoice, IRInputToolSelector, IRInputDocument, IRInputMedia, IRInputToolResultContentPart } from '../../../ir/input/types.ts';
 import { requireKnownCustomToolFormat } from '../../../shared/custom-tool.ts';
-import { isDataURL, parseDataURL, toBase64DataURL } from '../../../shared/data-url.ts';
-import { DOCUMENT_CLOSE_TAG, documentImage, documentOpening } from '../../../shared/document.ts';
+import { inlineDataUrlOf, isDataURL, parseDataURL } from '../../../shared/data-url.ts';
+import { frameDocument, liftedAttachmentNoun } from '../../../shared/document.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
 import { openAIOutputControls, openAIToolParameters, writeCacheAndIdentity, writePersistence } from '../../../shared/openai-settings.ts';
 import type { BudgetToEffortThresholds } from '../../../shared/reasoning-budget.ts';
@@ -52,17 +52,13 @@ const audioPart = (media: IRInputMedia): OpenAIChatCompletionsUserContentPart<Te
   }
 };
 
-const dataUrl = (media: Extract<IRInputMedia, { source_kind: 'base64' }>, requireMediaType: boolean): TextValue => media.media_type === undefined && !requireMediaType
-  ? media.data
-  : toBase64DataURL(media.media_type ?? 'application/octet-stream', media.data);
-
 const imageUrlPart = (media: IRInputMedia, detail?: string | null): OpenAIChatCompletionsUserContentPart<TextValue> => ({
   type: 'image_url',
   image_url: {
     url: media.source_kind === 'url' ? media.url
-      : media.source_kind === 'data' ? isDataURL(media.data) ? media.data : toBase64DataURL('application/octet-stream', media.data)
-        : media.source_kind === 'base64' ? dataUrl(media, true)
-          : (() => { throw new TranslateInputException('Cannot translate file_id-only image content to OpenAI Chat Completions.'); })(),
+      : media.source_kind === 'file'
+        ? (() => { throw new TranslateInputException('Cannot translate file_id-only image content to OpenAI Chat Completions.'); })()
+        : inlineDataUrlOf(media, true),
     ...(detail == null ? {} : { detail }),
   },
 });
@@ -71,23 +67,18 @@ const filePart = (media: IRInputMedia, filename?: string | null): OpenAIChatComp
   const name = filename == null ? {} : { filename };
   switch (media.source_kind) {
   case 'file': return { type: 'file', file: { file_id: media.file_id, ...name } };
-  case 'data': return { type: 'file', file: { file_data: media.data, ...name } };
-  case 'base64': return { type: 'file', file: { file_data: dataUrl(media, false), ...name } };
+  case 'data':
+  case 'base64': return { type: 'file', file: { file_data: inlineDataUrlOf(media, false), ...name } };
   case 'url': throw new TranslateInputException('Cannot translate a file URL to OpenAI Chat Completions.');
   }
 };
 
-const documentParts = (document: IRInputDocument): OpenAIChatCompletionsUserContentPart<TextValue>[] => {
-  const source = document.source;
-  const content = source.source_kind === 'media'
-    ? [filePart(source.media)]
-    : source.source_kind === 'text'
-      ? [{ type: 'text' as const, text: source.text }]
-      : source.content.map(part => part.type === 'text'
-          ? { type: 'text' as const, text: part.text }
-          : imageUrlPart(documentImage(part), part.detail));
-  return [{ type: 'text', text: documentOpening(document) }, ...content, { type: 'text', text: DOCUMENT_CLOSE_TAG }];
-};
+const documentParts = (document: IRInputDocument): OpenAIChatCompletionsUserContentPart<TextValue>[] =>
+  frameDocument<OpenAIChatCompletionsUserContentPart<TextValue>>(document, {
+    text: text => ({ type: 'text', text }),
+    media: media => filePart(media),
+    image: (media, detail) => imageUrlPart(media, detail),
+  });
 
 const contentFromIRParts = (
   parts: readonly IRInputToolResultContentPart[],
@@ -125,7 +116,7 @@ const openaiChatCompletionsToolResultContent = (
         : part.type === 'document' ? documentParts(part.document) : []);
   if (lifted.length === 0) return { content: text, lifted: [] };
   const kinds = new Set(output.flatMap(part => part.type === 'image' || part.type === 'file' || part.type === 'audio' || part.type === 'document' ? [part.type] : []));
-  const noun = kinds.size > 1 ? 'Attachments' : kinds.has('image') ? 'Image output' : kinds.has('file') ? 'File output' : kinds.has('audio') ? 'Audio output' : 'Document output';
+  const noun = liftedAttachmentNoun(kinds);
   return {
     content: !isTextValueNonEmpty(text) ? `${noun} is attached in the following user message.` : text,
     lifted: [{ type: 'text', text: `${noun} from tool call ${callId}:` }, ...lifted],

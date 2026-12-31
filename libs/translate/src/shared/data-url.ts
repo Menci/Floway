@@ -1,3 +1,4 @@
+import type { IRInputMedia } from '../ir/input/types.ts';
 import { TranslateInputException } from './input-error.ts';
 import {
   createLazyText,
@@ -33,6 +34,27 @@ export interface ParsedDataURL {
   readonly media_type?: string;
   readonly data: TextValue;
 }
+
+export const inlineDataUrlOf = (
+  media: Extract<IRInputMedia, { source_kind: 'data' | 'base64' }>,
+  requireMediaType = true,
+): TextValue => {
+  if (media.source_kind === 'data') {
+    return !requireMediaType || isDataURL(media.data)
+      ? media.data
+      : toBase64DataURL('application/octet-stream', media.data);
+  }
+  return media.media_type === undefined && !requireMediaType
+    ? media.data
+    : toBase64DataURL(media.media_type ?? 'application/octet-stream', media.data);
+};
+
+export const inlineBytesOf = (
+  media: Extract<IRInputMedia, { source_kind: 'data' | 'base64' }>,
+): ParsedDataURL =>
+  media.source_kind === 'base64'
+    ? media
+    : isDataURL(media.data) ? parseDataURL(media.data) : { data: media.data };
 
 const bytesOfPercentEncodedData = (value: string): number[] => {
   const bytes: number[] = [];
