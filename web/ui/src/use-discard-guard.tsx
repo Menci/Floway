@@ -22,12 +22,17 @@ import { canonicalJson } from '@floway-dev/web-lib';
 export const useDiscardGuard = <T,>({ onClose, values }: { onClose: () => void; values: T }) => {
   const { t } = useTranslation();
   const prompt = useDialogInvocation<void>();
-  const discarding = useRef(false);
+  const afterExit = useRef<(() => void) | null>(null);
   const [openedWith] = useState(() => canonicalJson(values));
   const dirty = canonicalJson(values) !== openedWith;
 
   const requestClose = useCallback(() => {
-    if (dirty) prompt.open(); else onClose();
+    if (!dirty) return onClose();
+    // A controlled confirmation has no Fluent trigger to restore focus to.
+    // Without focus in the editor, the modalizer keeps it hidden from keyboard navigation.
+    const origin = document.activeElement;
+    afterExit.current = origin instanceof HTMLElement ? () => origin.focus() : null;
+    prompt.open();
   }, [dirty, onClose, prompt]);
 
   // Closing the guarded dialog in the same commit that closes this one would
@@ -37,11 +42,11 @@ export const useDiscardGuard = <T,>({ onClose, values }: { onClose: () => void; 
     cancelLabel={t('ui.discard.keep')}
     key={prompt.invocation.key}
     message={t('ui.discard.message')}
-    onConfirm={() => { discarding.current = true; prompt.close(); }}
+    onConfirm={() => { afterExit.current = onClose; prompt.close(); }}
     onExited={() => {
-      if (!discarding.current) return;
-      discarding.current = false;
-      onClose();
+      const action = afterExit.current;
+      afterExit.current = null;
+      action?.();
     }}
     onOpenChange={open => { if (!open) prompt.close(); }}
     open={prompt.isOpen}
