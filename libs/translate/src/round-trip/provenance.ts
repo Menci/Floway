@@ -1,3 +1,5 @@
+import type { IRCollector } from '../ir/output/collector.ts';
+import type { IRWrite } from '../ir/output/records.ts';
 import type { TextFragmentId } from './reference/reference-builder.ts';
 
 export interface TextProvenanceSpan {
@@ -32,4 +34,32 @@ export const replayTextProvenance = (
     offset = span.endExclusive;
   }
   if (offset < finalText.length) append(finalText.slice(offset));
+};
+
+// A native field may open after its IR text starts arriving. Track only the
+// spans until then, since the collector already owns the accumulated text.
+export type PendingText = Map<string, TextProvenanceSpan[]>;
+
+export const bufferText = (
+  fields: PendingText,
+  key: string,
+  collector: IRCollector,
+  record: Extract<IRWrite, { kind: 'append' }>,
+  missing: string,
+) => {
+  const text = collector.value<string>(record.path);
+  if (text === undefined) throw new Error(missing);
+  const spans = fields.get(key) ?? [];
+  spans.push(provenanceSpanForAppend(text, record.value, record.referencePieceIds));
+  fields.set(key, spans);
+};
+
+export const flushText = (
+  fields: PendingText | undefined,
+  key: string,
+  text: string,
+  append: Parameters<typeof replayTextProvenance>[2],
+) => {
+  replayTextProvenance(text, fields?.get(key) ?? [], append);
+  fields?.delete(key);
 };

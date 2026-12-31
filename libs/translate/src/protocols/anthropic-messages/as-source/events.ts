@@ -6,7 +6,7 @@ import { isIRItemPath, isIRPartPath, irPathKey } from '../../../ir/output/operat
 import type { IRPath, IRRecord } from '../../../ir/output/records.ts';
 import { consumeIRRecords } from '../../../ir/output/stream.ts';
 import type { IROutput } from '../../../ir/output/types.ts';
-import { provenanceSpanForAppend, replayTextProvenance, type TextProvenanceSpan } from '../../../round-trip/provenance.ts';
+import { bufferText, flushText, type PendingText } from '../../../round-trip/provenance.ts';
 import { appendEmittedField, createEmittedFieldState, type EmittedFieldState, type EmittedFieldStates } from '../../../round-trip/reference/reference-builder.ts';
 import type { SourceEventWriterOptions } from '../../../shared/event-writer-options.ts';
 import { parseJSONObjectUnlessTruncated } from '../../../shared/json/completion.ts';
@@ -33,7 +33,7 @@ interface MessagesUnit {
   opened: boolean;
   textContentState?: EmittedFieldState<'text'>;
   // Keep source intervals until their native field is emitted, including terminal JSON normalization.
-  pendingText?: Map<string, TextProvenanceSpan[]>;
+  pendingText?: PendingText;
 }
 
 const unitKind = (value: unknown): MessagesUnit['kind'] | 'custom_tool_call' | undefined => {
@@ -131,11 +131,9 @@ export const writeAnthropicMessagesEvents = async function* (
   };
 
   const appendPendingText = (unit: MessagesUnit, path: IRPath, text: string, content: EmittedFieldState): void => {
-    const key = irPathKey(path);
-    replayTextProvenance(text, unit.pendingText?.get(key) ?? [], (value, textFragmentIds) => {
+    flushText(unit.pendingText, irPathKey(path), text, (value, textFragmentIds) => {
       appendEmittedField(options.roundTrip.builder, content, value, textFragmentIds);
     });
-    unit.pendingText?.delete(key);
   };
 
   // Opens the waiting units in IR order, until one still lacks what its start event needs.
@@ -247,13 +245,7 @@ export const writeAnthropicMessagesEvents = async function* (
     if (pendingUnit !== undefined && record.type === 'write' && record.kind === 'append') {
       const kind = outputTextKind(pendingUnit, record);
       if (kind !== undefined && (!pendingUnit.opened || kind === 'input')) {
-        const text = collector.value<string>(record.path);
-        if (text === undefined) throw new Error('Missing pending Messages text');
-        const fields = pendingUnit.pendingText ??= new Map();
-        const key = irPathKey(record.path);
-        const atoms = fields.get(key) ?? [];
-        atoms.push(provenanceSpanForAppend(text, record.value, record.referencePieceIds));
-        fields.set(key, atoms);
+        bufferText(pendingUnit.pendingText ??= new Map(), irPathKey(record.path), collector, record, 'Missing pending Messages text');
       } else if (kind !== undefined) {
         if (pendingUnit.textContentState === undefined) throw new Error('Missing Messages text content state');
         appendEmittedField(options.roundTrip.builder, pendingUnit.textContentState, record.value, record.referencePieceIds);

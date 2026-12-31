@@ -5,7 +5,7 @@ import { irPathKey, isIRItemPath, isIRPartPath } from '../../../ir/output/operat
 import type { IRPath, IRRecord } from '../../../ir/output/records.ts';
 import { consumeIRRecords } from '../../../ir/output/stream.ts';
 import type { IROutput, IROutputItem, IROutputMessageItem, IROutputSourceCitation, IROutputTokenLogprob } from '../../../ir/output/types.ts';
-import { provenanceSpanForAppend, replayTextProvenance, type TextProvenanceSpan } from '../../../round-trip/provenance.ts';
+import { bufferText, flushText, type PendingText } from '../../../round-trip/provenance.ts';
 import { appendEmittedField, createEmittedFieldState, type EmittedFieldState, type EmittedFieldStates } from '../../../round-trip/reference/reference-builder.ts';
 import type { SourceEventWriterOptions } from '../../../shared/event-writer-options.ts';
 import { parseJSONObjectUnlessTruncated } from '../../../shared/json/completion.ts';
@@ -36,7 +36,7 @@ interface ResponsesOutputUnitBase {
   readonly contentOrdinals: ReturnType<typeof createIRUnitIndexAllocator>;
   readonly annotationProgress: Map<string, { seen: number; emitted: number }>;
   readonly coordinateIndexes: Map<string, TextCoordinateIndex>;
-  pendingText?: Map<string, TextProvenanceSpan[]>;
+  pendingText?: PendingText;
   opened: boolean;
   outputIndex?: number;
   id?: string;
@@ -238,9 +238,7 @@ export const writeOpenAIResponsesEvents = async function* (
   };
 
   const appendPendingText = (unit: ResponsesOutputUnit, path: IRPath, text: string): void => {
-    const key = irPathKey(path);
-    replayTextProvenance(text, unit.pendingText?.get(key) ?? [], (value, textFragmentIds) => appendUnitText(unit, path, value, textFragmentIds));
-    unit.pendingText?.delete(key);
+    flushText(unit.pendingText, irPathKey(path), text, (value, textFragmentIds) => appendUnitText(unit, path, value, textFragmentIds));
   };
 
   const coordinateIndexFor = (unit: ResponsesOutputUnit, path: IRPath, text: string): TextCoordinateIndex => {
@@ -689,13 +687,7 @@ export const writeOpenAIResponsesEvents = async function* (
     if (unit !== undefined && unit.kind !== 'image' && record.type === 'write' && record.kind === 'append') {
       if (unit.opened) appendUnitText(unit, record.path, record.value, record.referencePieceIds);
       else {
-        const text = collector.value<string>(record.path);
-        if (text === undefined) throw new Error('Missing Responses pending text');
-        const fields = unit.pendingText ??= new Map();
-        const key = irPathKey(record.path);
-        const atoms = fields.get(key) ?? [];
-        atoms.push(provenanceSpanForAppend(text, record.value, record.referencePieceIds));
-        fields.set(key, atoms);
+        bufferText(unit.pendingText ??= new Map(), irPathKey(record.path), collector, record, 'Missing Responses pending text');
       }
     }
     const { events: pendingEvents, justOpened } = openPendingUnits(state, collector);

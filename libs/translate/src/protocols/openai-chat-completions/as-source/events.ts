@@ -4,7 +4,7 @@ import { irItemPath, irPartPath, irPathKey } from '../../../ir/output/operation-
 import type { IRRecord } from '../../../ir/output/records.ts';
 import { consumeIRRecords } from '../../../ir/output/stream.ts';
 import type { IROutputItem, IROutputMessageItem, IROutputTokenLogprob } from '../../../ir/output/types.ts';
-import { provenanceSpanForAppend, replayTextProvenance, type TextProvenanceSpan } from '../../../round-trip/provenance.ts';
+import { bufferText, flushText, type PendingText } from '../../../round-trip/provenance.ts';
 import { appendEmittedField, createEmittedFieldState, type EmittedFieldStates, type EmittedFieldState } from '../../../round-trip/reference/reference-builder.ts';
 import type { SourceEventWriterOptions } from '../../../shared/event-writer-options.ts';
 import { TextCoordinateIndex } from '../../../shared/text-coordinate-index.ts';
@@ -105,7 +105,7 @@ export const writeOpenAIChatCompletionsEvents = async function* (
     return accumulator;
   };
   const outputStates = new Map<number, OpenAIChatCompletionsOutputAssistantTurnState<EmittedFieldStates>>();
-  const pendingTranscripts = new Map<string, TextProvenanceSpan[]>();
+  const pendingTranscripts: PendingText = new Map();
   let usage: OpenAIChatCompletionsUsageEx | undefined;
 
   const outputState = (choice: number): OpenAIChatCompletionsOutputAssistantTurnState<EmittedFieldStates> => {
@@ -268,11 +268,7 @@ export const writeOpenAIChatCompletionsEvents = async function* (
           if (partTypes.get(irPathKey(partPath)) !== 'audio') throw new TypeError('ChatCompletions audio delta requires an audio part');
           const audioPath = irPathKey(partPath);
           if (path[7] === 'transcript' && !startedAudio.has(audioPath)) {
-            const transcript = collector.value<string>(path);
-            if (transcript === undefined) throw new Error('Missing ChatCompletions pending transcript');
-            const parts = pendingTranscripts.get(audioPath) ?? [];
-            parts.push(provenanceSpanForAppend(transcript, record.value, record.referencePieceIds));
-            pendingTranscripts.set(audioPath, parts);
+            bufferText(pendingTranscripts, audioPath, collector, record, 'Missing ChatCompletions pending transcript');
           }
           if (path[7] === 'data') {
             const audioMetadata = options.audioMetadata?.(choice);
@@ -354,10 +350,9 @@ export const writeOpenAIChatCompletionsEvents = async function* (
       const part = item.type === 'message' ? item.content[record.part] : undefined;
       if (part?.type === 'audio' && !startedAudio.has(irPathKey(path)) && part.audio.transcript !== undefined) {
         const content = textState(record.choice, 'content');
-        replayTextProvenance(part.audio.transcript, pendingTranscripts.get(irPathKey(path)) ?? [], (value, textFragmentIds) => {
+        flushText(pendingTranscripts, irPathKey(path), part.audio.transcript, (value, textFragmentIds) => {
           appendEmittedField(options.roundTrip.builder, content, value, textFragmentIds);
         });
-        pendingTranscripts.delete(irPathKey(path));
         yield deltaFrame(record.choice, { content: part.audio.transcript }, tier);
       }
       continue;
