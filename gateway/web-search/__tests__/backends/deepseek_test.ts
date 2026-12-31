@@ -22,7 +22,8 @@ test('DeepSeek sends text operators and maps summaries, dates and image sources'
               { ...page, image: { originurl: 'data:image/png,invalid' } },
               { ...page, url: 'ftp://example.com/', image: { originurl: 'https://example.com/b.jpg' } },
               { ...page, image: { originurl: 'https://example.com/a.jpg', image_alt: 'View' } },
-              { ...page, image: { url: null, thumbnail_url: 'https://images.example/temporary' } },
+              { ...page, image: { originurl: '/a.jpg', url: 'https://images.example/temporary' } },
+              { ...page, image: { url: 'data:image/png,invalid', thumbnail_url: 'https://images.example/thumb' } },
             ],
           });
     },
@@ -39,6 +40,7 @@ test('DeepSeek sends text operators and maps summaries, dates and image sources'
     images: [
       { imageUrl: 'https://example.com/a.jpg', sourceUrl: page.url, title: page.title, domain: 'example.com', description: 'View' },
       { imageUrl: 'https://images.example/temporary', sourceUrl: page.url, title: page.title, domain: 'example.com', destinationHost: null },
+      { imageUrl: 'https://images.example/thumb', sourceUrl: page.url, title: page.title, domain: 'example.com', destinationHost: null },
     ],
   });
   expect(calls[0].url).toBe('https://api.deepseek.com/v1/tools/search');

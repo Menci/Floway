@@ -135,9 +135,9 @@ export const createDeepSeekWebSearchBackend = (apiKey: string, deps?: { fetch?: 
         if (!isJsonObject(image)) return [];
         // Temporary image links hide the original host. Reject them under domain restrictions.
         // https://api-docs.deepseek.com/zh-cn/guides/search/
-        const original = nonEmpty(image.originurl);
-        const imageUrl = original ?? nonEmpty(image.url) ?? nonEmpty(image.thumbnail_url);
-        if (!isWebUrl(imageUrl)) return [];
+        const original = isWebUrl(image.originurl) ? image.originurl : undefined;
+        const imageUrl = original ?? [image.url, image.thumbnail_url].find(isWebUrl);
+        if (!imageUrl) return [];
         const domain = extractUrlHostname(url);
         const description = nonEmpty(image.image_alt);
         return [{
