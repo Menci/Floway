@@ -68,7 +68,7 @@ export const shimAnthropicMessagesSafeguardsStage = defineStep({
       return await scope.next(req);
     }
 
-    const targetApi = anthropicMessagesGenerateTargetPicker.pick(req.model.endpoints);
+    const targetApi = anthropicMessagesGenerateTargetPicker.pick(req.model);
     const isNative = targetApi === 'anthropicMessages'
       && req.model.options.anthropicMessagesSafeguards === 'native';
 

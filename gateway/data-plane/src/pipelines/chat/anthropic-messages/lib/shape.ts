@@ -1,5 +1,11 @@
-import { chatTargetPicker } from '../../common/index.ts';
-import { isTextValueNonEmpty, type TextValue } from '@floway-dev/json-shared';
+import {
+  chatTargetPicker,
+  clampMinMaxTokens,
+  formatCacheBustMarker,
+  joinTextValues,
+  prependCacheBustLine,
+} from '../../common/index.ts';
+import { isTextValue, isTextValueNonEmpty, type TextValue } from '@floway-dev/json-shared';
 import type {
   AnthropicMessagesAssistantMessage,
   AnthropicMessagesMessage,
@@ -8,12 +14,7 @@ import type {
 } from '@floway-dev/protocols/anthropic-messages';
 import type { UpstreamOptionValues } from '@floway-dev/upstream';
 
-export const anthropicMessagesGenerateTargetPicker = chatTargetPicker([
-  'anthropicMessages',
-  'openaiResponses',
-  'openaiChatCompletions',
-  'geminiGenerateContent',
-]);
+export const anthropicMessagesGenerateTargetPicker = chatTargetPicker('anthropicMessagesTargetProtocol');
 
 const BILLING_HEADER_LINE_RE = /x-anthropic-billing-header[^\n]*/g;
 const CCH_HASH_RE = /cch=[0-9a-f]{5,};?/gi;
@@ -117,6 +118,70 @@ const hasNonEmptyAnthropicSystem = <TText extends TextValue>(
   if (system === undefined) return false;
   if (Array.isArray(system)) return system.length > 0;
   return isTextValueNonEmpty(system);
+};
+
+export const applyAnthropicForceBreakPrefixCache = <TText extends TextValue = string>(
+  payload: AnthropicMessagesPayload<TText>,
+  options: UpstreamOptionValues,
+): AnthropicMessagesPayload<TText> => {
+  if (!options.forceBreakPrefixCache) return payload;
+  if (Array.isArray(payload.system)) {
+    return {
+      ...payload,
+      system: [{ type: 'text', text: formatCacheBustMarker() as TText }, ...payload.system],
+    };
+  }
+  return {
+    ...payload,
+    system: prependCacheBustLine(payload.system),
+  };
+};
+
+const toAnthropicBlocks = <TText extends TextValue>(
+  content: TText | readonly unknown[],
+): unknown[] => {
+  if (Array.isArray(content)) return [...content];
+  return isTextValue(content) && isTextValueNonEmpty(content)
+    ? [{ type: 'text', text: content }]
+    : [];
+};
+
+export const applyAnthropicMergeConsecutiveSameRole = <TText extends TextValue = string>(
+  payload: AnthropicMessagesPayload<TText>,
+  options: UpstreamOptionValues,
+): AnthropicMessagesPayload<TText> => {
+  if (!options.mergeConsecutiveSameRole || payload.messages.length < 2) return payload;
+  let mutated = false;
+  const merged: AnthropicMessagesMessage<TText>[] = [];
+  for (const message of payload.messages) {
+    const previous = merged.at(-1);
+    const canMerge = previous !== undefined
+      && previous.role === message.role
+      && previous.output_config == null
+      && message.output_config == null
+      && (previous.clear_at ?? null) === (message.clear_at ?? null);
+    if (canMerge) {
+      mutated = true;
+      const nextContent = isTextValue(previous.content) && isTextValue(message.content)
+        ? joinTextValues(previous.content, message.content)
+        : [...toAnthropicBlocks(previous.content), ...toAnthropicBlocks(message.content)];
+      merged[merged.length - 1] = {
+        ...previous,
+        content: nextContent,
+      } as AnthropicMessagesMessage<TText>;
+    } else {
+      merged.push(message);
+    }
+  }
+  return mutated ? { ...payload, messages: merged } : payload;
+};
+
+export const applyAnthropicMinMaxTokens = <TText extends TextValue = string>(
+  payload: AnthropicMessagesPayload<TText>,
+  options: UpstreamOptionValues,
+): AnthropicMessagesPayload<TText> => {
+  const clamped = clampMinMaxTokens(payload.max_tokens, options.minMaxTokens);
+  return clamped === undefined ? payload : { ...payload, max_tokens: clamped };
 };
 
 export const applyAnthropicRoleCompatibility = <TText extends TextValue = string>(

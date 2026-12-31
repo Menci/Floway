@@ -124,6 +124,12 @@ export const renderAnthropicMessagesHostError: HostErrorRenderer = error => {
       error.failure.status,
       anthropicMessagesErrorBody('authentication_error', error.failure.message),
     );
+  case 'gateway_error':
+    return jsonErrorHttpResponse(
+      error.status,
+      wrapNonJsonAnthropicMessagesError(error.message, error.status),
+      error.headers,
+    );
   }
 };
 

@@ -1,6 +1,7 @@
 import { api, callApi } from '../../api/client';
 import type { TFunction } from '../../i18n/translation';
 import { syncWebPlugins } from '../../plugins/loader';
+import { ensurePluginPanelResolved } from '../../plugins/panel-driver';
 import { downloadPluginArchive } from './archive-io';
 import { reloadPlugins, usePluginsDataStore } from './data-store';
 import { pluginDisplayName } from './format';
@@ -14,6 +15,7 @@ export interface PluginActionContext {
   readonly language: string;
   readonly t: TFunction;
   readonly toasts: ReturnType<typeof useOutcomeToasts>;
+  readonly preloadPanel?: boolean;
 }
 
 type UninstallPluginOutcome =
@@ -47,6 +49,9 @@ export const togglePluginEnabled = async (
   }
 
   await syncWebPlugins();
+  if (enabled && ctx.preloadPanel && result.data.manifest?.contributions.panel !== undefined) {
+    await ensurePluginPanelResolved(plugin.id, { expectedSha256: result.data.sha256 });
+  }
   const refreshed = await reloadPlugins();
   if (refreshed.error !== null) {
     usePluginsDataStore.getState().upsertPluginLocal(result.data);

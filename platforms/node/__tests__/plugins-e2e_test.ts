@@ -12,7 +12,10 @@ import {
   initPluginServerLoader,
   resetPluginServerLoaderForTesting,
 } from '@floway-dev/gateway-plugins';
-import type { PluginRuntimeReport } from '@floway-dev/gateway-plugins-shared';
+import type {
+  PluginRuntimeReport,
+  PluginWebRuntimeResponse,
+} from '@floway-dev/gateway-plugins-shared';
 import { getRepo } from '@floway-dev/gateway-repo';
 import {
   createAppTestHarness,
@@ -22,12 +25,18 @@ import { runScheduledMaintenance } from '@floway-dev/gateway-scheduled';
 import { getFileStore } from '@floway-dev/platform';
 import {
   buildPluginArchive,
+  checkPluginArchive,
   initPluginProject,
 } from '@floway-dev/plugin-sdk';
 import {
   buildBuiltinPluginArchive,
   discoverBuiltinUpstreamVendors,
 } from '@floway-dev/plugin-sdk/repo';
+import {
+  ACME_REQUEST_GUARD_HEADERS,
+  ACME_REQUEST_GUARD_PLUGIN_ID,
+  writeAcmeRequestGuardPlugin,
+} from '@floway-dev/plugin-sdk/testing';
 import { withMockedFetch } from '@floway-dev/test-utils';
 import { upstreamRegistry } from '@floway-dev/upstream';
 
@@ -381,6 +390,636 @@ describe('Node plugin system end-to-end', () => {
     ]);
   });
 
+  test('builds, validates, installs, and executes real acme.request-guard pipeline-stage archive across OpenAI SSE, Gemini SSE, custom ingressHeadersRules, failover, and disable/uninstall', { timeout: 30_000 }, async () => {
+    const cacheDir = await makeTempDir('floway-e2e-request-guard-cache-');
+    const workspaceRoot = await makeTempDir('floway-e2e-request-guard-src-');
+    const pluginDir = join(workspaceRoot, 'acme-request-guard');
+
+    initPluginServerLoader(createNodePluginServerLoader(cacheDir));
+    const { adminKey, apiKey } = await harness.setupAppTest({ upstream: null });
+
+    const configPath = await writeAcmeRequestGuardPlugin(pluginDir);
+    const built = await buildPluginArchive({ configPath, writeArchive: false });
+    expect(built.manifest.id).toBe(ACME_REQUEST_GUARD_PLUGIN_ID);
+    expect(built.manifest.contributions.pipelineStages).toHaveLength(4);
+
+    const checked = await checkPluginArchive(built.archiveBytes);
+    expect(checked.ok, JSON.stringify(checked.diagnostics)).toBe(true);
+    expect(checked.diagnostics).toEqual([]);
+
+    const validateRes = await uploadPluginOctetStream(adminKey, built.archiveBytes, '/api/plugins/validate');
+    expect(validateRes.status).toBe(200);
+    const validateReport = await validateRes.json() as PluginRuntimeReport;
+    expect(validateReport.serverStatus).toBe('active');
+    expect(validateReport.diagnostics).toEqual([]);
+
+    const installRes = await uploadPluginOctetStream(adminKey, built.archiveBytes);
+    expect(installRes.status).toBe(201);
+    const installReport = await installRes.json() as PluginRuntimeReport;
+    expect(installReport.status).toBe('active');
+    expect(installReport.serverStatus).toBe('active');
+    expect(installReport.diagnostics).toEqual([]);
+
+    const createCustomUpstream = async (name: string, baseUrl: string): Promise<string> => {
+      const res = await harness.requestApp('/api/upstreams', {
+        method: 'POST',
+        headers: {
+          'x-floway-admin-key': adminKey,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          kind: 'custom',
+          name,
+          hue: 200,
+          enabled: true,
+          proxy_fallback_list: MOCKED_FETCH_EGRESS,
+          config: {
+            baseUrl,
+            apiKey: `sk-${name.toLowerCase().replaceAll(' ', '-')}`,
+            endpoints: {
+              openaiChatCompletions: {},
+              geminiGenerateContent: {},
+            },
+            ingressHeadersRules: [
+              { key: ACME_REQUEST_GUARD_HEADERS.traceId, value: null },
+              { key: ACME_REQUEST_GUARD_HEADERS.selectedUpstream, value: null },
+            ],
+            modelsFetch: { enabled: false, authStyle: 'bearer' },
+          },
+          manual_models: [
+            {
+              upstreamModelId: 'gpt-guard-test',
+              endpoints: { openaiChatCompletions: {} },
+            },
+            {
+              upstreamModelId: 'gemini-guard-test',
+              endpoints: { geminiGenerateContent: {} },
+            },
+          ],
+        }),
+      });
+      expect(res.status, await res.clone().text()).toBe(201);
+      return ((await res.json()) as { id: string }).id;
+    };
+
+    const primaryId = await createCustomUpstream('Guard Primary', 'https://guard-primary.example.com');
+    const secondaryId = await createCustomUpstream('Guard Secondary', 'https://guard-secondary.example.com');
+
+    interface RecordedOutboundCall {
+      readonly url: string;
+      readonly traceId: string | null;
+      readonly selectedUpstream: string | null;
+      readonly unlisted: string | null;
+    }
+
+    const outboundCalls: RecordedOutboundCall[] = [];
+    let failPrimary = false;
+
+    const recordCall = (request: Request): string => {
+      const { url, headers } = request;
+      outboundCalls.push({
+        url,
+        traceId: headers.get(ACME_REQUEST_GUARD_HEADERS.traceId),
+        selectedUpstream: headers.get(ACME_REQUEST_GUARD_HEADERS.selectedUpstream),
+        unlisted: headers.get('x-unlisted-header'),
+      });
+      return url;
+    };
+
+    await withMockedFetch(async request => {
+      const url = recordCall(request);
+      if (url === 'https://guard-primary.example.com/v1/chat/completions') {
+        if (failPrimary) {
+          return Response.json(
+            { error: { message: 'Primary temporarily unavailable', type: 'server_error' } },
+            { status: 503 },
+          );
+        }
+        return sseResponse([
+          {
+            data: {
+              id: 'chatcmpl-primary',
+              object: 'chat.completion.chunk',
+              created: 1_700_000_000,
+              model: 'gpt-guard-test',
+              choices: [{ index: 0, delta: { role: 'assistant', content: 'hello from primary' }, finish_reason: 'stop' }],
+            },
+          },
+          { data: '[DONE]' },
+        ]);
+      }
+      if (url === 'https://guard-secondary.example.com/v1/chat/completions') {
+        return sseResponse([
+          {
+            data: {
+              id: 'chatcmpl-secondary',
+              object: 'chat.completion.chunk',
+              created: 1_700_000_000,
+              model: 'gpt-guard-test',
+              choices: [{ index: 0, delta: { role: 'assistant', content: 'hello from secondary' }, finish_reason: 'stop' }],
+            },
+          },
+          { data: '[DONE]' },
+        ]);
+      }
+      if (url.startsWith('https://guard-primary.example.com/v1beta/models/gemini-guard-test:streamGenerateContent')) {
+        return sseResponse([
+          {
+            data: {
+              candidates: [{
+                content: { role: 'model', parts: [{ text: 'hello gemini sse' }] },
+                finishReason: 'STOP',
+              }],
+            },
+          },
+        ]);
+      }
+      throw new Error(`Unexpected outbound fetch: ${url}`);
+    }, async () => {
+      const sseChatRes = await harness.requestApp('/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${apiKey.key}`,
+          'content-type': 'application/json',
+          [ACME_REQUEST_GUARD_HEADERS.traceId]: 'trace-openai-sse',
+          'x-unlisted-header': 'should-be-stripped',
+        },
+        body: JSON.stringify({
+          model: 'gpt-guard-test',
+          stream: true,
+          messages: [{ role: 'user', content: 'ping' }],
+        }),
+      });
+      const sseChatBody = await sseChatRes.text();
+      expect(sseChatRes.status, sseChatBody).toBe(200);
+      expect(sseChatRes.headers.get('content-type')).toContain('text/event-stream');
+      expect(sseChatRes.headers.get(ACME_REQUEST_GUARD_HEADERS.attemptTag)).toBe(`${primaryId};trace=trace-openai-sse`);
+      expect(sseChatBody).toContain('hello from primary');
+      expect(outboundCalls.at(-1)).toEqual({
+        url: 'https://guard-primary.example.com/v1/chat/completions',
+        traceId: 'trace-openai-sse',
+        selectedUpstream: primaryId,
+        unlisted: null,
+      });
+
+      const callsBeforePrefer = outboundCalls.length;
+      const preferRes = await harness.requestApp('/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${apiKey.key}`,
+          'content-type': 'application/json',
+          [ACME_REQUEST_GUARD_HEADERS.traceId]: 'trace-prefer',
+          [ACME_REQUEST_GUARD_HEADERS.preferUpstream]: secondaryId,
+        },
+        body: JSON.stringify({
+          model: 'gpt-guard-test',
+          stream: true,
+          messages: [{ role: 'user', content: 'prefer secondary' }],
+        }),
+      });
+      const preferBody = await preferRes.text();
+      expect(preferRes.status, preferBody).toBe(200);
+      expect(preferRes.headers.get(ACME_REQUEST_GUARD_HEADERS.attemptTag)).toBe(`${secondaryId};trace=trace-prefer`);
+      expect(preferBody).toContain('hello from secondary');
+      expect(outboundCalls.slice(callsBeforePrefer)).toEqual([{
+        url: 'https://guard-secondary.example.com/v1/chat/completions',
+        traceId: 'trace-prefer',
+        selectedUpstream: secondaryId,
+        unlisted: null,
+      }]);
+
+      failPrimary = true;
+      const callsBeforeFailover = outboundCalls.length;
+      const failoverRes = await harness.requestApp('/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${apiKey.key}`,
+          'content-type': 'application/json',
+          [ACME_REQUEST_GUARD_HEADERS.traceId]: 'trace-failover',
+        },
+        body: JSON.stringify({
+          model: 'gpt-guard-test',
+          stream: true,
+          messages: [{ role: 'user', content: 'trigger failover' }],
+        }),
+      });
+      failPrimary = false;
+      const failoverBody = await failoverRes.text();
+      expect(failoverRes.status, failoverBody).toBe(200);
+      expect(failoverRes.headers.get(ACME_REQUEST_GUARD_HEADERS.attemptTag)).toBe(`${secondaryId};trace=trace-failover`);
+      expect(failoverBody).toContain('hello from secondary');
+      expect(outboundCalls.slice(callsBeforeFailover).map(c => c.selectedUpstream)).toEqual([primaryId, secondaryId]);
+
+      const geminiSseRes = await harness.requestApp('/v1beta/models/gemini-guard-test:streamGenerateContent?alt=sse', {
+        method: 'POST',
+        headers: {
+          'x-goog-api-key': apiKey.key,
+          'content-type': 'application/json',
+          [ACME_REQUEST_GUARD_HEADERS.traceId]: 'trace-gemini-sse',
+        },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: 'hello gemini' }] }],
+        }),
+      });
+      const geminiSseBody = await geminiSseRes.text();
+      expect(geminiSseRes.status, geminiSseBody).toBe(200);
+      expect(geminiSseRes.headers.get('content-type')).toContain('text/event-stream');
+      expect(geminiSseRes.headers.get(ACME_REQUEST_GUARD_HEADERS.attemptTag)).toBe(`${primaryId};trace=trace-gemini-sse`);
+      expect(geminiSseBody).toContain('hello gemini sse');
+
+      const disableRes = await harness.requestApp(`/api/plugins/${encodeURIComponent(ACME_REQUEST_GUARD_PLUGIN_ID)}`, {
+        method: 'PATCH',
+        headers: {
+          'x-floway-admin-key': adminKey,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ enabled: false }),
+      });
+      expect(disableRes.status).toBe(200);
+
+      const afterDisableRes = await harness.requestApp('/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${apiKey.key}`,
+          'content-type': 'application/json',
+          [ACME_REQUEST_GUARD_HEADERS.block]: 'true',
+        },
+        body: JSON.stringify({
+          model: 'gpt-guard-test',
+          stream: true,
+          messages: [{ role: 'user', content: 'after disable' }],
+        }),
+      });
+      expect(afterDisableRes.status).toBe(200);
+      expect(afterDisableRes.headers.get(ACME_REQUEST_GUARD_HEADERS.attemptTag)).toBeNull();
+      expect(await afterDisableRes.text()).toContain('hello from primary');
+
+      const reenableRes = await harness.requestApp(`/api/plugins/${encodeURIComponent(ACME_REQUEST_GUARD_PLUGIN_ID)}`, {
+        method: 'PATCH',
+        headers: {
+          'x-floway-admin-key': adminKey,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ enabled: true }),
+      });
+      expect(reenableRes.status).toBe(200);
+
+      const blockedAgainRes = await harness.requestApp('/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${apiKey.key}`,
+          'content-type': 'application/json',
+          [ACME_REQUEST_GUARD_HEADERS.block]: 'true',
+        },
+        body: JSON.stringify({
+          model: 'gpt-guard-test',
+          messages: [{ role: 'user', content: 'blocked again' }],
+        }),
+      });
+      expect(blockedAgainRes.status).toBe(403);
+
+      const uninstallRes = await harness.requestApp(`/api/plugins/${encodeURIComponent(ACME_REQUEST_GUARD_PLUGIN_ID)}`, {
+        method: 'DELETE',
+        headers: { 'x-floway-admin-key': adminKey },
+      });
+      expect(uninstallRes.status).toBe(200);
+
+      const afterUninstallRes = await harness.requestApp('/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${apiKey.key}`,
+          'content-type': 'application/json',
+          [ACME_REQUEST_GUARD_HEADERS.block]: 'true',
+        },
+        body: JSON.stringify({
+          model: 'gpt-guard-test',
+          stream: true,
+          messages: [{ role: 'user', content: 'after uninstall' }],
+        }),
+      });
+      expect(afterUninstallRes.status).toBe(200);
+      expect(afterUninstallRes.headers.get(ACME_REQUEST_GUARD_HEADERS.attemptTag)).toBeNull();
+      expect(await afterUninstallRes.text()).toContain('hello from primary');
+    });
+  });
+
+  test('builds, uploads, executes, disables, re-enables, and uninstalls real server-only acme.catalog-curator .flwplg', { timeout: 30_000 }, async () => {
+    const cacheDir = await makeTempDir('floway-e2e-curator-cache-');
+    const workspaceRoot = await makeTempDir('floway-e2e-curator-src-');
+    const pluginDir = join(workspaceRoot, 'acme-catalog-curator');
+
+    initPluginServerLoader(createNodePluginServerLoader(cacheDir));
+    const { repo, adminKey, apiKey } = await harness.setupAppTest({ upstream: null });
+    const user = (await repo.users.getById(apiKey.userId))!;
+    await repo.modelAliases.deleteAll();
+
+    await mkdir(join(pluginDir, 'src/server'), { recursive: true });
+    await writeFile(
+      join(pluginDir, 'floway.plugin.ts'),
+      [
+        "import { defineFlowayPlugin } from '@floway-dev/plugin-sdk';",
+        '',
+        'export default defineFlowayPlugin({',
+        "  id: 'acme.catalog-curator',",
+        "  name: 'Acme Catalog Curator',",
+        "  version: '0.1.0',",
+        "  description: 'Multi-tenant model catalog curation and Acme discovery feed',",
+        "  author: 'Acme',",
+        '  contributions: {',
+        '    modelsCatalog: {',
+        "      transforms: [{ id: 'acme.catalog-curator:tenant-transform', order: 10 }],",
+        "      formatters: [{ id: 'acme.catalog-curator:acme-feed', order: 10 }],",
+        '    },',
+        '  },',
+        "  server: { entry: './src/server/index.ts' },",
+        '});',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+    await writeFile(
+      join(pluginDir, 'src/server/index.ts'),
+      [
+        'import type {',
+        '  ModelsCatalogApiKey,',
+        '  ModelsCatalogEntry,',
+        '  ModelsCatalogFormatter,',
+        '  ModelsCatalogPluginContext,',
+        '  ModelsCatalogRequestContext,',
+        '  ModelsCatalogTransform,',
+        '  ModelsCatalogUser,',
+        '  PublicModel,',
+        "} from '@floway-dev/plugin-sdk';",
+        '',
+        "const TENANT_TRANSFORM_ID = 'acme.catalog-curator:tenant-transform';",
+        "const ACME_FEED_FORMATTER_ID = 'acme.catalog-curator:acme-feed';",
+        '',
+        "const TIER_HEADER = 'x-acme-tier';",
+        "const LABEL_PREFIX_HEADER = 'x-acme-label-prefix';",
+        "const CATALOG_FORMAT_HEADER = 'x-acme-catalog-format';",
+        '',
+        'const isLiteTier = (ctx: ModelsCatalogRequestContext): boolean =>',
+        "  ctx.headers.get(TIER_HEADER)?.trim().toLowerCase() === 'lite';",
+        '',
+        'const isRestrictedInLiteTier = (model: Readonly<PublicModel>): boolean => {',
+        '  const normalizedId = model.id.toLowerCase();',
+        "  return normalizedId.includes('pro') || normalizedId.includes('ultra');",
+        '};',
+        '',
+        'const applyLabelPrefix = (entry: ModelsCatalogEntry, prefix: string): ModelsCatalogEntry => ({',
+        '  ...entry,',
+        '  model: {',
+        '    ...entry.model,',
+        '    display_name: `${prefix}${entry.model.display_name}`,',
+        '  },',
+        '});',
+        '',
+        'const describeCaller = (user: ModelsCatalogUser, apiKey: ModelsCatalogApiKey) => ({',
+        '  tenant: user.username,',
+        '  apiKeyId: apiKey.id,',
+        '});',
+        '',
+        'const tenantTransform: ModelsCatalogTransform = async (entries, ctx) => {',
+        "  const hits = await ctx.kv.increment('curate-hits');",
+        "  await ctx.files.put('last-hit.txt', `${ctx.pluginId}:${hits}`);",
+        '  const lite = isLiteTier(ctx);',
+        '  const labelPrefix = ctx.headers.get(LABEL_PREFIX_HEADER);',
+        '  const hasPrefix = labelPrefix !== null && labelPrefix.length > 0;',
+        '  if (!lite && !hasPrefix) return entries;',
+        '  const filtered = lite ? entries.filter(entry => !isRestrictedInLiteTier(entry.model)) : entries;',
+        '  return hasPrefix ? filtered.map(entry => applyLabelPrefix(entry, labelPrefix)) : filtered;',
+        '};',
+        '',
+        'const isAcmeFeedV1Request = (ctx: ModelsCatalogRequestContext): boolean =>',
+        "  ctx.headers.get(CATALOG_FORMAT_HEADER)?.trim().toLowerCase() === 'v1';",
+        '',
+        'const acmeFeedFormatter: ModelsCatalogFormatter = {',
+        '  match: isAcmeFeedV1Request,',
+        '  format: async (entries: readonly ModelsCatalogEntry[], ctx: ModelsCatalogRequestContext): Promise<Response> => {',
+        "    const hitRecord = await ctx.kv.get<number>('curate-hits');",
+        "    const markerFile = await ctx.files.get('last-hit.txt');",
+        "    const generationEntries = entries.filter(entry => entry.model.kind === 'generation');",
+        '    const payload = {',
+        "      schema: 'acme.catalog.v1',",
+        '      pluginId: ctx.pluginId,',
+        '      hits: hitRecord?.value ?? 0,',
+        '      marker: markerFile ? new TextDecoder().decode(markerFile.data) : null,',
+        '      ...describeCaller(ctx.user, ctx.apiKey),',
+        '      total: generationEntries.length,',
+        '      models: generationEntries.map(({ model, contributions }) => ({',
+        '        id: model.id,',
+        '        label: model.display_name,',
+        '        contextWindow: model.limits.max_context_window_tokens ?? null,',
+        '        upstreams: contributions.map(c => c.upstream.name),',
+        '      })),',
+        '    };',
+        '    return new Response(JSON.stringify(payload), {',
+        '      status: 200,',
+        '      headers: {',
+        "        'content-type': 'application/json; charset=utf-8',",
+        "        'x-acme-curator': 'active',",
+        '      },',
+        '    });',
+        '  },',
+        '};',
+        '',
+        'export const setup = (ctx: ModelsCatalogPluginContext): void => {',
+        '  ctx.registerModelsTransform(TENANT_TRANSFORM_ID, tenantTransform);',
+        '  ctx.registerModelsFormatter(ACME_FEED_FORMATTER_ID, acmeFeedFormatter);',
+        '};',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+
+    const built = await buildPluginArchive({
+      configPath: join(pluginDir, 'floway.plugin.ts'),
+      writeArchive: false,
+    });
+    expect(built.files).toEqual(['manifest.json', 'server/index.mjs']);
+
+    const createUpstreamRes = await harness.requestApp('/api/upstreams', {
+      method: 'POST',
+      headers: {
+        'x-floway-admin-key': adminKey,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        kind: 'custom',
+        name: 'Curator Catalog Upstream',
+        hue: 190,
+        enabled: true,
+        proxy_fallback_list: MOCKED_FETCH_EGRESS,
+        config: {
+          baseUrl: 'https://curator-catalog.example.com',
+          apiKey: 'sk-curator-catalog',
+          endpoints: { openaiChatCompletions: {} },
+          ingressHeadersRules: [],
+          modelsFetch: { enabled: false, authStyle: 'bearer' },
+        },
+        manual_models: [
+          {
+            upstreamModelId: 'gpt-5.5',
+            display_name: 'GPT 5.5',
+            kind: 'generation',
+            endpoints: { openaiResponses: {} },
+            limits: { max_context_window_tokens: 1_000_000, max_output_tokens: 32_768 },
+          },
+          {
+            upstreamModelId: 'acme-pro-1',
+            display_name: 'Acme Pro 1',
+            kind: 'generation',
+            endpoints: { openaiChatCompletions: {} },
+            limits: { max_context_window_tokens: 200_000, max_output_tokens: 16_384 },
+          },
+          {
+            upstreamModelId: 'acme-ultra-1',
+            display_name: 'Acme Ultra 1',
+            kind: 'generation',
+            endpoints: { openaiChatCompletions: {} },
+            limits: { max_context_window_tokens: 512_000, max_output_tokens: 16_384 },
+          },
+          {
+            upstreamModelId: 'claude-sonnet-4',
+            display_name: 'Claude Sonnet 4',
+            kind: 'generation',
+            endpoints: { anthropicMessages: {} },
+            limits: { max_context_window_tokens: 200_000, max_output_tokens: 16_384 },
+          },
+        ],
+      }),
+    });
+    expect(createUpstreamRes.status).toBe(201);
+
+    const uploadRes = await uploadPluginOctetStream(adminKey, built.archiveBytes);
+    expect(uploadRes.status).toBe(201);
+    const report = await uploadRes.json() as PluginRuntimeReport;
+    expect(report.id).toBe('acme.catalog-curator');
+    expect(report.status).toBe('active');
+    expect(report.serverStatus).toBe('active');
+    expect(report.webStatus).toBe('not-provided');
+    expect(report.diagnostics).toEqual([]);
+
+    await withMockedFetch(async input => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      throw new Error(`Unexpected outbound fetch: ${url}`);
+    }, async () => {
+      const liteOpenAi = await harness.requestApp('/v1/models', {
+        headers: {
+          'x-api-key': apiKey.key,
+          'x-acme-tier': 'lite',
+          'x-acme-label-prefix': '[Acme]:',
+        },
+      });
+      expect(liteOpenAi.status).toBe(200);
+      const liteOpenAiBody = await liteOpenAi.json() as {
+        first_id: string | null;
+        last_id: string | null;
+        data: Array<{ id: string; display_name: string }>;
+      };
+      expect(liteOpenAiBody.data.map(m => [m.id, m.display_name])).toEqual([
+        ['claude-sonnet-4', '[Acme]:Claude Sonnet 4'],
+        ['gpt-5.5', '[Acme]:GPT 5.5'],
+      ]);
+      expect(liteOpenAiBody.first_id).toBe('claude-sonnet-4');
+      expect(liteOpenAiBody.last_id).toBe('gpt-5.5');
+
+      const acmeHeaderFeed = await harness.requestApp('/v1/models', {
+        headers: {
+          'x-api-key': apiKey.key,
+          'x-acme-tier': 'lite',
+          'x-acme-label-prefix': '[Lite]:',
+          'x-acme-catalog-format': 'v1',
+        },
+      });
+      expect(acmeHeaderFeed.status).toBe(200);
+      expect(acmeHeaderFeed.headers.get('x-acme-curator')).toBe('active');
+      expect(await acmeHeaderFeed.json()).toEqual({
+        schema: 'acme.catalog.v1',
+        pluginId: 'acme.catalog-curator',
+        hits: 2,
+        marker: 'acme.catalog-curator:2',
+        tenant: user.username,
+        apiKeyId: apiKey.id,
+        total: 2,
+        models: [
+          { id: 'claude-sonnet-4', label: '[Lite]:Claude Sonnet 4', contextWindow: 200_000, upstreams: ['Curator Catalog Upstream'] },
+          { id: 'gpt-5.5', label: '[Lite]:GPT 5.5', contextWindow: 1_000_000, upstreams: ['Curator Catalog Upstream'] },
+        ],
+      });
+
+      const disableRes = await harness.requestApp('/api/plugins/acme.catalog-curator', {
+        method: 'PATCH',
+        headers: {
+          'x-floway-admin-key': adminKey,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ enabled: false }),
+      });
+      expect(disableRes.status).toBe(200);
+
+      const afterDisable = await harness.requestApp('/v1/models', {
+        headers: {
+          'x-api-key': apiKey.key,
+          'x-acme-tier': 'lite',
+          'x-acme-catalog-format': 'v1',
+        },
+      });
+      expect(afterDisable.status).toBe(200);
+      expect(afterDisable.headers.get('x-acme-curator')).toBeNull();
+      const afterDisableBody = await afterDisable.json() as { object: string; data: Array<{ id: string }> };
+      expect(afterDisableBody.object).toBe('list');
+      expect(afterDisableBody.data.map(m => m.id).toSorted()).toEqual([
+        'acme-pro-1',
+        'acme-ultra-1',
+        'claude-sonnet-4',
+        'gpt-5.5',
+      ]);
+
+      const reenableRes = await harness.requestApp('/api/plugins/acme.catalog-curator', {
+        method: 'PATCH',
+        headers: {
+          'x-floway-admin-key': adminKey,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ enabled: true }),
+      });
+      expect(reenableRes.status).toBe(200);
+
+      const afterReenable = await harness.requestApp('/v1/models', {
+        headers: {
+          'x-api-key': apiKey.key,
+          'x-acme-catalog-format': 'v1',
+        },
+      });
+      expect(afterReenable.status).toBe(200);
+      expect(afterReenable.headers.get('x-acme-curator')).toBe('active');
+
+      const uninstallRes = await harness.requestApp('/api/plugins/acme.catalog-curator', {
+        method: 'DELETE',
+        headers: { 'x-floway-admin-key': adminKey },
+      });
+      expect(uninstallRes.status).toBe(200);
+
+      const afterUninstall = await harness.requestApp('/v1/models', {
+        headers: {
+          'x-api-key': apiKey.key,
+          'x-acme-tier': 'lite',
+          'x-acme-catalog-format': 'v1',
+        },
+      });
+      expect(afterUninstall.status).toBe(200);
+      expect(afterUninstall.headers.get('x-acme-curator')).toBeNull();
+      const afterUninstallBody = await afterUninstall.json() as { object: string; data: Array<{ id: string }> };
+      expect(afterUninstallBody.object).toBe('list');
+      expect(afterUninstallBody.data.map(m => m.id).toSorted()).toEqual([
+        'acme-pro-1',
+        'acme-ultra-1',
+        'claude-sonnet-4',
+        'gpt-5.5',
+      ]);
+    });
+  });
   test('executes a compiled plugin exercising full ctx.kv and ctx.files surface and uninstall cascade end-to-end', { timeout: 30_000 }, async () => {
     const cacheDir = await makeTempDir('floway-e2e-storage-cache-');
     const workspaceRoot = await makeTempDir('floway-e2e-storage-src-');
@@ -657,6 +1296,512 @@ describe('Node plugin system end-to-end', () => {
     expect(await repo.pluginStorage.kvList('acme.storage-e2e', { limit: 100 }, 0)).toEqual({ items: [], nextCursor: null });
     expect(await repo.pluginStorage.fileList('acme.storage-e2e', { limit: 100 }, 0)).toEqual({ items: [], nextCursor: null });
     expect(await fileStore.get(storedBeforeDelete!.storageKey)).toBeNull();
+  });
+
+  test('builds, validates, installs, and runs a server-only customModelMetadata plugin alongside floway.builtin.custom without split-brain', { timeout: 30_000 }, async () => {
+    const cacheDir = await makeTempDir('floway-e2e-meta-cache-');
+    const workspaceRoot = await makeTempDir('floway-e2e-meta-src-');
+    const pluginDir = join(workspaceRoot, 'acme-vendor-enricher');
+    await mkdir(join(pluginDir, 'src/server'), { recursive: true });
+
+    initPluginServerLoader(createNodePluginServerLoader(cacheDir));
+    const { adminKey } = await harness.setupAppTest({ upstream: null });
+
+    const writePluginConfig = async (version: string, includeMetadata: boolean) => {
+      await writeFile(
+        join(pluginDir, 'floway.plugin.ts'),
+        [
+          "import { defineFlowayPlugin } from '@floway-dev/plugin-sdk';",
+          'export default defineFlowayPlugin({',
+          "  id: 'acme.vendor-enricher',",
+          "  name: { en: 'Acme Vendor Enricher', 'zh-Hans': 'Acme 供应商元数据' },",
+          `  version: ${JSON.stringify(version)},`,
+          "  description: 'Enriches Acme Aggregator model limits, modalities, and pricing',",
+          "  author: 'Acme Corp',",
+          `  contributions: ${includeMetadata ? '{ customModelMetadata: {} }' : '{}'},`,
+          "  server: { entry: './src/server/index.ts' },",
+          '});',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+    };
+
+    const writePluginServer = async (includeMetadata: boolean) => {
+      await writeFile(
+        join(pluginDir, 'src/server/index.ts'),
+        [
+          'import type {',
+          '  CustomModelMetadataContext,',
+          '  CustomModelMetadataEnricher,',
+          '  CustomModelMetadataEntry,',
+          '  ServerPluginContext,',
+          "} from '@floway-dev/plugin-sdk';",
+          "import { parseNonNegativeDecimalString, tokenBasePricing, type PriceVector } from '@floway-dev/pricing';",
+          'import {',
+          '  isRecord,',
+          '  reconcileGenerationForEndpoints,',
+          '  type InputModality,',
+          '  type Modality,',
+          '  type UpstreamModelConfig,',
+          "} from '@floway-dev/upstream-shared';",
+          '',
+          'interface SupplementalEntry {',
+          '  readonly display_name: string;',
+          '  readonly context_length: number;',
+          '  readonly max_output_tokens?: number;',
+          '  readonly input_modalities?: readonly InputModality[];',
+          '  readonly output_modalities?: readonly Modality[];',
+          '  readonly prompt_per_1m: string;',
+          '  readonly completion_per_1m?: string;',
+          '}',
+          '',
+          'interface CachedTable {',
+          '  readonly models: Readonly<Record<string, SupplementalEntry>>;',
+          '}',
+          '',
+          'const FALLBACK_CATALOG: Readonly<Record<string, SupplementalEntry>> = {',
+          "  'acme/nova-pro': {",
+          "    display_name: 'Acme Nova Pro',",
+          '    context_length: 200_000,',
+          '    max_output_tokens: 16_384,',
+          "    input_modalities: ['text', 'image'],",
+          "    output_modalities: ['text'],",
+          "    prompt_per_1m: '2.50',",
+          "    completion_per_1m: '10.00',",
+          '  },',
+          "  'text-embedding-3-small': {",
+          "    display_name: 'Text Embedding 3 Small',",
+          '    context_length: 8_192,',
+          "    prompt_per_1m: '0.02',",
+          '  },',
+          '};',
+          '',
+          'const parseRates = (raw: unknown): PriceVector | undefined => {',
+          '  if (!isRecord(raw)) return undefined;',
+          '  const rates: PriceVector = {};',
+          "  if (typeof raw.prompt_per_1m === 'string') {",
+          "    rates.input_tokens = parseNonNegativeDecimalString(raw.prompt_per_1m, 'prompt_per_1m');",
+          '  }',
+          "  if (typeof raw.completion_per_1m === 'string') {",
+          "    rates.output_tokens = parseNonNegativeDecimalString(raw.completion_per_1m, 'completion_per_1m');",
+          '  }',
+          "  if (typeof raw.cache_read_per_1m === 'string') {",
+          "    rates.input_cache_read_tokens = parseNonNegativeDecimalString(raw.cache_read_per_1m, 'cache_read_per_1m');",
+          '  }',
+          '  return Object.keys(rates).length > 0 ? rates : undefined;',
+          '};',
+          '',
+          'const enrichFromRaw = (entry: CustomModelMetadataEntry): UpstreamModelConfig => {',
+          '  const { model, rawItem } = entry;',
+          '  if (!isRecord(rawItem)) return model;',
+          "  const displayName = typeof rawItem.acme_display_name === 'string' && rawItem.acme_display_name.trim().length > 0",
+          '    ? rawItem.acme_display_name.trim()',
+          '    : undefined;',
+          "  const contextLength = typeof rawItem.acme_context_length === 'number' && Number.isInteger(rawItem.acme_context_length)",
+          '    ? rawItem.acme_context_length',
+          '    : undefined;',
+          "  const maxOutput = typeof rawItem.acme_max_output_tokens === 'number' && Number.isInteger(rawItem.acme_max_output_tokens)",
+          '    ? rawItem.acme_max_output_tokens',
+          '    : undefined;',
+          '  const rates = parseRates(rawItem.acme_pricing);',
+          '  const inputModalities = Array.isArray(rawItem.acme_modalities)',
+          "    ? rawItem.acme_modalities.filter((m): m is InputModality => m === 'text' || m === 'image' || m === 'audio')",
+          '    : [];',
+          '  const outputModalities = Array.isArray(rawItem.acme_output_modalities)',
+          "    ? rawItem.acme_output_modalities.filter((m): m is Modality => m === 'text' || m === 'image')",
+          '    : [];',
+          "  const generation = model.kind === 'generation' && (inputModalities.length > 0 || outputModalities.length > 0)",
+          '    ? reconcileGenerationForEndpoints({',
+          '        ...model.generation,',
+          '        modalities: {',
+          "          input: inputModalities.length > 0 ? inputModalities : ['text'],",
+          "          output: outputModalities.length > 0 ? outputModalities : ['text'],",
+          '        },',
+          '      }, model.endpoints)',
+          '    : model.generation;',
+          '  if (displayName === undefined && contextLength === undefined && maxOutput === undefined && rates === undefined && generation === model.generation) {',
+          '    return model;',
+          '  }',
+          '  return {',
+          '    ...model,',
+          '    ...(displayName !== undefined ? { display_name: displayName } : {}),',
+          '    ...(contextLength !== undefined || maxOutput !== undefined',
+          '      ? {',
+          '          limits: {',
+          '            ...(model.limits ?? {}),',
+          '            ...(contextLength !== undefined ? { max_context_window_tokens: contextLength } : {}),',
+          '            ...(maxOutput !== undefined ? { max_output_tokens: maxOutput } : {}),',
+          '          },',
+          '        }',
+          '      : {}),',
+          '    ...(rates !== undefined ? { pricing: tokenBasePricing(rates) } : {}),',
+          "    ...(model.kind === 'generation' && generation !== undefined ? { generation } : {}),",
+          '  };',
+          '};',
+          '',
+          'const enrichCatalog: CustomModelMetadataEnricher = async (',
+          '  entries: readonly CustomModelMetadataEntry[],',
+          '  ctx: CustomModelMetadataContext,',
+          ') => {',
+          '  if (!(ctx.signal instanceof AbortSignal)) {',
+          "    throw new Error('Expected AbortSignal on CustomModelMetadataContext');",
+          '  }',
+          '  const cacheKey = `catalog:${ctx.upstreamId}`;',
+          '  const cached = await ctx.kv.get<CachedTable>(cacheKey);',
+          "  const cacheState = cached !== null ? 'hit' : 'miss';",
+          '  const table: CachedTable = cached !== null ? cached.value : { models: FALLBACK_CATALOG };',
+          '  if (cached === null) {',
+          '    await ctx.kv.set(cacheKey, table, { ttlMs: 600_000 });',
+          '  }',
+          '  return entries.map(rawEntry => {',
+          '    const model = enrichFromRaw(rawEntry);',
+          '    const entry = table.models[model.upstreamModelId];',
+          '    if (entry === undefined) return model;',
+          '    const rates: PriceVector = {',
+          "      input_tokens: parseNonNegativeDecimalString(entry.prompt_per_1m, 'prompt_per_1m'),",
+          '      ...(entry.completion_per_1m !== undefined',
+          "        ? { output_tokens: parseNonNegativeDecimalString(entry.completion_per_1m, 'completion_per_1m') }",
+          '        : {}),',
+          '    };',
+          "    const generation = model.kind === 'generation' && model.generation === undefined && entry.input_modalities !== undefined",
+          '      ? reconcileGenerationForEndpoints({',
+          '          modalities: {',
+          '            input: entry.input_modalities,',
+          "            output: entry.output_modalities ?? ['text'],",
+          '          },',
+          '        }, model.endpoints)',
+          '      : model.generation;',
+          '    return {',
+          '      ...model,',
+          '      display_name: model.display_name ?? `${entry.display_name} (${cacheState})`,',
+          '      limits: {',
+          '        ...(model.limits ?? {}),',
+          '        ...(model.limits?.max_context_window_tokens === undefined ? { max_context_window_tokens: entry.context_length } : {}),',
+          '        ...(model.limits?.max_output_tokens === undefined && entry.max_output_tokens !== undefined',
+          '          ? { max_output_tokens: entry.max_output_tokens }',
+          '          : {}),',
+          '      },',
+          '      pricing: model.pricing ?? tokenBasePricing(rates),',
+          "      ...(model.kind === 'generation' && generation !== undefined ? { generation } : {}),",
+          '    };',
+          '  });',
+          '};',
+          '',
+          'export const setup = (ctx: ServerPluginContext): void => {',
+          ...(includeMetadata ? ['  ctx.registerCustomModelMetadata(enrichCatalog);'] : ['  void ctx;', '  void enrichCatalog;']),
+          '};',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+    };
+
+    const configPath = join(pluginDir, 'floway.plugin.ts');
+    await writePluginConfig('0.1.0', true);
+    await writePluginServer(true);
+
+    const builtV1 = await buildPluginArchive({ configPath, writeArchive: false });
+    expect(builtV1.files).toEqual(['manifest.json', 'server/index.mjs']);
+
+    const validateRes = await uploadPluginOctetStream(adminKey, builtV1.archiveBytes, '/api/plugins/validate');
+    expect(validateRes.status).toBe(200);
+    const validateReport = await validateRes.json() as PluginRuntimeReport;
+    expect(validateReport.status).toBe('active');
+    expect(validateReport.serverStatus).toBe('active');
+    expect(validateReport.webStatus).toBe('not-provided');
+
+    const installRes = await uploadPluginOctetStream(adminKey, builtV1.archiveBytes);
+    expect(installRes.status).toBe(201);
+    const installReport = await installRes.json() as PluginRuntimeReport;
+    expect(installReport.status).toBe('active');
+    expect(installReport.inUse).toEqual([]);
+
+    const createUpstreamRes = await harness.requestApp('/api/upstreams', {
+      method: 'POST',
+      headers: {
+        'x-floway-admin-key': adminKey,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        kind: 'custom',
+        name: 'Acme Aggregator Upstream',
+        hue: 220,
+        enabled: false,
+        proxy_fallback_list: MOCKED_FETCH_EGRESS,
+        config: {
+          baseUrl: 'https://acme-agg.example.com',
+          apiKey: 'sk-acme-agg',
+          endpoints: { openaiChatCompletions: {} },
+          ingressHeadersRules: [],
+          modelsFetch: { enabled: true, authStyle: 'bearer' },
+          metadataProviders: ['acme.vendor-enricher'],
+        },
+      }),
+    });
+    expect(createUpstreamRes.status).toBe(201);
+    const createdUpstream = await createUpstreamRes.json() as { id: string };
+
+    const upstreamModelsPayload = {
+      object: 'list',
+      data: [
+        {
+          id: 'acme/vision-raw',
+          acme_display_name: 'Acme Vision Raw',
+          acme_context_length: 128_000,
+          acme_max_output_tokens: 8_192,
+          acme_modalities: ['text', 'image'],
+          acme_output_modalities: ['text'],
+          acme_pricing: { prompt_per_1m: '3.00', completion_per_1m: '12.00', cache_read_per_1m: '0.30' },
+        },
+        { id: 'acme/nova-pro' },
+        { id: 'text-embedding-3-small' },
+      ],
+    };
+
+    type ListModelsPayload = {
+      data: Array<Record<string, unknown>>;
+      modelsCache: { modelCount: number };
+    };
+
+    await withMockedFetch(
+      () => Response.json(upstreamModelsPayload),
+      async () => {
+        const listRes = await harness.requestApp(`/api/upstreams/${createdUpstream.id}/list-models`, {
+          method: 'POST',
+          headers: { 'x-floway-admin-key': adminKey },
+        });
+        expect(listRes.status).toBe(200);
+        const body = await listRes.json() as ListModelsPayload;
+        expect(body.data).toHaveLength(3);
+        expect(body.modelsCache.modelCount).toBe(3);
+
+        const byId = new Map(body.data.map(m => [m.upstreamModelId as string, m]));
+        expect(byId.get('acme/vision-raw')).toMatchObject({
+          display_name: 'Acme Vision Raw',
+          limits: { max_context_window_tokens: 128_000, max_output_tokens: 8_192 },
+          generation: { modalities: { input: ['text', 'image'], output: ['text'] } },
+          pricing: {
+            entries: [{
+              rates: {
+                input_tokens: '0.000003',
+                output_tokens: '0.000012',
+                input_cache_read_tokens: '0.0000003',
+              },
+            }],
+          },
+        });
+        expect(byId.get('acme/nova-pro')).toMatchObject({
+          display_name: 'Acme Nova Pro (miss)',
+          limits: { max_context_window_tokens: 200_000, max_output_tokens: 16_384 },
+          generation: { modalities: { input: ['text', 'image'], output: ['text'] } },
+          pricing: { entries: [{ rates: { input_tokens: '0.0000025', output_tokens: '0.00001' } }] },
+        });
+        expect(byId.get('text-embedding-3-small')).toMatchObject({
+          kind: 'embedding',
+          display_name: 'Text Embedding 3 Small (miss)',
+          limits: { max_context_window_tokens: 8_192 },
+          pricing: { entries: [{ rates: { input_tokens: '0.00000002' } }] },
+        });
+
+        const deleteBlocked = await harness.requestApp('/api/plugins/acme.vendor-enricher', {
+          method: 'DELETE',
+          headers: { 'x-floway-admin-key': adminKey },
+        });
+        expect(deleteBlocked.status).toBe(409);
+        const deleteBlockedBody = await deleteBlocked.json() as { inUse: Array<{ contributionId: string }> };
+        expect(deleteBlockedBody.inUse[0]?.contributionId).toBe('acme.vendor-enricher');
+
+        await writePluginConfig('0.2.0', false);
+        await writePluginServer(false);
+        const builtBreakingV2 = await buildPluginArchive({ configPath, writeArchive: false });
+        const breakingUpdate = await uploadPluginOctetStream(adminKey, builtBreakingV2.archiveBytes);
+        expect(breakingUpdate.status).toBe(409);
+
+        const customBuilt = await buildBuiltinPluginArchive('custom', { writeArchive: false });
+        const customInstall = await uploadPluginOctetStream(adminKey, customBuilt.archiveBytes);
+        expect(customInstall.status).toBe(201);
+        expect(upstreamRegistry.getPluginOwner('custom')).toBe('floway.builtin.custom');
+
+        const afterCustomOverride = await harness.requestApp(`/api/upstreams/${createdUpstream.id}/list-models`, {
+          method: 'POST',
+          headers: { 'x-floway-admin-key': adminKey },
+        });
+        const afterCustomText = await afterCustomOverride.text();
+        expect(afterCustomOverride.status, afterCustomText).toBe(200);
+        const afterCustomBody = JSON.parse(afterCustomText) as ListModelsPayload;
+        const afterById = new Map(afterCustomBody.data.map(m => [m.upstreamModelId as string, m]));
+        expect(afterById.get('acme/vision-raw')?.display_name).toBe('Acme Vision Raw');
+        expect(afterById.get('acme/nova-pro')?.display_name).toBe('Acme Nova Pro (hit)');
+        expect(afterById.get('text-embedding-3-small')?.display_name).toBe('Text Embedding 3 Small (hit)');
+      },
+    );
+  });
+
+  test('compiles and executes a standard-tier plugin declaring controlRoutes + panel backed by ctx.kv', { timeout: 30_000 }, async () => {
+    const cacheDir = await makeTempDir('floway-e2e-ext-cache-');
+    const pluginDir = await makeTempDir('floway-e2e-ext-src-');
+
+    initPluginServerLoader(createNodePluginServerLoader(cacheDir));
+    const { adminKey, adminSession } = await harness.setupAppTest({ upstream: null });
+
+    await mkdir(join(pluginDir, 'src/server'), { recursive: true });
+    await mkdir(join(pluginDir, 'src/web/locales'), { recursive: true });
+
+    await writeFile(
+      join(pluginDir, 'floway.plugin.ts'),
+      [
+        "import { defineFlowayPlugin } from '@floway-dev/plugin-sdk';",
+        'export default defineFlowayPlugin({',
+        "  id: 'acme.ops-console',",
+        "  name: 'Acme Ops Console',",
+        "  version: '1.0.0',",
+        "  description: 'Ops console backed by scoped KV storage',",
+        '  contributions: {',
+        '    controlRoutes: {},',
+        "    panel: { title: { en: 'Ops Console', 'zh-Hans': '运维控制台' } },",
+        '  },',
+        "  server: { entry: './src/server/index.ts' },",
+        '  web: {',
+        "    entry: './src/web/index.tsx',",
+        '    locales: {',
+        "      en: './src/web/locales/en.ts',",
+        "      'zh-Hans': './src/web/locales/zh-Hans.ts',",
+        '    },',
+        '  },',
+        '});',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+
+    await writeFile(
+      join(pluginDir, 'src/server/index.ts'),
+      [
+        "import { Hono } from 'hono';",
+        "import type { PluginControlRoutesVars, ServerPluginContext } from '@floway-dev/plugin-sdk';",
+        '',
+        'export const setup = (ctx: ServerPluginContext): void => {',
+        '  ctx.registerControlRoutes(',
+        '    new Hono<{ Variables: PluginControlRoutesVars }>()',
+        "      .get('/note', async c => {",
+        "        const entry = await ctx.kv.get<{ text: string }>('note');",
+        '        return c.json({',
+        "          operator: c.get('auth').user.username,",
+        '          text: entry?.value.text ?? null,',
+        '          version: entry?.version ?? 0,',
+        '        });',
+        '      })',
+        "      .post('/note', async c => {",
+        '        const body = await c.req.json<{ text: string; expectedVersion?: number }>();',
+        '        const res = body.expectedVersion === undefined || body.expectedVersion === 0',
+        "          ? await ctx.kv.setIfAbsent('note', { text: body.text })",
+        "          : await ctx.kv.compareAndSet('note', body.expectedVersion, { text: body.text });",
+        "        if (!res.ok) return c.json({ error: 'CAS conflict' }, 409);",
+        '        return c.json({ version: res.version }, 201);',
+        '      }),',
+        '  );',
+        '};',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+
+    await writeFile(
+      join(pluginDir, 'src/web/locales/en.ts'),
+      "export default { countLabel: 'Operations Note' } as const;\n",
+      'utf8',
+    );
+    await writeFile(
+      join(pluginDir, 'src/web/locales/zh-Hans.ts'),
+      "export default { countLabel: '运维备注' } as const;\n",
+      'utf8',
+    );
+    await writeFile(
+      join(pluginDir, 'src/web/index.tsx'),
+      [
+        "import type { PluginPanelProps, WebPluginContext } from '@floway-dev/plugin-sdk';",
+        "import { createTypedTranslation, pluginLocaleNamespace, type FlattenCatalog } from '@floway-dev/web-i18n';",
+        "import type localeEn from './locales/en.ts';",
+        '',
+        "const { useTranslation } = createTypedTranslation<FlattenCatalog<typeof localeEn>>(pluginLocaleNamespace('acme.ops-console'));",
+        '',
+        'function OpsPanel({ pluginId, apiBase }: PluginPanelProps) {',
+        '  const { t } = useTranslation();',
+        "  return <div data-plugin-id={pluginId} data-api-base={apiBase}>{t('countLabel')}</div>;",
+        '}',
+        '',
+        'export const setup = (ctx: WebPluginContext): void => {',
+        '  ctx.registerPanel({ component: OpsPanel });',
+        '};',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+
+    const built = await buildPluginArchive({
+      configPath: join(pluginDir, 'floway.plugin.ts'),
+      writeArchive: false,
+    });
+
+    const installRes = await uploadPluginOctetStream(adminKey, built.archiveBytes);
+    expect(installRes.status).toBe(201);
+    const report = await installRes.json() as PluginRuntimeReport;
+    expect(report.status).toBe('active');
+    expect(report.diagnostics).toEqual([]);
+
+    const createNote = await harness.requestApp('/api/plugins/acme.ops-console/ext/note', {
+      method: 'POST',
+      headers: { 'x-floway-session': adminSession, 'content-type': 'application/json' },
+      body: JSON.stringify({ text: 'v1' }),
+    });
+    expect(createNote.status).toBe(201);
+    expect(await createNote.json()).toEqual({ version: 1 });
+
+    const casOk = await harness.requestApp('/api/plugins/acme.ops-console/ext/note', {
+      method: 'POST',
+      headers: { 'x-floway-session': adminSession, 'content-type': 'application/json' },
+      body: JSON.stringify({ text: 'v2', expectedVersion: 1 }),
+    });
+    expect(casOk.status).toBe(201);
+    expect(await casOk.json()).toEqual({ version: 2 });
+
+    const readAfter = await harness.requestApp('/api/plugins/acme.ops-console/ext/note', {
+      headers: { 'x-floway-session': adminSession },
+    });
+    expect(readAfter.status).toBe(200);
+    expect(await readAfter.json()).toEqual({ operator: 'admin', text: 'v2', version: 2 });
+
+    const webRuntimeRes = await harness.requestApp('/api/plugins/web-runtime', {
+      headers: { 'x-floway-session': adminSession },
+    });
+    expect(webRuntimeRes.status).toBe(200);
+    const webRuntime = await webRuntimeRes.json() as PluginWebRuntimeResponse;
+    const webEntry = webRuntime.plugins.find(p => p.id === 'acme.ops-console');
+    expect(webEntry?.contributions.panel).toEqual({
+      title: { en: 'Ops Console', 'zh-Hans': '运维控制台' },
+    });
+    expect(webEntry?.contributions.controlRoutes).toEqual({ auth: 'admin' });
+    expect(webEntry?.entryUrl).toBeTruthy();
+
+    const bundleRes = await harness.requestApp(webEntry!.entryUrl!, {
+      headers: { 'x-floway-session': adminSession },
+    });
+    expect(bundleRes.status).toBe(200);
+    expect(bundleRes.headers.get('content-type')).toContain('text/javascript');
+    expect(await bundleRes.text()).toContain('pluginLocaleNamespace');
+
+    const enLocaleRes = await harness.requestApp(webEntry!.localeUrls.en!, {
+      headers: { 'x-floway-session': adminSession },
+    });
+    expect(enLocaleRes.status).toBe(200);
+    expect(await enLocaleRes.json()).toEqual({ countLabel: 'Operations Note' });
+
+    const zhLocaleRes = await harness.requestApp(webEntry!.localeUrls['zh-Hans']!, {
+      headers: { 'x-floway-session': adminSession },
+    });
+    expect(zhLocaleRes.status).toBe(200);
+    expect(await zhLocaleRes.json()).toEqual({ countLabel: '运维备注' });
   });
 
   test('executes a compiled multi-job scheduled plugin (acme.snapshot-cron) across interval-gated ticks, update pruning, and uninstall cleanup', { timeout: 30_000 }, async () => {

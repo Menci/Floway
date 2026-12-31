@@ -1,5 +1,5 @@
 import { DeleteRegular } from '@fluentui/react-icons';
-import { useEffect, useId, useRef } from 'react';
+import { useEffect, useId, useMemo, useRef } from 'react';
 
 import type { UpstreamRecord } from '../../api/types';
 import { type TFunction, useTranslation } from '../../i18n/translation';
@@ -161,6 +161,8 @@ export function ModelDetail({
     if (revealValidation && upstreamIdErrorKey) upstreamIdRef.current?.focus();
   }, [revealValidation, upstreamIdErrorKey]);
 
+  const modelProfiles = useMemo(() => [row.config], [row.config]);
+
   return (
     <div className="grid gap-3 min-w-0">
       <SectionHeader level={2} truncate title={row.config.display_name ?? publicModelId(row.config)} actions={
@@ -179,7 +181,9 @@ export function ModelDetail({
         defaults={optionDefaults ?? record.option_defaults}
         inherited={upstreamOptions}
         modelEfforts={row.config.generation?.reasoning?.effort?.supported}
+        modelProfiles={modelProfiles}
         readOnly={fieldsReadOnly}
+        scope="model"
         value={row.config.optionOverrides ?? {}}
         onChange={optionOverrides => patch({ optionOverrides: Object.keys(optionOverrides).length === 0 ? undefined : optionOverrides })}
       /> : <Panel className="!grid !gap-5">

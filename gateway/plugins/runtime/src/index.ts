@@ -10,6 +10,7 @@ export {
   PluginOperationError,
   type InstallOrUpdatePluginResult,
   type PluginActivationMode,
+  type PluginContributionSummary,
   type PluginManagerOptions,
   type PluginOperationErrorCode,
   type PluginWebAssetUrlBuilder,

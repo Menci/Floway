@@ -5,11 +5,13 @@
 // while this package owns the option catalog, types, validators, and layer
 // resolution shared across upstreams, gateway persistence, and the browser.
 //
-// Defaults are NOT declared in this catalog. Each upstream package owns the
-// full opinion on every option for its own kind (and, when per-model
-// differentiation matters, per-model deltas). Vendor-specific knowledge lives
-// inside the owning upstream package (`UpstreamRegistration.defaultOptions`
-// and each upstream package's `defaults.ts`).
+// Per-option defaults are NOT attached to `UPSTREAM_OPTION_SPECS`. Each
+// upstream package owns the full opinion on every option for its own kind
+// (and, when per-model differentiation matters, per-model deltas), explicitly
+// assigning any shared standard values (such as
+// `DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS`) inside `defaultOptions`. Vendor-
+// specific knowledge lives inside the owning upstream package
+// (`UpstreamRegistration.defaultOptions` and each upstream's `defaults.ts`).
 
 export const UPSTREAM_OPTION_GROUPS = [
   'general',
@@ -51,25 +53,47 @@ export type UpstreamOptionSpec =
     readonly minLength?: number;
     readonly maxLength?: number;
     readonly group: UpstreamOptionGroupId;
+  }
+  | {
+    readonly kind: 'budgetThresholds';
+    readonly min: number;
+    readonly max: number;
+    readonly group: UpstreamOptionGroupId;
   };
 
 export type PresetOrStringOptionValue<P extends string = string> =
   | { readonly preset: P }
   | { readonly value: string };
 
+export interface BudgetToEffortThresholds {
+  readonly lowMax: number;
+  readonly mediumMax: number;
+  readonly highMax: number;
+}
+
+export const DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS: BudgetToEffortThresholds = Object.freeze({
+  lowMax: 2048,
+  mediumMax: 8192,
+  highMax: 32768,
+});
+
 export const UPSTREAM_OPTION_SPECS = {
   // General
-  vendorDialect: {
-    kind: 'enum',
-    values: ['standard', 'deepseek', 'qwen', 'mistral'] as const,
-    group: 'general',
-  },
   usageCachedTokensAccounting: {
     kind: 'enum',
     values: ['auto', 'exclusive'] as const,
     group: 'general',
   },
+  usageReasoningTokensAccounting: {
+    kind: 'enum',
+    values: ['auto', 'inclusive', 'exclusive'] as const,
+    group: 'general',
+  },
   stripPromptCacheKey: {
+    kind: 'boolean',
+    group: 'general',
+  },
+  forceBreakPrefixCache: {
     kind: 'boolean',
     group: 'general',
   },
@@ -90,12 +114,58 @@ export const UPSTREAM_OPTION_SPECS = {
     values: ['keep', 'rewrite-disallowed', 'rewrite-all'] as const,
     group: 'messagesAndTools',
   },
+  mergeConsecutiveSameRole: {
+    kind: 'boolean',
+    group: 'messagesAndTools',
+  },
   emptyToolsToolChoiceNone: {
     kind: 'boolean',
     group: 'messagesAndTools',
   },
+  minMaxTokens: {
+    kind: 'number',
+    integer: true,
+    min: 0,
+    max: 1_000_000,
+    group: 'messagesAndTools',
+  },
+  budgetToEffortThresholds: {
+    kind: 'budgetThresholds',
+    min: 1,
+    max: 10_000_000,
+    group: 'messagesAndTools',
+  },
 
   // OpenAI Chat Completions
+  openaiChatCompletionsTargetProtocol: {
+    kind: 'enum',
+    values: ['auto', 'anthropicMessages', 'openaiResponses', 'geminiGenerateContent'] as const,
+    group: 'openaiChatCompletions',
+  },
+  openaiChatCompletionsMaxTokensParam: {
+    kind: 'enum',
+    values: ['max_completion_tokens', 'max_tokens'] as const,
+    group: 'openaiChatCompletions',
+  },
+  openaiChatCompletionsDisableThinkingStyle: {
+    kind: 'enum',
+    values: ['effort-none', 'deepseek-thinking-disabled', 'qwen-enable-thinking-false'] as const,
+    group: 'openaiChatCompletions',
+  },
+  openaiChatCompletionsContinuousUsageStats: {
+    kind: 'boolean',
+    group: 'openaiChatCompletions',
+  },
+  openaiChatCompletionsJsonSchemaFallback: {
+    kind: 'enum',
+    values: ['native', 'downgrade-json-object'] as const,
+    group: 'openaiChatCompletions',
+  },
+  openaiChatCompletionsStrictFieldWhitelist: {
+    kind: 'enum',
+    values: ['none', 'mistral'] as const,
+    group: 'openaiChatCompletions',
+  },
   openaiChatCompletionsCustomTools: {
     kind: 'enum',
     values: ['native', 'shim'] as const,
@@ -103,6 +173,16 @@ export const UPSTREAM_OPTION_SPECS = {
   },
 
   // OpenAI Responses
+  openaiResponsesTargetProtocol: {
+    kind: 'enum',
+    values: ['auto', 'anthropicMessages', 'openaiChatCompletions', 'geminiGenerateContent'] as const,
+    group: 'openaiResponses',
+  },
+  openaiResponsesDisableThinkingStyle: {
+    kind: 'enum',
+    values: ['effort-none', 'enable-thinking-false'] as const,
+    group: 'openaiResponses',
+  },
   openaiResponsesCompaction: {
     kind: 'enum',
     values: ['native', 'native-decrypt', 'shim'] as const,
@@ -155,6 +235,11 @@ export const UPSTREAM_OPTION_SPECS = {
   },
 
   // Anthropic Messages
+  anthropicMessagesTargetProtocol: {
+    kind: 'enum',
+    values: ['auto', 'openaiResponses', 'openaiChatCompletions', 'geminiGenerateContent'] as const,
+    group: 'anthropicMessages',
+  },
   anthropicMessagesWebSearch: {
     kind: 'enum',
     values: ['native', 'shim'] as const,
@@ -171,6 +256,11 @@ export const UPSTREAM_OPTION_SPECS = {
   },
 
   // Gemini GenerateContent
+  geminiGenerateContentTargetProtocol: {
+    kind: 'enum',
+    values: ['auto', 'openaiChatCompletions', 'anthropicMessages', 'openaiResponses'] as const,
+    group: 'geminiGenerateContent',
+  },
   geminiGenerateContentWebSearch: {
     kind: 'enum',
     values: ['native', 'shim'] as const,
@@ -194,7 +284,9 @@ type ValueOfOptionSpec<S extends UpstreamOptionSpec> =
     : S extends { readonly kind: 'string' } ? string
     : S extends { readonly kind: 'presetOrString'; readonly presets: readonly (infer P extends string)[] }
       ? PresetOrStringOptionValue<P>
-      : never;
+      : S extends { readonly kind: 'budgetThresholds' }
+        ? BudgetToEffortThresholds
+        : never;
 
 // Complete resolved value map for every option. Every upstream registration
 // declares a full `UpstreamOptionDefaults` so adding a new option to the
@@ -265,6 +357,26 @@ export const describeOptionValueError = (spec: UpstreamOptionSpec, value: unknow
     }
     return `must be { preset: ${spec.presets.join(' | ')} } or { value: string }`;
   }
+  case 'budgetThresholds': {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+      return 'must be { lowMax, mediumMax, highMax }';
+    }
+    const record = value as Record<string, unknown>;
+    const keys = Object.keys(record);
+    if (keys.length !== 3 || !('lowMax' in record) || !('mediumMax' in record) || !('highMax' in record)) {
+      return 'must have exact keys lowMax, mediumMax, and highMax';
+    }
+    const { lowMax, mediumMax, highMax } = record;
+    for (const [field, num] of [['lowMax', lowMax], ['mediumMax', mediumMax], ['highMax', highMax]] as const) {
+      if (typeof num !== 'number' || !Number.isInteger(num) || num < spec.min || num > spec.max) {
+        return `${field} must be an integer between ${spec.min} and ${spec.max}`;
+      }
+    }
+    if ((lowMax as number) >= (mediumMax as number) || (mediumMax as number) >= (highMax as number)) {
+      return 'must satisfy lowMax < mediumMax < highMax';
+    }
+    return null;
+  }
   }
 };
 
@@ -297,6 +409,9 @@ export const validateOptionOverridesRecord = (
     if (spec.kind === 'presetOrString') {
       const record = entry as PresetOrStringOptionValue;
       result[id] = 'preset' in record ? { preset: record.preset } : { value: record.value };
+    } else if (spec.kind === 'budgetThresholds') {
+      const record = entry as BudgetToEffortThresholds;
+      result[id] = { lowMax: record.lowMax, mediumMax: record.mediumMax, highMax: record.highMax };
     } else {
       result[id] = entry;
     }

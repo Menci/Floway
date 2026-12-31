@@ -2,6 +2,7 @@ import * as hono from 'hono';
 import * as honoClient from 'hono/client';
 import * as zod from 'zod';
 
+import * as gatewayDataPlanePipelineStages from '@floway-dev/gateway-data-plane/pipeline-stages';
 import {
   createHostImport,
   freezeHostModules,
@@ -39,6 +40,7 @@ import * as upstreamControlPlane from '@floway-dev/upstream-control-plane';
 import * as upstreamShared from '@floway-dev/upstream-shared';
 
 const HOST_SERVER_MODULES = freezeHostModules<HostServerModuleSpecifier>({
+  '@floway-dev/gateway-data-plane/pipeline-stages': gatewayDataPlanePipelineStages,
   '@floway-dev/gateway-repo': gatewayRepo,
   '@floway-dev/gateway-runtime': gatewayRuntime,
   '@floway-dev/http': http,

@@ -27,7 +27,7 @@ export async function clientLoader({ params, request }: Route.ClientLoaderArgs) 
       api.api.upstreams.blueprint.$get({ query: { kind } })),
     loadEditorAux(),
     callApi(() => api.api.upstreams.$get()),
-    preloadUpstreamKindEditor(kind),
+    preloadUpstreamKindEditor(kind, request.signal),
   ]);
   if (recordResult.error) throw new Error(recordResult.error.message);
   if (upstreamsResult.error) throw new Error(upstreamsResult.error.message);

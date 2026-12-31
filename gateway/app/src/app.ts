@@ -1,10 +1,16 @@
+import { CustomModelMetadataPluginDriver } from './plugins/custom-model-metadata-driver.ts';
 import { HOST_SERVER_IMPORT } from './plugins/host-modules.ts';
+import { ModelsCatalogPluginDriver } from './plugins/models-catalog-driver.ts';
+import { PipelineStagePluginDriver } from './plugins/pipeline-stage-driver.ts';
 import { UpstreamPluginDriver } from './plugins/upstream-driver.ts';
 import { BUILTIN_UPSTREAM_REGISTRATIONS } from './upstreams/index.ts';
-import { createControlPlaneApp } from '@floway-dev/gateway-control-plane';
+import {
+  ControlRoutesPluginDriver,
+  createControlPlaneApp,
+} from '@floway-dev/gateway-control-plane';
 import {
   mountDataPlane,
-  type DataPlaneWithUpstreamKind,
+  type DataPlaneWithPluginLease,
 } from '@floway-dev/gateway-data-plane';
 import {
   PluginManager,
@@ -31,23 +37,28 @@ export interface CreateAppOptions {
 // through the Hono RPC client.
 export const createApp = (options?: CreateAppOptions) => {
   const registry = createUpstreamControlPlaneRegistry(BUILTIN_UPSTREAM_REGISTRATIONS);
+  const controlRoutesDriver = new ControlRoutesPluginDriver();
   const scheduledJobsDriver = new ScheduledJobsPluginDriver();
   const pluginManager = new PluginManager(
     [
       new UpstreamPluginDriver(registry),
+      new CustomModelMetadataPluginDriver(),
+      new ModelsCatalogPluginDriver(),
+      new PipelineStagePluginDriver(),
       scheduledJobsDriver,
+      controlRoutesDriver,
     ],
     {
       ...options?.pluginManagerOptions,
       hostImport: HOST_SERVER_IMPORT,
     },
   );
-  const app = createControlPlaneApp(registry, pluginManager);
-  const withUpstreamKind: DataPlaneWithUpstreamKind | undefined =
+  const app = createControlPlaneApp(registry, pluginManager, controlRoutesDriver);
+  const withPluginLease: DataPlaneWithPluginLease | undefined =
     options?.pluginManagerOptions?.activationMode === 'lazy'
-      ? (kind, bindings, fn) => pluginManager.withPluginLease({ upstreams: [kind] }, () => bindings, fn)
+      ? (requirements, bindings, fn) => pluginManager.withPluginLease(requirements, () => bindings, fn)
       : undefined;
-  mountDataPlane(app, withUpstreamKind === undefined ? undefined : { withUpstreamKind });
+  mountDataPlane(app, withPluginLease === undefined ? undefined : { withPluginLease });
   const createPluginScheduledJobExecutor = (
     bindings: { readonly repo: Repo; readonly fileStore: FileStore },
   ): PluginScheduledJobExecutor =>

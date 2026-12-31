@@ -17,6 +17,7 @@ export interface UpstreamGetModelsOptions {
   readonly fetcher: Fetcher;
   readonly repo: UpstreamRuntimeRepo;
   readonly manualModels?: readonly UpstreamModelConfig[];
+  readonly signal?: AbortSignal;
 }
 
 // Complete upstream registration for one `UpstreamKind`: static pipeline map
@@ -28,6 +29,9 @@ export interface UpstreamRegistration {
   readonly optionDefaultsForRecord?: (record: Pick<UpstreamRecord, 'config'>) => UpstreamOptionDefaults;
   readonly catalogMode: UpstreamCatalogMode;
   readonly requiresNetworkForModels?: (record: Pick<UpstreamRecord, 'kind' | 'config'>) => boolean;
+  readonly modelRefreshPluginRequirements?: (
+    record: Pick<UpstreamRecord, 'kind' | 'config'>,
+  ) => Readonly<Record<string, readonly string[]>> | undefined;
   readonly sameRemoteConnection?: (previous: UpstreamRecord, next: UpstreamRecord) => boolean;
   readonly pipelines: UpstreamPipelineMap;
   readonly getModels: (record: UpstreamRecord, options: UpstreamGetModelsOptions) => Promise<readonly UpstreamModel[]>;

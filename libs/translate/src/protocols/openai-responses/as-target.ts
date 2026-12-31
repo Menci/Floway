@@ -23,8 +23,12 @@ export const openaiResponsesTargetProtocol: TargetProtocol<
   'openaiResponses', CanonicalOpenAIResponsesPayload<TextValue>, OpenAIResponsesStreamEventEx
 > = {
   name: 'openaiResponses',
-  write: (request, turns) => ({
-    payload: openaiResponsesPayloadFromSegments(request, assignCallIds(turns, callsOf, { maxGeneratedCallIdLength: RESPONSES_MAX_CALL_ID_LENGTH })),
+  write: (request, turns, options) => ({
+    payload: openaiResponsesPayloadFromSegments(
+      request,
+      assignCallIds(turns, callsOf, { maxGeneratedCallIdLength: RESPONSES_MAX_CALL_ID_LENGTH }),
+      options.budgetToEffortThresholds,
+    ),
     context: undefined,
   }),
   readEvents: (frames, _context, roundTripReader) => readOpenAIResponsesEvents(frames, { roundTrip: roundTripReader }),

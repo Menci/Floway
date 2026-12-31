@@ -1,4 +1,4 @@
-import type { UpstreamOptionDefaults } from '@floway-dev/upstream';
+import { DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS, type UpstreamOptionDefaults } from '@floway-dev/upstream';
 
 // Exhaustive option defaults for Claude.ai (Claude Code) subscription
 // upstreams.
@@ -14,14 +14,26 @@ import type { UpstreamOptionDefaults } from '@floway-dev/upstream';
 //   Anthropic reads to bill the request against the user's subscription.
 //   Stripping it here would route billing away from the user's plan.
 export const CLAUDE_CODE_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
-  vendorDialect: 'standard',
   usageCachedTokensAccounting: 'auto',
+  usageReasoningTokensAccounting: 'auto',
   stripPromptCacheKey: false,
+  forceBreakPrefixCache: false,
   onClientDisconnect: 'cancel',
   instructionRole: 'preserve',
   inlineSystem: 'rewrite-disallowed',
+  mergeConsecutiveSameRole: false,
   emptyToolsToolChoiceNone: false,
+  minMaxTokens: 0,
+  budgetToEffortThresholds: DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS,
+  openaiChatCompletionsTargetProtocol: 'auto',
+  openaiChatCompletionsMaxTokensParam: 'max_completion_tokens',
+  openaiChatCompletionsDisableThinkingStyle: 'effort-none',
+  openaiChatCompletionsContinuousUsageStats: false,
+  openaiChatCompletionsJsonSchemaFallback: 'native',
+  openaiChatCompletionsStrictFieldWhitelist: 'none',
   openaiChatCompletionsCustomTools: 'native',
+  openaiResponsesTargetProtocol: 'auto',
+  openaiResponsesDisableThinkingStyle: 'effort-none',
   openaiResponsesCompaction: 'shim',
   openaiResponsesWebSearch: 'native',
   openaiResponsesImageGeneration: 'native',
@@ -32,9 +44,11 @@ export const CLAUDE_CODE_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   openaiResponsesNullUnresolvedFunctionCallNamespace: true,
   openaiResponsesStore: 'preserve',
   openaiResponsesPersistentEffort: { preset: 'off' },
+  anthropicMessagesTargetProtocol: 'auto',
   anthropicMessagesWebSearch: 'native',
   anthropicMessagesSafeguards: 'native',
   anthropicMessagesStripBillingAttribution: false,
+  geminiGenerateContentTargetProtocol: 'auto',
   geminiGenerateContentWebSearch: 'native',
   geminiGenerateContentUrlContext: 'native',
 };

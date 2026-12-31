@@ -6,25 +6,54 @@ import {
   UpstreamOptionControl,
   UpstreamOptionsEditor,
 } from '../../../src/components/upstream-editor/options';
+import {
+  isTargetProtocolOptionId,
+  type ModelOptionProfile,
+} from '../../../src/components/upstream-editor/options-visibility';
 import { i18n } from '../../../src/i18n';
 import {
+  DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS,
   UPSTREAM_OPTION_GROUPS,
   UPSTREAM_OPTION_IDS,
+  UPSTREAM_OPTION_SPECS,
   type PresetOrStringOptionValue,
   type UpstreamOptionDefaults,
   type UpstreamOptionOverrides,
 } from '@floway-dev/upstream-shared';
+import { OutcomeToastProvider } from '@floway-dev/web-ui';
 import { renderInApp } from '@floway-dev/web-winui/testing';
 
+const ALL_CHAT_PROFILES: readonly ModelOptionProfile[] = [{
+  kind: 'generation',
+  endpoints: {
+    openaiChatCompletions: {},
+    openaiResponses: {},
+    anthropicMessages: {},
+    geminiGenerateContent: {},
+  },
+}];
+
 const BASE_DEFAULTS: UpstreamOptionDefaults = {
-  vendorDialect: 'standard',
   usageCachedTokensAccounting: 'auto',
+  usageReasoningTokensAccounting: 'auto',
   stripPromptCacheKey: false,
+  forceBreakPrefixCache: false,
   onClientDisconnect: 'cancel',
   instructionRole: 'preserve',
   inlineSystem: 'keep',
+  mergeConsecutiveSameRole: false,
   emptyToolsToolChoiceNone: false,
+  minMaxTokens: 0,
+  budgetToEffortThresholds: DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS,
+  openaiChatCompletionsTargetProtocol: 'auto',
+  openaiChatCompletionsMaxTokensParam: 'max_completion_tokens',
+  openaiChatCompletionsDisableThinkingStyle: 'effort-none',
+  openaiChatCompletionsContinuousUsageStats: false,
+  openaiChatCompletionsJsonSchemaFallback: 'native',
+  openaiChatCompletionsStrictFieldWhitelist: 'none',
   openaiChatCompletionsCustomTools: 'shim',
+  openaiResponsesTargetProtocol: 'auto',
+  openaiResponsesDisableThinkingStyle: 'effort-none',
   openaiResponsesCompaction: 'shim',
   openaiResponsesWebSearch: 'shim',
   openaiResponsesImageGeneration: 'shim',
@@ -35,41 +64,58 @@ const BASE_DEFAULTS: UpstreamOptionDefaults = {
   openaiResponsesNullUnresolvedFunctionCallNamespace: false,
   openaiResponsesStore: 'force-false',
   openaiResponsesPersistentEffort: { preset: 'off' },
+  anthropicMessagesTargetProtocol: 'auto',
   anthropicMessagesWebSearch: 'shim',
   anthropicMessagesSafeguards: 'shim',
   anthropicMessagesStripBillingAttribution: true,
+  geminiGenerateContentTargetProtocol: 'auto',
   geminiGenerateContentWebSearch: 'shim',
   geminiGenerateContentUrlContext: 'shim',
 };
+
+const ALL_NATIVE_OPTION_IDS = UPSTREAM_OPTION_IDS.filter(
+  id => !isTargetProtocolOptionId(id) && id !== 'budgetToEffortThresholds',
+);
+const ALL_NATIVE_COMBOBOX_COUNT = ALL_NATIVE_OPTION_IDS.filter(
+  id => UPSTREAM_OPTION_SPECS[id].kind !== 'number',
+).length;
 
 function StatefulOptionsEditor({
   defaults = BASE_DEFAULTS,
   inherited,
   initialValue = {},
   modelEfforts,
+  modelProfiles = ALL_CHAT_PROFILES,
   onChangeSpy,
   readOnly = false,
+  scope = inherited === undefined ? 'upstream' : 'model',
 }: {
   defaults?: UpstreamOptionDefaults | null;
   inherited?: UpstreamOptionOverrides;
   initialValue?: UpstreamOptionOverrides;
   modelEfforts?: readonly string[];
+  modelProfiles?: readonly ModelOptionProfile[];
   onChangeSpy?: (next: UpstreamOptionOverrides) => void;
   readOnly?: boolean;
+  scope?: 'upstream' | 'model';
 }) {
   const [value, setValue] = useState<UpstreamOptionOverrides>(initialValue);
   return (
-    <UpstreamOptionsEditor
-      defaults={defaults}
-      inherited={inherited}
-      modelEfforts={modelEfforts}
-      onChange={next => {
-        setValue(next);
-        onChangeSpy?.(next);
-      }}
-      readOnly={readOnly}
-      value={value}
-    />
+    <OutcomeToastProvider>
+      <UpstreamOptionsEditor
+        defaults={defaults}
+        inherited={inherited}
+        modelEfforts={modelEfforts}
+        modelProfiles={modelProfiles}
+        onChange={next => {
+          setValue(next);
+          onChangeSpy?.(next);
+        }}
+        readOnly={readOnly}
+        scope={scope}
+        value={value}
+      />
+    </OutcomeToastProvider>
   );
 }
 
@@ -84,11 +130,13 @@ describe('UpstreamOptionsEditor', () => {
       })).toBeTruthy();
     }
 
-    expect(screen.getAllByRole('combobox')).toHaveLength(UPSTREAM_OPTION_IDS.length);
-    expect(container.querySelectorAll('[data-settings-card-icon] svg')).toHaveLength(UPSTREAM_OPTION_IDS.length);
+    expect(screen.getAllByRole('combobox')).toHaveLength(ALL_NATIVE_COMBOBOX_COUNT);
+    expect(container.querySelectorAll('[data-settings-card-icon] svg')).toHaveLength(ALL_NATIVE_OPTION_IDS.length);
 
-    const dialectControl = screen.getByRole('combobox', { name: 'General: Vendor API dialect' });
-    expect(dialectControl.textContent).toContain('Standard OpenAI (Default)');
+    const disableThinkingControl = screen.getByRole('combobox', {
+      name: 'OpenAI Chat Completions: Disable reasoning parameter',
+    });
+    expect(disableThinkingControl.textContent).toContain('reasoning_effort: none (Default)');
 
     const billingControl = screen.getByRole('combobox', {
       name: 'Anthropic Messages: Remove Claude Code billing attribution',
@@ -100,13 +148,18 @@ describe('UpstreamOptionsEditor', () => {
     const onChangeSpy = vi.fn();
     renderInApp(
       <StatefulOptionsEditor
-        inherited={{ vendorDialect: 'deepseek', stripPromptCacheKey: true }}
+        inherited={{
+          openaiChatCompletionsDisableThinkingStyle: 'deepseek-thinking-disabled',
+          stripPromptCacheKey: true,
+        }}
         onChangeSpy={onChangeSpy}
       />,
     );
 
-    const dialectControl = screen.getByRole('combobox', { name: 'General: Vendor API dialect' });
-    expect(dialectControl.textContent).toContain('DeepSeek (Upstream)');
+    const disableThinkingControl = screen.getByRole('combobox', {
+      name: 'OpenAI Chat Completions: Disable reasoning parameter',
+    });
+    expect(disableThinkingControl.textContent).toContain('thinking: disabled (Upstream)');
 
     const cacheKeyControl = screen.getByRole('combobox', { name: 'General: Remove prompt cache key' });
     expect(cacheKeyControl.textContent).toContain('On (Upstream)');
@@ -115,29 +168,33 @@ describe('UpstreamOptionsEditor', () => {
     expect(compactionControl.textContent).toContain('Floway handled (Default)');
 
     // Pinning the same value as inherited still stores an explicit override.
-    fireEvent.click(dialectControl);
-    fireEvent.click(screen.getByRole('option', { name: 'DeepSeek' }));
-    expect(onChangeSpy).toHaveBeenLastCalledWith({ vendorDialect: 'deepseek' });
-    expect(dialectControl.textContent).toBe('DeepSeek');
+    fireEvent.click(disableThinkingControl);
+    fireEvent.click(screen.getByRole('option', { name: 'thinking: disabled' }));
+    expect(onChangeSpy).toHaveBeenLastCalledWith({
+      openaiChatCompletionsDisableThinkingStyle: 'deepseek-thinking-disabled',
+    });
+    expect(disableThinkingControl.textContent).toBe('thinking: disabled');
 
     // Selecting the inherited option removes the override key.
-    fireEvent.click(dialectControl);
-    fireEvent.click(screen.getByRole('option', { name: 'DeepSeek (Upstream)' }));
+    fireEvent.click(disableThinkingControl);
+    fireEvent.click(screen.getByRole('option', { name: 'thinking: disabled (Upstream)' }));
     expect(onChangeSpy).toHaveBeenLastCalledWith({});
-    expect(dialectControl.textContent).toContain('DeepSeek (Upstream)');
+    expect(disableThinkingControl.textContent).toContain('thinking: disabled (Upstream)');
   });
 
   it('opens detailed technical explanations via the info button and respects readOnly', () => {
     const onChangeSpy = vi.fn();
     renderInApp(<StatefulOptionsEditor onChangeSpy={onChangeSpy} readOnly />);
 
-    const infoButton = screen.getByRole('button', { name: 'Details for Vendor API dialect' });
+    const infoButton = screen.getByRole('button', { name: 'Details for Strict field filter' });
     fireEvent.click(infoButton);
     expect(screen.getByText(/422 extra_forbidden/)).toBeTruthy();
 
-    const dialectControl = screen.getByRole('combobox', { name: 'General: Vendor API dialect' });
-    expect(dialectControl.getAttribute('aria-readonly')).toBe('true');
-    fireEvent.click(dialectControl);
+    const whitelistControl = screen.getByRole('combobox', {
+      name: 'OpenAI Chat Completions: Strict field filter',
+    });
+    expect(whitelistControl.getAttribute('aria-readonly')).toBe('true');
+    fireEvent.click(whitelistControl);
     expect(screen.queryByRole('option', { name: 'Mistral' })).toBeNull();
     expect(onChangeSpy).not.toHaveBeenCalled();
   });
@@ -147,14 +204,16 @@ describe('UpstreamOptionsEditor', () => {
     renderInApp(
       <StatefulOptionsEditor
         defaults={null}
-        inherited={{ vendorDialect: 'deepseek' }}
+        inherited={{ openaiChatCompletionsDisableThinkingStyle: 'deepseek-thinking-disabled' }}
         onChangeSpy={onChangeSpy}
       />,
     );
 
     const unavailableLabel = i18n.t('upstreams.editor.options.defaultUnavailable');
-    const dialectControl = screen.getByRole('combobox', { name: 'General: Vendor API dialect' });
-    expect(dialectControl.textContent).toContain('DeepSeek (Upstream)');
+    const disableThinkingControl = screen.getByRole('combobox', {
+      name: 'OpenAI Chat Completions: Disable reasoning parameter',
+    });
+    expect(disableThinkingControl.textContent).toContain('thinking: disabled (Upstream)');
 
     const cacheKeyControl = screen.getByRole('combobox', { name: 'General: Remove prompt cache key' });
     expect(cacheKeyControl.textContent).toContain(unavailableLabel);
@@ -171,6 +230,113 @@ describe('UpstreamOptionsEditor', () => {
     fireEvent.click(cacheKeyControl);
     fireEvent.click(screen.getByRole('option', { name: unavailableLabel }));
     expect(onChangeSpy).toHaveBeenLastCalledWith({});
+  });
+
+  it('filters options by search query and override state, showing an empty state with reset action', () => {
+    renderInApp(
+      <StatefulOptionsEditor
+        initialValue={{ stripPromptCacheKey: true }}
+      />,
+    );
+
+    const search = screen.getByRole('textbox', { name: 'Search options' }) as HTMLInputElement;
+    fireEvent.change(search, { target: { value: 'billing' } });
+    expect(screen.getAllByRole('combobox')).toHaveLength(1);
+    expect(screen.getByRole('combobox', {
+      name: 'Anthropic Messages: Remove Claude Code billing attribution',
+    })).toBeTruthy();
+
+    fireEvent.change(search, { target: { value: '' } });
+
+    const onlyOverridden = screen.getByRole('button', { name: 'Only overridden (1)' });
+    fireEvent.click(onlyOverridden);
+    expect(screen.getAllByRole('combobox')).toHaveLength(1);
+    expect(screen.getByRole('combobox', { name: 'General: Remove prompt cache key' })).toBeTruthy();
+
+    fireEvent.change(search, { target: { value: 'nonexistent-option-xyz' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(search.value).toBe('');
+    expect(screen.getAllByRole('combobox')).toHaveLength(ALL_NATIVE_COMBOBOX_COUNT);
+  });
+
+  it('applies and clears OpenAI Chat Completions vendor presets via the section header menu', () => {
+    const onChangeSpy = vi.fn();
+    renderInApp(<StatefulOptionsEditor onChangeSpy={onChangeSpy} />);
+
+    const trigger = screen.getByRole('button', { name: 'Apply preset' });
+    fireEvent.click(trigger);
+
+    expect(screen.getByRole('menuitemradio', { name: 'Standard OpenAI' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.queryByRole('menuitem', { name: 'Clear these 5 overrides' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'DeepSeek' }));
+    expect(onChangeSpy).toHaveBeenLastCalledWith({
+      openaiChatCompletionsMaxTokensParam: 'max_tokens',
+      openaiChatCompletionsDisableThinkingStyle: 'deepseek-thinking-disabled',
+      openaiChatCompletionsContinuousUsageStats: false,
+      openaiChatCompletionsJsonSchemaFallback: 'downgrade-json-object',
+      openaiChatCompletionsStrictFieldWhitelist: 'none',
+    });
+
+    fireEvent.click(trigger);
+    expect(screen.getByRole('menuitemradio', { name: 'DeepSeek' }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Clear these 5 overrides' }));
+    expect(onChangeSpy).toHaveBeenLastCalledWith({});
+  });
+
+  it('hides inapplicable sections on non-chat models such as embeddings', () => {
+    renderInApp(
+      <StatefulOptionsEditor
+        modelProfiles={[{ kind: 'embedding', endpoints: { openaiEmbeddings: {} } }]}
+      />,
+    );
+
+    expect(screen.getAllByRole('combobox')).toHaveLength(1);
+    expect(screen.getByRole('combobox', { name: 'General: On client disconnect' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Apply preset' })).toBeNull();
+  });
+
+  it('shows dynamic target-protocol selectors only for non-native protocols with >= 2 enabled targets', () => {
+    const onChangeSpy = vi.fn();
+    renderInApp(
+      <StatefulOptionsEditor
+        inherited={{ anthropicMessagesTargetProtocol: 'openaiChatCompletions' }}
+        modelProfiles={[{
+          kind: 'generation',
+          endpoints: { openaiChatCompletions: {}, openaiResponses: {} },
+        }]}
+        onChangeSpy={onChangeSpy}
+      />,
+    );
+
+    const anthropicTarget = screen.getByRole('combobox', { name: 'Anthropic Messages: Upstream protocol' });
+    expect(anthropicTarget.textContent).toContain('OpenAI Chat Completions (Upstream)');
+    expect(screen.getAllByText(i18n.t('upstreams.editor.options.entries.anthropicMessagesTargetProtocol.description.model')).length).toBeGreaterThan(0);
+
+    fireEvent.click(anthropicTarget);
+    expect(screen.getAllByRole('option').map(o => o.textContent)).toEqual([
+      'OpenAI Chat Completions (Upstream)',
+      'OpenAI Chat Completions',
+      'OpenAI Responses',
+    ]);
+    fireEvent.click(screen.getByRole('option', { name: 'OpenAI Responses' }));
+    expect(onChangeSpy).toHaveBeenLastCalledWith({ anthropicMessagesTargetProtocol: 'openaiResponses' });
+  });
+
+  it('always displays Auto (Default) and upstream-scoped copy at upstream scope even when models share a single default target', () => {
+    renderInApp(
+      <StatefulOptionsEditor
+        modelProfiles={[
+          { kind: 'generation', endpoints: { openaiChatCompletions: {}, openaiResponses: {} } },
+        ]}
+        scope="upstream"
+      />,
+    );
+
+    const anthropicTarget = screen.getByRole('combobox', { name: 'Anthropic Messages: Upstream protocol' });
+    expect(anthropicTarget.textContent).toContain('Auto (Default)');
+    expect(screen.getAllByText(i18n.t('upstreams.editor.options.entries.anthropicMessagesTargetProtocol.description.upstream')).length).toBeGreaterThan(0);
   });
 });
 
@@ -341,5 +507,92 @@ describe('UpstreamOptionControl input kinds', () => {
     fireEvent.click(screen.getByRole('option', { name: 'Rewrite all → user' }));
     expect(onChangeSpy).toHaveBeenLastCalledWith({ instructionRole: 'user' });
     expect(roleControl.textContent).toBe('Rewrite all → user');
+  });
+
+  it('renders minMaxTokens with No minimum default placeholder and validates integer input', () => {
+    const onChangeSpy = vi.fn();
+    renderInApp(<StatefulOptionsEditor onChangeSpy={onChangeSpy} />);
+
+    const input = screen.getByRole('textbox', {
+      name: 'Messages & tools: Minimum output token limit',
+    }) as HTMLInputElement;
+    expect(input.placeholder).toBe('No minimum (Default)');
+
+    fireEvent.change(input, { target: { value: '1.5' } });
+    expect(screen.getByRole('alert')).toBeTruthy();
+    expect(onChangeSpy).not.toHaveBeenCalled();
+  });
+
+  it('renders BudgetToEffortExpander when budget-to-effort translation is active and enforces strict threshold ordering', () => {
+    const onChangeSpy = vi.fn();
+    const chatOnlyProfiles: readonly ModelOptionProfile[] = [{
+      kind: 'generation',
+      endpoints: { openaiChatCompletions: {} },
+    }];
+    renderInApp(
+      <StatefulOptionsEditor
+        modelProfiles={chatOnlyProfiles}
+        onChangeSpy={onChangeSpy}
+      />,
+    );
+
+    const selector = screen.getByRole('combobox', {
+      name: 'Messages & tools: Thinking budget to effort mapping',
+    });
+    expect(selector.textContent).toBe('Standard (Default)');
+
+    fireEvent.click(selector);
+    fireEvent.click(screen.getByRole('option', { name: 'Custom' }));
+    expect(onChangeSpy).toHaveBeenLastCalledWith({
+      budgetToEffortThresholds: { lowMax: 2048, mediumMax: 8192, highMax: 32768 },
+    });
+
+    const lowInput = screen.getByRole('textbox', { name: 'Maximum budget for low effort' }) as HTMLInputElement;
+    expect(lowInput.value).toBe('2048');
+
+    // Valid edit commits immediately.
+    fireEvent.change(lowInput, { target: { value: '1024' } });
+    expect(onChangeSpy).toHaveBeenLastCalledWith({
+      budgetToEffortThresholds: { lowMax: 1024, mediumMax: 8192, highMax: 32768 },
+    });
+
+    // Violating lowMax < mediumMax displays one single boundary error on lowMax and does not commit invalid thresholds.
+    fireEvent.change(lowInput, { target: { value: '9000' } });
+    expect(screen.getAllByRole('alert').map(el => el.textContent)).toEqual([
+      i18n.t('upstreams.editor.options.entries.budgetToEffortThresholds.lowOrderError'),
+    ]);
+    expect(onChangeSpy).toHaveBeenLastCalledWith({
+      budgetToEffortThresholds: { lowMax: 1024, mediumMax: 8192, highMax: 32768 },
+    });
+
+    // Switching back to inherited clears the override.
+    fireEvent.click(selector);
+    fireEvent.click(screen.getByRole('option', { name: 'Standard (Default)' }));
+    expect(onChangeSpy).toHaveBeenLastCalledWith({});
+  });
+
+  it('keeps inherited upstream custom thresholds read-only at model scope until switched to Custom', () => {
+    const chatOnlyProfiles: readonly ModelOptionProfile[] = [{
+      kind: 'generation',
+      endpoints: { openaiChatCompletions: {} },
+    }];
+    renderInApp(
+      <StatefulOptionsEditor
+        inherited={{ budgetToEffortThresholds: { lowMax: 1000, mediumMax: 4000, highMax: 16000 } }}
+        modelProfiles={chatOnlyProfiles}
+      />,
+    );
+
+    const selector = screen.getByRole('combobox', {
+      name: 'Messages & tools: Thinking budget to effort mapping',
+    });
+    expect(selector.textContent).toBe('Custom (Upstream)');
+
+    // Expand to inspect upstream custom thresholds; inputs are read-only while inheriting.
+    fireEvent.click(screen.getByRole('button', { name: /^Thinking budget to effort mapping/, expanded: false }));
+    const lowInput = screen.getByRole('textbox', { name: 'Maximum budget for low effort' }) as HTMLInputElement;
+    expect(lowInput.readOnly).toBe(true);
+    expect(lowInput.value).toBe('1000');
+    expect(lowInput.placeholder).toBe('1000');
   });
 });

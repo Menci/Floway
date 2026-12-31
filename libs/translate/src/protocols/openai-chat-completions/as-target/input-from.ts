@@ -5,7 +5,7 @@ import { requireKnownCustomToolFormat } from '../../../shared/custom-tool.ts';
 import { isDataURL, parseDataURL, toBase64DataURL } from '../../../shared/data-url.ts';
 import { DOCUMENT_CLOSE_TAG, documentImage, documentOpening } from '../../../shared/document.ts';
 import { TranslateInputException } from '../../../shared/input-error.ts';
-import { reasoningEffortForBudget } from '../../../shared/reasoning-budget.ts';
+import { reasoningEffortForBudget, type BudgetToEffortThresholds } from '../../../shared/reasoning-budget.ts';
 import {
   concatTextValues,
   isTextValue,
@@ -15,7 +15,6 @@ import {
 import type {
   OpenAIChatCompletionsPayloadEx,
   OpenAIChatCompletionsMessageEx,
-  OpenAIChatCompletionsStreamOptionsEx,
   OpenAIChatCompletionsToolCall,
   OpenAIChatCompletionsTool,
   OpenAIChatCompletionsUserContentPart,
@@ -282,30 +281,39 @@ const toolChoiceFromIR = (choice: IRInputToolChoice): NonNullable<OpenAIChatComp
  * assistant turns a sidecar already resolved, so only this half is computed once
  * per payload.
  */
-export const openaiChatCompletionsHeaderFromIR = (request: IRInputRequestHeader): Omit<OpenAIChatCompletionsPayloadEx, 'messages'> => {
+export const openaiChatCompletionsHeaderFromIR = (
+  request: IRInputRequestHeader,
+  budgetToEffortThresholds?: BudgetToEffortThresholds,
+): Omit<OpenAIChatCompletionsPayloadEx, 'messages'> => {
   const tools = request.tools;
   const choice = tools === undefined || tools.length === 0 ? request.tool_choice === 'required' ? 'required' : undefined : request.tool_choice;
   return {
-    ...openaiChatCompletionsSettingsFromIR(request.settings),
+    ...openaiChatCompletionsSettingsFromIR(request.settings, budgetToEffortThresholds),
     // A trip guarantees a streaming request; a request that says otherwise
     // cannot be carried by this side at all.
     stream: requireStreaming(request.settings),
-    // Request final usage and the vLLM extension for cumulative usage on each chunk.
-    // https://github.com/vllm-project/vllm/blob/d5f0a6e829faa69d1db289bf62b14dae136c02b2/vllm/entrypoints/generate/base/protocol.py#L241-L243
-    stream_options: { include_usage: true, continuous_usage_stats: true } as OpenAIChatCompletionsStreamOptionsEx,
+    // Streaming Chat Completions omits usage unless requested.
+    stream_options: { include_usage: true },
     ...(tools === undefined || tools.length === 0 ? {} : { tools: tools.map(toolFromIR) }),
     ...(choice === undefined ? {} : { tool_choice: toolChoiceFromIR(choice) }),
   };
 };
 
 /** A numeric budget approximates effort only when the caller supplied no level. */
-const chatReasoningEffort = (settings: IRInputSettings): string | undefined =>
-  settings.reasoning_effort ?? (settings.reasoning_budget === undefined ? undefined : reasoningEffortForBudget(settings.reasoning_budget));
+const chatReasoningEffort = (
+  settings: IRInputSettings,
+  budgetToEffortThresholds?: BudgetToEffortThresholds,
+): string | undefined =>
+  settings.reasoning_effort
+  ?? (settings.reasoning_budget === undefined ? undefined : reasoningEffortForBudget(settings.reasoning_budget, budgetToEffortThresholds));
 
-export const openaiChatCompletionsSettingsFromIR = (settings: IRInputSettings): Partial<OpenAIChatCompletionsPayloadEx> => {
+export const openaiChatCompletionsSettingsFromIR = (
+  settings: IRInputSettings,
+  budgetToEffortThresholds?: BudgetToEffortThresholds,
+): Partial<OpenAIChatCompletionsPayloadEx> => {
   const ceiling = settings.max_output_tokens !== undefined ? settings.max_output_tokens : settings.max_visible_output_tokens;
   const format = settings.output_format;
-  const reasoningEffort = chatReasoningEffort(settings);
+  const reasoningEffort = chatReasoningEffort(settings, budgetToEffortThresholds);
 
   return {
     // OpenAI replaces the deprecated `max_tokens` with `max_completion_tokens`,

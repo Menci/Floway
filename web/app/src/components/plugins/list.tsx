@@ -10,6 +10,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from '../../i18n/translation';
 import { useWebPluginClientState, type WebPluginClientStatus } from '../../plugins/client-state';
 import {
+  dedupePluginUsageRefs,
   describePluginIssue,
   pluginDescription,
   pluginDisplayName,
@@ -300,7 +301,8 @@ function PluginMetaTooltip({
   const { t, i18n } = useTranslation();
   const styles = useStyles();
   const issue = describePluginIssue(plugin, clientStatus, t);
-  const provides = pluginProvidesText(plugin, i18n.language);
+  const provides = pluginProvidesText(plugin, i18n.language, t);
+  const uniqueUsage = dedupePluginUsageRefs(plugin.inUse);
   const author = plugin.manifest?.author?.trim() ?? '';
   const description = pluginDescription(plugin, i18n.language);
 
@@ -334,12 +336,12 @@ function PluginMetaTooltip({
           <Text size={200}>{provides}</Text>
         </div>
       )}
-      {plugin.inUse.length > 0 && (
+      {uniqueUsage.length > 0 && (
         <div className={styles.tooltipSection}>
           <Text size={200} weight="semibold">{t('plugins.detail.usedBy')}</Text>
           <div className={styles.tooltipList}>
-            {plugin.inUse.map(ref => (
-              <Text key={`${ref.contributionType}:${ref.resourceId}`} size={200}>{ref.resourceName}</Text>
+            {uniqueUsage.map(({ key, ref }) => (
+              <Text key={key} size={200}>{ref.resourceName}</Text>
             ))}
           </div>
         </div>

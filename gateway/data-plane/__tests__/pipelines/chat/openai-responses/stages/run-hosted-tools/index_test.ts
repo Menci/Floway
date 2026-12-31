@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { affinityCodecFor, sidecarCodecFactoryFor, SidecarDomain } from '../../../../../../src/pipelines/chat/common/index.ts';
-import { getCompiledDataPlane } from '../../../../../../src/pipelines/compiled.ts';
+import { getCompiledHttpRoute } from '../../../../../../src/pipelines/compiled.ts';
 import {
   createTestPipelineEnv,
   makeTestApiKey,
@@ -136,7 +136,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
         return { response: { kind: 'events', events: events.map(frame => ok(frame.event)) } };
       },
     }, async () => await withMockedTavily(q => { queries.push(q); }, async () =>
-      await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+      await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
         body: {
           model, input: 'Search', max_tool_calls: 1, tool_choice: choice,
           tools: [{ type: 'web_search' }, { type: 'file_search', vector_store_ids: ['vs_test'] }, calendar],
@@ -185,7 +185,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
         return { response: { kind: 'events', events: events.map(frame => ok(frame.event)) } };
       },
     }, async () => await withMockedTavily(() => {}, async () =>
-      await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+      await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
         body: { model, stream: true, input: 'Search', tools: [{ type: 'web_search' }], max_tool_calls: 1 },
       })));
     expect(round).toBe(2);
@@ -201,7 +201,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     const { env, model } = await searchEnv();
     const { inputs, onGenerate } = searchTurns(JSON.stringify({ search_query: [{ q: 'Floway' }] }));
     const { response, bodyText } = await withStubResponses({ onGenerate }, async () =>
-      await withMockedTavily(() => {}, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+      await withMockedTavily(() => {}, async () => await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
         body: {
           model, stream: true, input: 'Search', tools: [{ type: 'web_search' }],
           max_tool_calls: 1, include: ['web_search_call.results'],
@@ -226,7 +226,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     const argumentsJson = JSON.stringify({ search_query: [{ q: 'one' }, { q: 'two', recency: 7 }] });
     const { inputs, onGenerate } = searchTurns(argumentsJson);
     await withStubResponses({ onGenerate }, async () => await withMockedTavily(() => {}, async () => {
-      const route = getCompiledDataPlane().httpRoutes.openaiResponses;
+      const route = getCompiledHttpRoute('openaiResponses');
       const { response, bodyText } = await invokeHttpEntry(route, env, {
         body: { model, input: 'Search', tools: [{ type: 'web_search' }], max_tool_calls: 1, include: ['web_search_call.action.sources'] },
       });
@@ -266,7 +266,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
         return { response: { kind: 'events', events: makeSimpleResponseEvents({ model }).map(event => ok(event)) } };
       },
     }, async () => await withMockedFetch(calls, async () =>
-      await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+      await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
         body: {
           model, tools: [{ type: 'web_search', search_content_types: types }],
           input: [{ type: 'web_search_call', action: { type: 'search', query: 'photo' } }, { role: 'user', content: 'Continue' }],
@@ -313,7 +313,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
         return { response: { kind: 'events', events: makeSimpleResponseEvents({ model }).map(event => ok(event)) } };
       },
     }, async () => await withMockedFetch(fetch, async () =>
-      await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, { body: { model, input, tools } })));
+      await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, { body: { model, input, tools } })));
     expect(response.status, bodyText).toBe(200);
     expect(sent).toContainEqual(expect.objectContaining({ type: 'function_call', call_id: 'saved', arguments: '{"search_query":[{"q":"old"}]}' }));
     expect(sent).toContainEqual(expect.objectContaining({ type: 'function_call_output', call_id: 'saved', output: expect.stringContaining('Previous result') }));
@@ -333,7 +333,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
         sent.push(payload.tools);
         return { response: { kind: 'events', events: makeSimpleResponseEvents({ model: model.id }).map(event => ok(event)) } };
       },
-    }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+    }, async () => await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
       body: { model: model.id, input: 'Search', tools },
     }));
     expect(response.status, bodyText).toBe(200);
@@ -350,7 +350,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     const page = 'https://bay.example.com/article';
     const image = 'https://bay.example.com/bridge.jpg';
     const standalone = 'https://bay.example.com/standalone.jpg';
-    const route = getCompiledDataPlane().httpRoutes.openaiResponses;
+    const route = getCompiledHttpRoute('openaiResponses');
     await withStubResponses({ onGenerate }, async () => await withMockedFetch(request => {
       requests.push(request);
       return Response.json({
@@ -446,7 +446,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       requests.push(body);
       const url = `https://example.test/${body.query}`;
       return Response.json({ results: [{ url, images: [`${url}.jpg`, `${url}-extra.jpg`] }] });
-    }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+    }, async () => await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
       body: {
         model, input: 'Search', max_tool_calls: 1, include: ['web_search_call.results'],
         tools: [{ type: 'web_search', search_content_types: ['image'], image_settings: { max_results: 1 } }],
@@ -488,7 +488,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
         ],
         images: ['https://cdn.test/two.jpg'],
       });
-    }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+    }, async () => await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
       body: { model, input: 'Search', tools: [{ type: 'web_search', search_content_types: ['image'] }], include },
     })));
     expect(response.status, bodyText).toBe(200);
@@ -520,7 +520,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     const { inputs, onGenerate } = searchTurns(JSON.stringify({ [field]: [{ q: 'ok' }, { q: '  ' }] }));
     const queries: string[] = [];
     const { response, bodyText } = await withStubResponses({ onGenerate }, async () =>
-      await withMockedTavily(q => queries.push(q), async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+      await withMockedTavily(q => queries.push(q), async () => await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
         body: { model, input: 'Search', tools: [{ type: 'web_search', search_content_types: ['text', 'image'] }] },
       })));
     expect(response.status, bodyText).toBe(200);
@@ -547,7 +547,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     const { inputs, onGenerate } = searchTurns(JSON.stringify(commands));
     const fetch = vi.fn(() => Response.json({ results: [] }));
     const { response, bodyText } = await withStubResponses({ onGenerate }, async () =>
-      await withMockedFetch(fetch, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+      await withMockedFetch(fetch, async () => await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
         body: { model, input: 'Search', tools: [{ type: 'web_search', search_content_types: types }] },
       })));
     expect(response.status, bodyText).toBe(200);
@@ -565,7 +565,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     const { inputs, onGenerate } = searchTurns('{}');
     const fetch = vi.fn(() => Response.json({ results: [] }));
     const { response, bodyText } = await withStubResponses({ onGenerate }, async () =>
-      await withMockedFetch(fetch, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+      await withMockedFetch(fetch, async () => await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
         body: { model, input: 'Search', tools: [{ type: 'web_search', search_content_types: ['image'], ...settings }] },
       })));
     expect(response.status, bodyText).toBe(400);
@@ -593,7 +593,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
           response: operationOk({ status: 200, headers: [['content-type', 'application/json']] }, { kind: 'json', value: { output: 'Alpha Hit' } }),
         };
       },
-    }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+    }, async () => await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
       body: { model, tools: [{ type: 'web_search' }], input: 'Search' },
     }));
     expect(response.status, bodyText).toBe(200);
@@ -660,7 +660,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
           }),
         };
       },
-    }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+    }, async () => await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
       body: {
         model: 'gpt-img',
         stream: false,
@@ -740,7 +740,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
           response: operationOk({ status: 200, headers: [['content-type', 'text/event-stream']] }, stream),
         };
       },
-    }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+    }, async () => await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
       body: {
         model: 'gpt-img-partials',
         stream: true,
@@ -794,7 +794,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
         return { response: { kind: 'error', error: transportError(cause).error } };
       },
     }, async () => await withMockedTavily(() => {}, async () =>
-      await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+      await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
         body: { model, stream: true, input: 'Search', tools: [{ type: 'web_search' }] },
       })));
 
@@ -889,7 +889,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
             }),
           }
         : {}),
-    }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+    }, async () => await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
       body: {
         model: 'gpt-img-err-host',
         stream: false,
@@ -955,7 +955,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       onImageGenerations: async () => ({
         response: transportError(new Error('image upstream socket hang up')),
       }),
-    }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+    }, async () => await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
       body: {
         model: 'gpt-img-transport',
         stream: false,
@@ -1062,7 +1062,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
           }),
         };
       },
-    }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+    }, async () => await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
       body: {
         model: 'gpt-img-edit-transcode',
         stream: false,
@@ -1133,7 +1133,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     const { response, bodyText } = await withStubResponses({
       onGenerate,
       onAlphaSearch: async () => ({ response: scenario.failAlpha() }),
-    }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, env, {
+    }, async () => await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
       body: { model, stream: true, tools: [{ type: 'web_search' }], input: 'Search' },
     }));
     expect(response.status, bodyText).toBe(200);
@@ -1159,7 +1159,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
     const host = createHostScope({ signal: new AbortController().signal, waitUntil: () => {} });
     try {
       const result = await withStubResponses({ onGenerate }, async () => {
-        const call = host.run(getCompiledDataPlane().httpRoutes.openaiResponses.entry, {
+        const call = host.run(getCompiledHttpRoute('openaiResponses').entry, {
           'inbound.http.url': 'https://gateway.test/v1/responses',
           'inbound.http.method': 'POST',
           'inbound.http.headers': [['content-type', 'application/json']],
@@ -1274,7 +1274,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
           },
         };
       },
-    }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+    }, async () => await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), makeEnv(), {
       body: {
         model: 'gpt-img-lazy',
         stream: false,
@@ -1309,7 +1309,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
           },
         };
       },
-    }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+    }, async () => await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), makeEnv(), {
       body: {
         model: 'gpt-img-lazy',
         stream: false,
@@ -1534,7 +1534,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
         );
         return multipartResult.response;
       },
-    }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+    }, async () => await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), makeEnv(), {
       body: {
         model: 'gpt-img-stream',
         stream: false,
@@ -1643,7 +1643,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
           }),
         };
       },
-    }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+    }, async () => await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), makeEnv(), {
       body: {
         model: 'gpt-img-stream',
         stream: false,
@@ -1768,7 +1768,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
           }),
         };
       },
-    }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+    }, async () => await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), makeEnv(), {
       body: {
         model: 'gpt-img-stream',
         stream: false,
@@ -1789,7 +1789,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
 
     // 3b. Invalid spilled lazy input_image_mask returns 400 invalid_value.
     const badMaskRes = await withStubResponses({}, async () =>
-      await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+      await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), makeEnv(), {
         body: {
           model: 'gpt-img-stream',
           stream: false,
@@ -1847,7 +1847,7 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
           }),
         };
       },
-    }, async () => await invokeHttpEntry(getCompiledDataPlane().httpRoutes.openaiResponses, makeEnv(), {
+    }, async () => await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), makeEnv(), {
       body: {
         model: 'gpt-img-stream',
         stream: false,

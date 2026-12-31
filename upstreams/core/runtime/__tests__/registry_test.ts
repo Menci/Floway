@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'vitest';
 
 import {
+  getUpstreamContributionRegistry,
   upstreamRegistry,
   type UpstreamOptionDefaults,
   type UpstreamRegistration,
@@ -9,18 +10,28 @@ import {
 const EMPTY_OPTION_DEFAULTS: UpstreamOptionDefaults = {
   anthropicMessagesSafeguards: 'shim',
   anthropicMessagesStripBillingAttribution: false,
+  anthropicMessagesTargetProtocol: 'auto',
   anthropicMessagesWebSearch: 'native',
   emptyToolsToolChoiceNone: false,
   geminiGenerateContentUrlContext: 'native',
+  geminiGenerateContentTargetProtocol: 'auto',
   geminiGenerateContentWebSearch: 'native',
   inlineSystem: 'keep',
   instructionRole: 'preserve',
   onClientDisconnect: 'cancel',
+  openaiChatCompletionsContinuousUsageStats: false,
   openaiChatCompletionsCustomTools: 'native',
+  openaiChatCompletionsDisableThinkingStyle: 'effort-none',
+  openaiChatCompletionsJsonSchemaFallback: 'native',
+  openaiChatCompletionsTargetProtocol: 'auto',
+  openaiChatCompletionsMaxTokensParam: 'max_completion_tokens',
+  openaiChatCompletionsStrictFieldWhitelist: 'none',
   openaiResponsesAgentMessages: 'native',
   openaiResponsesCollaboration: 'native',
   openaiResponsesCompaction: 'native',
   openaiResponsesCustomTools: 'native',
+  openaiResponsesTargetProtocol: 'auto',
+  openaiResponsesDisableThinkingStyle: 'effort-none',
   openaiResponsesImageGeneration: 'native',
   openaiResponsesNullUnresolvedFunctionCallNamespace: false,
   openaiResponsesStandaloneToolOutput: 'native',
@@ -29,7 +40,11 @@ const EMPTY_OPTION_DEFAULTS: UpstreamOptionDefaults = {
   openaiResponsesWebSearch: 'native',
   stripPromptCacheKey: false,
   usageCachedTokensAccounting: 'auto',
-  vendorDialect: 'standard',
+  usageReasoningTokensAccounting: 'auto',
+  forceBreakPrefixCache: false,
+  mergeConsecutiveSameRole: false,
+  minMaxTokens: 0,
+  budgetToEffortThresholds: { lowMax: 2048, mediumMax: 8192, highMax: 32768 },
 };
 
 const stubRegistration = (kind: UpstreamRegistration['kind']): UpstreamRegistration => ({
@@ -134,5 +149,35 @@ describe('upstreamRegistry', () => {
     expect(upstreamRegistry.has('acme-ai')).toBe(false);
     expect(upstreamRegistry.getPluginOwner('acme-ai')).toBeNull();
     expect(upstreamRegistry.setPluginOverlay('plugin-b', [pluginAcme])).toBe(true);
+  });
+});
+
+describe('getUpstreamContributionRegistry', () => {
+  test('returns a shared singleton per namespace, isolates distinct namespaces, and rejects conflicts', () => {
+    expect(() => getUpstreamContributionRegistry('   ')).toThrow();
+
+    const nsA1 = getUpstreamContributionRegistry<{ tag: string }>('test-contrib-ns-a');
+    const nsA2 = getUpstreamContributionRegistry<{ tag: string }>('test-contrib-ns-a');
+    const nsB = getUpstreamContributionRegistry<{ tag: string }>('test-contrib-ns-b');
+    expect(nsA1).toBe(nsA2);
+    expect(nsA1).not.toBe(nsB);
+
+    try {
+      const valueOne = { tag: 'one' };
+      expect(nsA1.setPluginOverlay('plugin.a', [{ id: 'plugin.a:one', value: valueOne }])).toBe(true);
+      expect(nsA1.setPluginOverlay('plugin.a', [{ id: 'plugin.a:one', value: valueOne }])).toBe(false);
+      expect(nsA2.find('plugin.a:one')).toEqual({
+        pluginId: 'plugin.a',
+        id: 'plugin.a:one',
+        value: valueOne,
+      });
+      expect(nsB.find('plugin.a:one')).toBeUndefined();
+      expect(() => nsA2.setPluginOverlay('plugin.b', [{ id: 'plugin.a:one', value: { tag: 'hijack' } }])).toThrow();
+      expect(nsA2.clearPluginOverlay('plugin.a')).toBe(true);
+      expect(nsA1.find('plugin.a:one')).toBeUndefined();
+    } finally {
+      nsA1.resetForTesting();
+      nsB.resetForTesting();
+    }
   });
 });

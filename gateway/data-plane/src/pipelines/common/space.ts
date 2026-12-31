@@ -72,9 +72,15 @@ export interface InboundHttpRequest {
 
 export type InboundProtocolResponse = Result<OperationOk<unknown>, OperationError<unknown>>;
 
+export interface InboundHttpGatewayErrorBody {
+  readonly kind: 'gateway_error';
+  readonly message: string;
+}
+
 export type InboundHttpResponseBody =
   | Uint8Array
   | Stream<Uint8Array, HttpTransportFailure>
+  | InboundHttpGatewayErrorBody
   | null;
 
 export interface InboundHttpResponseValue {
@@ -115,6 +121,7 @@ export interface InboundWebSocketResponse {
 }
 
 export interface GatewayRequest extends InboundHttpRequest {
+  'inbound.http.maxBodyBytes': number;
   'inbound.http.body': InboundHttpRequestBody;
   stream: boolean;
   modelId: string;

@@ -53,7 +53,7 @@ test('SQL upstream repo preserves opaque provider data while restoring typed mod
   });
 
   const model = (await fullRepo.upstreamModels.listByUpstream('up_test'))[0]?.model;
-  assertEquals(model?.options.vendorDialect, 'standard');
+  assertEquals(model?.options.openaiChatCompletionsMaxTokensParam, 'max_completion_tokens');
   assertEquals(ownValue(model?.upstreamData, 'options'), { vendor: 'provider-private' });
   assertEquals(ownValue(ownValue(ownValue(model?.upstreamData, 'future'), '__proto__'), 'marker'), 'provider');
 });

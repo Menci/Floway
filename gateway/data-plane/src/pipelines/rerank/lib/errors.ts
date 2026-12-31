@@ -91,5 +91,11 @@ export const renderRerankHostError = (
       error.failure.status,
       rerankProtocolErrorBody(sourceProtocol, error.failure.message),
     );
+  case 'gateway_error':
+    return jsonErrorHttpResponse(
+      error.status,
+      rerankWrapNonJsonError(sourceProtocol)(error.message, error.status),
+      error.headers,
+    );
   }
 };

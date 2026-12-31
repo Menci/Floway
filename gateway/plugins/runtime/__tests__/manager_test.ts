@@ -20,6 +20,8 @@ import {
   HOST_COMPAT_TABLE,
   HOST_CONTRACT_EPOCH,
   PLUGIN_MANIFEST_SCHEMA_VERSION,
+  pluginManifestSchema,
+  resolvePluginLocalizedText,
   type HostCompatTable,
   type PluginLeaseRequirements,
   type PluginManifest,
@@ -932,6 +934,52 @@ describe('PluginManager', () => {
     }
   });
 
+  test('caches parsed stored manifests by (pluginId, sha256) across repeated lazy leases and invalidates on update', async () => {
+    const lazyDriver = new FakeContributionDriver();
+    const lazyManager = new PluginManager([lazyDriver], {
+      hostImport: EMPTY_HOST_IMPORT,
+      activationMode: 'lazy',
+    });
+
+    const v1Bytes = packArchive(makeManifest({ id: 'acme-plugin', version: '1.0.0' }));
+    await lazyManager.installOrUpdate(v1Bytes, repo, fileStore);
+
+    const safeParseSpy = vi.spyOn(pluginManifestSchema, 'safeParse');
+    try {
+      for (let i = 0; i < 3; i += 1) {
+        await lazyManager.withPluginLease(
+          { upstreams: ['acme-plugin:acme'] },
+          () => ({ repo, fileStore }),
+          async () => {
+            expect(lazyDriver.activeByKind.get('acme-plugin:acme')).toBe('acme-plugin');
+          },
+        );
+      }
+      // First lease parses twice: once for the stored manifest and once during cold-activation archive unpack.
+      expect(safeParseSpy).toHaveBeenCalledTimes(2);
+
+      const v2Bytes = packArchive(makeManifest({ id: 'acme-plugin', version: '2.0.0' }), {
+        'server/index.mjs': 'export default () => ({ setup() { /* v2 */ } });',
+      });
+      await lazyManager.installOrUpdate(v2Bytes, repo, fileStore);
+      safeParseSpy.mockClear();
+
+      for (let i = 0; i < 3; i += 1) {
+        await lazyManager.withPluginLease(
+          { upstreams: ['acme-plugin:acme'] },
+          () => ({ repo, fileStore }),
+          async () => {
+            expect(lazyDriver.activeByKind.get('acme-plugin:acme')).toBe('acme-plugin');
+          },
+        );
+      }
+      expect(safeParseSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      safeParseSpy.mockRestore();
+      lazyManager.resetForTesting();
+    }
+  });
+
   test('blocks storage I/O during both validateArchive and eager installOrUpdate setup(ctx), enables handles after activation, and cascades cleanup on uninstall', async () => {
     initRepo(repo);
     initFileStore(fileStore);
@@ -1017,6 +1065,84 @@ describe('PluginManager', () => {
     expect(await repo.pluginStorage.kvList('alpha-storage', { limit: 100 }, 0)).toEqual({ items: [], nextCursor: null });
     expect(await repo.pluginStorage.fileList('alpha-storage', { limit: 100 }, 0)).toEqual({ items: [], nextCursor: null });
     expect(await fileStore.get(alphaBlobKey)).toBeNull();
+  });
+
+  test('listServerPluginsWithContribution reads stored reports lazily and reconciles live host compatibility', async () => {
+    const customTable: HostCompatTable = {
+      hostContractEpoch: HOST_CONTRACT_EPOCH,
+      packages: {
+        '@floway-dev/upstream': { register: 'live-hash' },
+      },
+    };
+    const lazyManager = new PluginManager([driver], {
+      hostImport: createHostImport({ server: {} }),
+      hostCompatTable: customTable,
+      activationMode: 'lazy',
+    });
+
+    const insertStored = async (
+      id: string,
+      manifest: PluginManifest,
+      overrides: Partial<{
+        enabled: boolean;
+        serverStatus: 'active' | 'incompatible' | 'failed' | null;
+        serverCompatFingerprint: string | null;
+      }> = {},
+    ) => {
+      await repo.plugins.insert({
+        id,
+        name: resolvePluginLocalizedText(manifest.name, 'en'),
+        version: manifest.version,
+        sha256: 'a'.repeat(64),
+        archiveKey: `plugins/${id}/a.flwplg`,
+        manifestJson: JSON.stringify(manifest),
+        enabled: overrides.enabled ?? true,
+        archiveIncompatible: false,
+        archiveDiagnosticsJson: null,
+        serverStatus: overrides.serverStatus === undefined ? null : overrides.serverStatus,
+        serverDiagnosticsJson: null,
+        serverCompatFingerprint: overrides.serverCompatFingerprint ?? null,
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      });
+    };
+
+    const standbyName = { en: 'Standby Plugin', 'zh-Hans': '待机插件' };
+    await insertStored('standby-plugin', makeManifest({
+      id: 'standby-plugin',
+      name: standbyName,
+      contributions: { upstreams: [{ kind: 'standby-plugin:ok', displayName: 'Standby OK' }] },
+      hostCompat: {
+        hostContractEpoch: HOST_CONTRACT_EPOCH,
+        server: { '@floway-dev/upstream': { register: 'live-hash' } },
+      },
+    }));
+    await insertStored('disabled-plugin', makeManifest({
+      id: 'disabled-plugin',
+      contributions: { upstreams: [{ kind: 'disabled-plugin:off', displayName: 'Disabled' }] },
+    }), { enabled: false });
+    const failedManifest = makeManifest({
+      id: 'failed-plugin',
+      contributions: { upstreams: [{ kind: 'failed-plugin:err', displayName: 'Failed' }] },
+    });
+    await insertStored('failed-plugin', failedManifest, {
+      serverStatus: 'failed',
+      serverCompatFingerprint: computeServerCompatFingerprint(failedManifest, customTable),
+    });
+    await insertStored('drifted-plugin', makeManifest({
+      id: 'drifted-plugin',
+      contributions: { upstreams: [{ kind: 'drifted-plugin:stale', displayName: 'Drifted' }] },
+      hostCompat: {
+        hostContractEpoch: HOST_CONTRACT_EPOCH,
+        server: { '@floway-dev/upstream': { removedSymbol: 'old-hash' } },
+      },
+    }), { serverStatus: 'active' });
+
+    const available = await lazyManager.listServerPluginsWithContribution(repo, 'upstreams');
+    expect(available).toEqual([
+      { id: 'standby-plugin', name: standbyName },
+    ]);
+    expect(lazyManager.getActiveServerPluginIdsForTesting()).toEqual([]);
   });
 
   test('delegates update pruning and uninstall cleanup to contribution drivers such as ScheduledJobsPluginDriver', async () => {

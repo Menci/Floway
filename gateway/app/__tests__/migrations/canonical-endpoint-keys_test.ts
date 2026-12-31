@@ -98,7 +98,10 @@ test('the canonical endpoint-key migration keeps every configured endpoint routa
     'wire-g': ['rerank'],
   });
 
-  const picker = chatTargetPicker(['openaiResponses', 'anthropicMessages', 'openaiChatCompletions']);
+  const picker = chatTargetPicker('openaiResponsesTargetProtocol');
   expect(picker.canServe({ openaiResponses: {} })).toBe(true);
-  expect(picker.pick({ openaiResponses: {} })).toBe('openaiResponses');
+  expect(picker.pick({
+    endpoints: { openaiResponses: {} },
+    options: { openaiResponsesTargetProtocol: 'auto' },
+  })).toBe('openaiResponses');
 });

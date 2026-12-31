@@ -2,6 +2,7 @@ import { ChevronDown12Regular } from '@fluentui/react-icons';
 import { Controller, useFormContext, useWatch } from 'react-hook-form';
 
 import { CustomIngressHeaderRules } from './ingress-header-rules';
+import { CustomMetadataProvidersField } from './metadata-providers';
 import { PATH_OVERRIDE_OPTIONS } from './path-override-options';
 import { useTranslation } from './translation';
 import type { CustomDashboardUpstreamRecord } from '@floway-dev/upstream-custom-control-plane';
@@ -161,6 +162,7 @@ export function CustomConfig({ readOnly }: UpstreamConfigSectionProps<CustomDash
           <Controller control={control} name="config.modelsFetch.endpoint" render={({ field }) => <Input className="font-mono" name={field.name} onBlur={field.onBlur} onChange={(_, data) => field.onChange(data.value)} placeholder={defaultCustomModelsFetchEndpoint(modelsFetchAuthStyle)} readOnly={readOnly} ref={field.ref} value={field.value ?? ''} />} />
         </Field>
       )}
+      <CustomMetadataProvidersField readOnly={readOnly} />
       <Controller
         control={control}
         name="config.openaiResponsesRetentionSeconds"

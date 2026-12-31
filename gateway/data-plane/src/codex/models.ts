@@ -7,33 +7,40 @@
 // (`{"object":"list","data":[...]}`) we serve at `/v1/models`.
 //
 // Pipeline: codex publishes a versioned catalog per release (see catalog.ts);
-// for each listed text-chat-capable addressable model, we call
+// for each listed text-chat-capable catalog entry, we call
 // `synthesizeCatalogEntry` with the segment-matched client catalog entry as
 // `base` (then a compatible bundled entry, then synthesized instructions on
 // miss), service-tier display metadata indexed across the client catalog,
 // Floway's catalog/upstream model metadata, and resolved client capabilities
 // (see synthesize.ts).
 
+import type { ModelsCatalogEntry } from '../models/contracts.ts';
 import { readChatGPTSupportsDisabledReasoning } from '../pipelines/chat/openai-responses/lib/persistent-effort.ts';
 import { bundledModelBySlug, resolveCodexCatalog, type CatalogModel, type CodexCatalog, type CodexCatalogCapabilities, type CodexServiceTier } from './catalog.ts';
 import { synthesizeCatalogEntry } from './synthesize.ts';
-import {
-  loadModelListingCatalog,
-  mergeAliasesIntoModels,
-  type AddressableIdEntry,
-  type ModelListingRepo,
-} from '@floway-dev/gateway-catalog';
+import type { InternalModel } from '@floway-dev/gateway-catalog';
 import { matchModelPattern } from '@floway-dev/gateway-contracts';
-import type { User } from '@floway-dev/gateway-repo';
 import { modelSupportsTextChat } from '@floway-dev/upstream-shared';
 
-// Pure transformation: client catalog + addressable entries →
-// codex-shaped catalog (drops unlisted alternates and models without text chat).
-// Extracted so tests can drive the mapping logic without standing up the
-// addressable-enumeration pipeline.
+const toCodexModel = (entry: ModelsCatalogEntry): InternalModel => {
+  // `toPublicModel` fills missing `display_name` with `model.id`, which would
+  // shadow Codex's catalog `display_name` fallback. Strip it on non-alias
+  // entries unless the winning upstream declared `display_name` or a
+  // transform changed it from `model.id`.
+  if (
+    entry.model.display_name === entry.model.id
+    && entry.model.aliasedFrom === undefined
+    && entry.contributions[0]?.model.display_name === undefined
+  ) {
+    const { display_name: _defaultDisplayName, ...rest } = entry.model;
+    return rest;
+  }
+  return entry.model;
+};
+
 export const assembleCodexCatalog = (
   catalog: CodexCatalog,
-  addressable: readonly AddressableIdEntry[],
+  entries: readonly ModelsCatalogEntry[],
   capabilities: CodexCatalogCapabilities = {},
   autoApprovalModels: readonly string[] = [],
 ): CodexCatalog => {
@@ -64,11 +71,7 @@ export const assembleCodexCatalog = (
   };
 
   const models: CatalogModel[] = [];
-  for (const entry of addressable) {
-    // Prefix-addressable alternates that the listing surface did not
-    // publish stay off the codex picker too — they are routable at
-    // request time but never surface as their own picker row.
-    if (entry.unlisted !== undefined) continue;
+  for (const entry of entries) {
     if (!modelSupportsTextChat(entry.model)) continue;
     const chatUpstreamModels = entry.contributions
       .filter(contribution => modelSupportsTextChat(contribution.model))
@@ -78,6 +81,7 @@ export const assembleCodexCatalog = (
         generation: model.generation,
         supportsDisabledReasoning: readChatGPTSupportsDisabledReasoning(upstream.kind, model.upstreamData),
         persistentEffort: model.options.openaiResponsesPersistentEffort,
+        targetProtocol: model.options.openaiResponsesTargetProtocol,
       }));
     // A prefix or rename can hide the catalog slug. Only use an underlying
     // model ID when every candidate points to the same model.
@@ -86,7 +90,7 @@ export const assembleCodexCatalog = (
       ? matchCatalog(underlying)
       : undefined);
     const model = synthesizeCatalogEntry(
-      entry.model,
+      toCodexModel(entry),
       base,
       capabilities,
       catalogTierById,
@@ -102,36 +106,16 @@ export const assembleCodexCatalog = (
   return { models };
 };
 
-export const loadCodexCatalog = async (
-  subject: User,
+export const toCodexCatalog = async (
+  entries: readonly ModelsCatalogEntry[],
   userAgent: string | undefined,
-  upstreamIds: readonly string[] | null,
-  repo: ModelListingRepo,
   autoApprovalModels: readonly string[] = [],
 ): Promise<CodexCatalog> => {
-  const [resolution, listing] = await Promise.all([
-    resolveCodexCatalog(userAgent),
-    loadModelListingCatalog(subject, upstreamIds, repo),
-  ]);
-  const merged = mergeAliasesIntoModels({
-    realModels: listing.realModels,
-    gatewayAddressableModelIds: listing.gatewayAddressable,
-    callerAddressableModelIds: listing.callerAddressable,
-    aliases: listing.aliases,
-    narrowTargets: true,
-  });
-  const byId = new Map(listing.callerAddressable.map(entry => [entry.id, entry]));
-  const addressable = merged.map((model): AddressableIdEntry => {
-    if (model.aliasedFrom !== undefined) {
-      // Targets are already narrowed to this caller. Prefix-only targets can
-      // back an alias even though they have no picker row of their own.
-      const contributions = model.aliasedFrom.targets.flatMap(target => byId.get(target.target_model_id)?.contributions ?? []);
-      return { id: model.id, model, unlisted: undefined, upstreams: [], contributions };
-    }
-    const entry = byId.get(model.id);
-    if (entry === undefined || entry.unlisted !== undefined) throw new Error(`Codex catalog model ${model.id} has no listed addressable entry`);
-    return entry;
-  });
-  const { catalog, capabilities, clientVersion } = resolution;
-  return assembleCodexCatalog(catalog, addressable, clientVersion === undefined ? capabilities : { ...capabilities, clientVersion }, autoApprovalModels);
+  const { catalog, capabilities, clientVersion } = await resolveCodexCatalog(userAgent);
+  return assembleCodexCatalog(
+    catalog,
+    entries,
+    clientVersion === undefined ? capabilities : { ...capabilities, clientVersion },
+    autoApprovalModels,
+  );
 };

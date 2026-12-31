@@ -1,7 +1,9 @@
 import {
   foldsExclusiveCacheTokens,
+  foldsExclusiveReasoningTokens,
   tokenUsageFromBillableUsage,
   type BillableUsage,
+  type ReasoningTokensAccounting,
 } from '../../../../shared/metering/usage.ts';
 import {
   requestOnlyUsageEntry,
@@ -183,7 +185,7 @@ export const createOpenAIResponsesStreamCompletenessTracker = (): StreamComplete
   };
 };
 
-// Repairs two non-standard upstream wire shapes on inbound OpenAI Responses
+// Repairs three non-standard upstream wire shapes on inbound OpenAI Responses
 // `usage` before billing, translation, or client egress reads it:
 // 1. `input_tokens_details.cache_creation_input_tokens` -> `cache_write_tokens`
 //    (https://github.com/openai/openai-node/blob/d77cf24d9f3885739c6cba76bc009abf0ab97428/src/resources/responses/responses.ts#L7266-L7271)
@@ -191,12 +193,17 @@ export const createOpenAIResponsesStreamCompletenessTracker = (): StreamComplete
 // 2. Exclusive cached-token accounting -> OpenAI inclusive `input_tokens`
 //    (https://github.com/openai/openai-openapi/blob/d4fb706e6e05d4cc9f1b33ca59b6e4f3e8edd439/openapi.yaml#L51043-L51049)
 //    (https://platform.claude.com/docs/en/docs/build-with-claude/prompt-caching)
+// 3. Exclusive reasoning-token accounting -> OpenAI inclusive `output_tokens`
 const normalizeOpenAIResponsesUsageObject = (
   usage: OpenAIResponsesUsage,
-  declaredExclusive: boolean,
-  identity: string,
+  options: {
+    readonly declaredExclusive: boolean;
+    readonly reasoningAccounting: ReasoningTokensAccounting;
+    readonly identity: string;
+  },
 ): OpenAIResponsesUsage => {
   let next: OpenAIResponsesUsage | null = null;
+  const ensureMutable = (): OpenAIResponsesUsage => (next ??= { ...usage });
 
   const rawDetails = usage.input_tokens_details as RawInputTokensDetails | undefined;
   if (rawDetails?.cache_creation_input_tokens !== undefined) {
@@ -208,26 +215,47 @@ const normalizeOpenAIResponsesUsageObject = (
         ? { cache_write_tokens: aliasCount }
         : {}),
     };
-    next = { ...usage, input_tokens_details: nextDetails };
+    ensureMutable().input_tokens_details = nextDetails;
   }
 
   const current = next ?? usage;
   const inputTokens = readFiniteJsonNumber(current.input_tokens);
   const outputTokens = readFiniteJsonNumber(current.output_tokens);
+  const totalTokens = readFiniteJsonNumber(current.total_tokens);
   if (inputTokens !== undefined && outputTokens !== undefined) {
+    let effectiveInputTokens = inputTokens;
     const details = current.input_tokens_details;
     const cacheRead = readFiniteJsonNumber(details?.cached_tokens) ?? 0;
     const cacheWrite = readFiniteJsonNumber(details?.cache_write_tokens) ?? 0;
     if (cacheRead !== 0 || cacheWrite !== 0) {
-      const fold = foldsExclusiveCacheTokens(declaredExclusive, {
+      const fold = foldsExclusiveCacheTokens(options.declaredExclusive, {
         inputTokens,
         outputTokens,
-        totalTokens: readFiniteJsonNumber(current.total_tokens),
+        totalTokens,
         cacheRead,
         cacheWrite,
-      }, identity);
+      }, options.identity);
       if (fold) {
-        next = { ...current, input_tokens: inputTokens + cacheRead + cacheWrite };
+        effectiveInputTokens = inputTokens + cacheRead + cacheWrite;
+        ensureMutable().input_tokens = effectiveInputTokens;
+      }
+    }
+
+    const reasoningTokens = readFiniteJsonNumber(current.output_tokens_details?.reasoning_tokens) ?? 0;
+    if (reasoningTokens > 0) {
+      const foldReasoning = foldsExclusiveReasoningTokens(options.reasoningAccounting, {
+        inputTokens: effectiveInputTokens,
+        outputTokens,
+        totalTokens,
+        reasoningTokens,
+      }, options.identity);
+      if (foldReasoning) {
+        const target = ensureMutable();
+        const foldedOutput = outputTokens + reasoningTokens;
+        target.output_tokens = foldedOutput;
+        if (totalTokens !== undefined && totalTokens === effectiveInputTokens + outputTokens) {
+          target.total_tokens = effectiveInputTokens + foldedOutput;
+        }
       }
     }
   }
@@ -237,12 +265,15 @@ const normalizeOpenAIResponsesUsageObject = (
 
 export const rewriteOpenAIResponsesInboundUsageEvent = (
   event: OpenAIResponsesStreamEventEx,
-  declaredExclusive: boolean,
-  identity: string,
+  options: {
+    readonly declaredExclusive: boolean;
+    readonly reasoningAccounting: ReasoningTokensAccounting;
+    readonly identity: string;
+  },
 ): OpenAIResponsesStreamEventEx => {
   if (!('response' in event) || event.response.usage == null) return event;
   const usage = event.response.usage;
-  const nextUsage = normalizeOpenAIResponsesUsageObject(usage, declaredExclusive, identity);
+  const nextUsage = normalizeOpenAIResponsesUsageObject(usage, options);
   if (nextUsage === usage) return event;
   return { ...event, response: { ...event.response, usage: nextUsage } };
 };

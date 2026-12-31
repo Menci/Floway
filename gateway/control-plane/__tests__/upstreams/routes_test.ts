@@ -12,7 +12,11 @@ import type { StoredUpstreamRecord } from '@floway-dev/gateway-repo';
 import { seedModelsCache, saveUpstreamForTest, TEST_PROXY_DIAL_BACKOFF_POLICY } from '@floway-dev/gateway-repo/testing';
 import { flushBackground } from '@floway-dev/gateway-runtime/testing';
 import { assertEquals, jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
-import type { UpstreamRecord } from '@floway-dev/upstream';
+import {
+  upstreamRegistry,
+  UpstreamPluginDependencyUnavailableError,
+  type UpstreamRecord,
+} from '@floway-dev/upstream';
 import { stubUpstreamModel } from '@floway-dev/upstream/testing';
 
 type JsonObject = Record<string, any>;
@@ -55,7 +59,7 @@ test('POST /api/upstreams creates upstreams and redacts secrets', async () => {
   const { repo, adminSession } = await setupAppTest({ upstream: null });
 
   const resp = await requestApp('/api/upstreams', authed(adminSession, createBody({
-    option_overrides: { vendorDialect: 'qwen' },
+    option_overrides: { openaiChatCompletionsDisableThinkingStyle: 'qwen-enable-thinking-false' },
   })));
 
   assertEquals(resp.status, 201);
@@ -64,7 +68,7 @@ test('POST /api/upstreams creates upstreams and redacts secrets', async () => {
   assertEquals(created.config.apiKey, undefined);
   assertEquals(created.config.apiKeySet, true);
   assertEquals(created.config.baseUrl, 'https://mock-upstream.example.com');
-  assertEquals(created.option_overrides, { vendorDialect: 'qwen' });
+  assertEquals(created.option_overrides, { openaiChatCompletionsDisableThinkingStyle: 'qwen-enable-thinking-false' });
 
   const stored = await repo.upstreams.getById(created.id);
   assertEquals((stored?.config as Record<string, unknown>).apiKey, 'sk-test');
@@ -341,6 +345,43 @@ test('model-listing failure belongs to the explicit Fetch after a successful Sav
   assertEquals(failure.upstreamResponse, { status: 503, headers: [['content-type', 'text/plain;charset=UTF-8']], body: 'unavailable' });
   assertEquals(failedFetch.modelsCache.lastError.message, failure.message);
   assertEquals((await repo.upstreams.getById(saved.id))?.modelsCache.lastError?.message, failure.message);
+});
+
+test('POST /api/upstreams/:id/list-models returns 409 with modelsCache on UpstreamPluginDependencyUnavailableError and forwards request AbortSignal', async () => {
+  const { repo, adminSession } = await setupAppTest({ upstream: null });
+  const record = buildMockUpstreamRecord({ id: 'up_dep_missing', name: 'Plugin Dep Custom' });
+  await saveUpstreamForTest(repo.upstreams, record);
+
+  const baseReg = upstreamRegistry.get('custom');
+  let capturedSignal: AbortSignal | undefined;
+  const getModelsSpy = vi.spyOn(baseReg, 'getModels').mockImplementation((_rec, options) => {
+    capturedSignal = options.signal;
+    return Promise.reject(
+      new UpstreamPluginDependencyUnavailableError(
+        'customModelMetadata',
+        'acme.meta',
+        'Custom model metadata provider "acme.meta" is not loaded.',
+      ),
+    );
+  });
+
+  try {
+    const resp = await requestApp(`/api/upstreams/${record.id}/list-models`, {
+      method: 'POST',
+      headers: { 'x-floway-session': adminSession },
+    });
+    assertEquals(resp.status, 409);
+    const body = (await resp.json()) as {
+      error: string;
+      modelsCache: { fetchedAt: number | null; lastError: { message: string; at: number } | null; modelCount: number | null };
+    };
+    assertEquals(body.error, 'Custom model metadata provider "acme.meta" is not loaded.');
+    assertEquals(body.modelsCache.lastError?.message, body.error);
+    assertEquals((await repo.upstreams.getById(record.id))?.modelsCache.lastError?.message, body.error);
+    assertEquals(capturedSignal instanceof AbortSignal, true);
+  } finally {
+    getModelsSpy.mockRestore();
+  }
 });
 
 test('PATCH /api/upstreams rejects config edits on an immutable-config upstream', async () => {

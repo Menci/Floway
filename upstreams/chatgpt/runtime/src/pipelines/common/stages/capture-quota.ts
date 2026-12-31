@@ -27,10 +27,11 @@ export const detachChatGPTQuotaPersistence = (
   accountId: string | null,
   snapshot: ChatGPTQuotaSnapshot,
   failureMessage: string,
+  metricLimit?: string,
 ): void => {
   detach(async (services, log) => {
     try {
-      await putChatGPTQuota(services.repo, upstreamId, accountId, snapshot);
+      await putChatGPTQuota(services.repo, upstreamId, accountId, snapshot, metricLimit);
     } catch (error) {
       log.warn(failureMessage, {
         upstreamId,
@@ -89,6 +90,9 @@ export const chatgptCaptureQuotaStage = defineStep({
       accountId,
       snapshot,
       'ChatGPT quota snapshot persistence failed',
+      // These windows come from x-codex-* even when x-codex-active-limit names another limit.
+      // https://github.com/openai/codex/blob/6c0c6759d0617d7670826b61aca0a931bbb6db1f/codex-rs/codex-api/src/rate_limits.rs#L53-L80
+      'codex',
     );
 
     return res;

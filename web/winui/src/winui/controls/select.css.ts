@@ -244,17 +244,31 @@ export const selectCss = `
 
 /* WinUI states the leading inset twice -- 12px for the read-only presenter,
    11px for the editable TextBox -- so Dropdown and Combobox each take their own
-   number. WinUI's trailing 38px belongs to a TextBox spanning both template
-   columns; Fluent gives the input a column of its own, so the glyph's margin
-   carries the whole trailing inset and the icon's hit-area extension is
-   re-anchored to it.
+   number. Column 1 is 38px wide with a right-aligned 12px chevron carrying a
+   14px trailing margin, leaving a 12px gap (38 - 14 - 12) between the value
+   presenter and the chevron. WinUI's trailing 38px on EditableText spans both
+   columns; Fluent gives the Combobox input its own column, so the glyph's
+   margin carries the trailing inset and its ::after hit-area extension is
+   re-anchored to -14px. ContentPresenter defaults to single-line NoWrap in
+   Column 0, so the value track takes minmax(0, 1fr) while preserving Fluent's
+   named grid lines and .floway-dropdown-value truncates overflowing labels with
+   an ellipsis.
    https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/ComboBox/ComboBox_themeresources.xaml#L341
    https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/ComboBox/ComboBox_themeresources.xaml#L342
-   https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/ComboBox/ComboBox_themeresources.xaml#L580
-   https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/ComboBox/ComboBox_themeresources.xaml#L582 */
+   https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/controls/dev/ComboBox/ComboBox_themeresources.xaml#L566-L583
+   https://github.com/microsoft/microsoft-ui-xaml/blob/188f602b27cdb47572b28c380e9c087b02e1ccee/dxaml/xcp/core/inc/ContentPresenter.h#L152-L155 */
 .fui-Dropdown__button.fui-Dropdown__button {
+  column-gap: 12px;
+  grid-template-columns: [content] minmax(0, 1fr) [icon] auto [end];
   padding-block: 5px 7px;
   padding-inline: 12px 0;
+}
+
+.floway-dropdown-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .fui-Combobox.fui-Combobox {
@@ -263,6 +277,10 @@ export const selectCss = `
 
 .fui-Combobox__input.fui-Combobox__input {
   padding-inline: 11px 0;
+}
+
+.fui-Dropdown__expandIcon.fui-Dropdown__expandIcon {
+  margin-inline-start: 0;
 }
 
 .fui-Dropdown__expandIcon.fui-Dropdown__expandIcon,
@@ -348,6 +366,14 @@ export const selectCss = `
   border-radius: 3px;
   padding-block: 5px 7px;
   padding-inline: 11px;
+}
+
+/* Multiselect options carry a symmetric 16px checkbox and frequently stack
+   two-line labels (WinUI ComboBox has no multiselect form), so split the 12px
+   block padding evenly to keep the checkbox and text optically centred inside
+   the focus ring. */
+.fui-Option.fui-Option[aria-checked] {
+  padding-block: 6px;
 }
 
 /* ComboBoxItem uses system focus visuals with FocusVisualMargin -3. Fluent's

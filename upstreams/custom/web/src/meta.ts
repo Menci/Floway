@@ -1,6 +1,7 @@
 import { ServerRegular } from '@fluentui/react-icons';
 
 import { refineCustomIngressHeaderRules } from './ingress-header-rules-validation';
+import { preloadCustomMetadataProviders } from './metadata-providers-store';
 import { PATH_OVERRIDE_OPTIONS } from './path-override-options';
 import type { CustomDashboardUpstreamRecord } from '@floway-dev/upstream-custom-control-plane';
 import { CUSTOM_DEFAULT_OPTIONS } from '@floway-dev/upstream-custom-shared';
@@ -26,10 +27,12 @@ export const customWebMeta = {
   formatSummary: record => record.config.baseUrl,
   canFetchModelCatalog: config => Boolean(config.baseUrl) && config.modelsFetch.enabled,
   autoFetchEnabled: config => config.modelsFetch.enabled,
+  defaultEndpointsForConfig: config => config.endpoints,
   optionDefaultsForConfig: config => config.clientProfile === 'claude-code'
     ? { ...CUSTOM_DEFAULT_OPTIONS, ...CLAUDE_CODE_CLIENT_PROFILE_OPTIONS }
     : CUSTOM_DEFAULT_OPTIONS,
   manualOverridesShadowAuto: config => config.modelsFetch.enabled,
+  preloadEditor: ({ signal }) => preloadCustomMetadataProviders(signal),
   cloneForCopy: (source, base) => ({
     ...base,
     kind: 'custom',
@@ -54,6 +57,7 @@ export const customWebMeta = {
       ...withRegisteredKey('endpoint', structuredClone(record.config.modelsFetch)),
       authStyle: record.config.modelsFetch.authStyle,
     },
+    metadataProviders: [...(record.config.metadataProviders ?? [])],
   }),
   normalizeSubmitConfig: config => {
     const next = trimApiKeyConfig(config);

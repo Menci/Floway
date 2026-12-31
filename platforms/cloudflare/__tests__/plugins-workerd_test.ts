@@ -107,6 +107,172 @@ describe('Cloudflare Workers sval plugin runtime (real workerd)', () => {
           return ['crasher', Buffer.from(built.archiveBytes).toString('base64')] as const;
         })(),
         (async () => {
+          const enricherDir = join(directory, 'vendor-enricher-plugin');
+          await mkdir(join(enricherDir, 'src/server'), { recursive: true });
+          await writeFile(
+            join(enricherDir, 'floway.plugin.ts'),
+            [
+              "import { defineFlowayPlugin } from '@floway-dev/plugin-sdk';",
+              'export default defineFlowayPlugin({',
+              "  id: 'acme.vendor-enricher',",
+              "  name: { en: 'Acme Vendor Enricher', 'zh-Hans': 'Acme 供应商元数据' },",
+              "  version: '0.1.0',",
+              "  description: 'Enriches Acme Aggregator model limits, modalities, and pricing',",
+              '  contributions: {',
+              '    customModelMetadata: {},',
+              '  },',
+              "  server: { entry: './src/server/index.ts' },",
+              '});',
+              '',
+            ].join('\n'),
+          );
+          await writeFile(
+            join(enricherDir, 'src/server/index.ts'),
+            [
+              'import type {',
+              '  CustomModelMetadataContext,',
+              '  CustomModelMetadataEnricher,',
+              '  CustomModelMetadataEntry,',
+              '  ServerPluginContext,',
+              "} from '@floway-dev/plugin-sdk';",
+              "import { parseNonNegativeDecimalString, tokenBasePricing, type PriceVector } from '@floway-dev/pricing';",
+              'import {',
+              '  isRecord,',
+              '  reconcileGenerationForEndpoints,',
+              '  type InputModality,',
+              '  type Modality,',
+              '  type UpstreamModelConfig,',
+              "} from '@floway-dev/upstream-shared';",
+              '',
+              'interface CachedMeta {',
+              '  readonly label: string;',
+              '  readonly promptPer1m: string;',
+              '  readonly completionPer1m: string;',
+              '}',
+              '',
+              'const enrichFromRaw = ({ model, rawItem }: CustomModelMetadataEntry): UpstreamModelConfig => {',
+              '  if (!isRecord(rawItem)) return model;',
+              "  const contextLength = typeof rawItem.acme_context_length === 'number' ? rawItem.acme_context_length : undefined;",
+              '  const inputModalities = Array.isArray(rawItem.acme_modalities)',
+              "    ? rawItem.acme_modalities.filter((m): m is InputModality => m === 'text' || m === 'image' || m === 'audio')",
+              '    : [];',
+              '  const outputModalities = Array.isArray(rawItem.acme_output_modalities)',
+              "    ? rawItem.acme_output_modalities.filter((m): m is Modality => m === 'text' || m === 'image')",
+              '    : [];',
+              "  const generation = model.kind === 'generation' && (inputModalities.length > 0 || outputModalities.length > 0)",
+              '    ? reconcileGenerationForEndpoints({',
+              '        ...model.generation,',
+              '        modalities: {',
+              "          input: inputModalities.length > 0 ? inputModalities : ['text'],",
+              "          output: outputModalities.length > 0 ? outputModalities : ['text'],",
+              '        },',
+              '      }, model.endpoints)',
+              '    : model.generation;',
+              '  if (contextLength === undefined && generation === model.generation) return model;',
+              '  return {',
+              '    ...model,',
+              '    ...(contextLength !== undefined ? { limits: { ...(model.limits ?? {}), max_context_window_tokens: contextLength } } : {}),',
+              "    ...(model.kind === 'generation' && generation !== undefined ? { generation } : {}),",
+              '  };',
+              '};',
+              '',
+              'const enrichCatalog: CustomModelMetadataEnricher = async (',
+              '  entries: readonly CustomModelMetadataEntry[],',
+              '  ctx: CustomModelMetadataContext,',
+              ') => {',
+              '  const key = `meta:${ctx.upstreamId}`;',
+              '  const existing = await ctx.kv.get<CachedMeta>(key);',
+              "  const state = existing !== null ? 'hit' : 'miss';",
+              '  const meta: CachedMeta = existing !== null',
+              '    ? existing.value',
+              "    : { label: 'Acme Nova Pro', promptPer1m: '2.50', completionPer1m: '10.00' };",
+              '  if (existing === null) {',
+              '    await ctx.kv.set(key, meta, { ttlMs: 600_000 });',
+              '  }',
+              '  const rates: PriceVector = {',
+              "    input_tokens: parseNonNegativeDecimalString(meta.promptPer1m, 'promptPer1m'),",
+              "    output_tokens: parseNonNegativeDecimalString(meta.completionPer1m, 'completionPer1m'),",
+              '  };',
+              '  return entries.map(entry => {',
+              '    const model = enrichFromRaw(entry);',
+              "    if (model.upstreamModelId !== 'acme/nova-pro') return model;",
+              '    return {',
+              '      ...model,',
+              '      display_name: `${meta.label} (${state})`,',
+              '      pricing: tokenBasePricing(rates),',
+              '    };',
+              '  });',
+              '};',
+              '',
+              'export const setup = (ctx: ServerPluginContext): void => {',
+              '  ctx.registerCustomModelMetadata(enrichCatalog);',
+              '};',
+              '',
+            ].join('\n'),
+          );
+          const built = await buildPluginArchive({
+            configPath: join(enricherDir, 'floway.plugin.ts'),
+            writeArchive: false,
+          });
+          return ['vendorEnricher', Buffer.from(built.archiveBytes).toString('base64')] as const;
+        })(),
+        (async () => {
+          const opsDir = join(directory, 'ops-console-plugin');
+          await mkdir(join(opsDir, 'src/server'), { recursive: true });
+          await writeFile(
+            join(opsDir, 'floway.plugin.ts'),
+            [
+              "import { defineFlowayPlugin } from '@floway-dev/plugin-sdk';",
+              'export default defineFlowayPlugin({',
+              "  id: 'acme.ops-console',",
+              "  name: 'Acme Ops Console',",
+              "  version: '1.0.0',",
+              "  contributions: { controlRoutes: { auth: 'admin' } },",
+              "  server: { entry: './src/server/index.ts' },",
+              '});',
+              '',
+            ].join('\n'),
+            'utf8',
+          );
+          await writeFile(
+            join(opsDir, 'src/server/index.ts'),
+            [
+              "import { Hono } from 'hono';",
+              "import type { PluginControlRoutesVars, ServerPluginContext } from '@floway-dev/plugin-sdk';",
+              '',
+              'export const setup = (ctx: ServerPluginContext): void => {',
+              '  ctx.registerControlRoutes(',
+              '    new Hono<{ Variables: PluginControlRoutesVars }>()',
+              "      .get('/note', async c => {",
+              "        const entry = await ctx.kv.get<{ text: string }>('note');",
+              '        return c.json({',
+              '          envIsUndefined: c.env === undefined,',
+              "          operator: c.get('auth').user.username,",
+              "          adminKeyStripped: c.req.header('x-floway-admin-key') === undefined,",
+              "          traceId: c.req.header('x-trace-id') ?? null,",
+              '          text: entry?.value.text ?? null,',
+              '          version: entry?.version ?? 0,',
+              '        });',
+              '      })',
+              "      .post('/note', async c => {",
+              '        const body = await c.req.json<{ text: string }>();',
+              "        const res = await ctx.kv.setIfAbsent('note', { text: body.text });",
+              "        if (!res.ok) return c.json({ error: 'CAS conflict' }, 409);",
+              '        return c.json({ version: res.version }, 201);',
+              '      }),',
+              '  );',
+              '};',
+              '',
+            ].join('\n'),
+            'utf8',
+          );
+          const built = await buildPluginArchive({
+            configPath: join(opsDir, 'floway.plugin.ts'),
+            writeArchive: false,
+          });
+          return ['opsConsole', Buffer.from(built.archiveBytes).toString('base64')] as const;
+        })(),
+        (async () => {
           const cronDir = join(directory, 'cron-plugin');
           await mkdir(join(cronDir, 'src/server'), { recursive: true });
           await writeFile(
@@ -177,15 +343,18 @@ describe('Cloudflare Workers sval plugin runtime (real workerd)', () => {
         join(directory, 'subject.js'),
         'import { subjectWorker } from "./worker.js"; export default subjectWorker;\n',
       );
+      const runnerExports = [
+        'allBuiltinsLoadAndRollbackInWorkerd',
+        'customAndCopilotStreamingAndDynamicRouteInWorkerd',
+        'lazyPostAuthFourPluginsNoStarvationInWorkerd',
+        'coldIsolatePluginReportsNeverFabricateActiveInWorkerd',
+        'customModelMetadataLazyAndKvPersistenceInWorkerd',
+        'controlRoutesSanitizedAndKvPersistsAcrossLruEvictionInWorkerd',
+        'scheduledJobRunsViaLazyLeaseAndPersistsKvInWorkerd',
+      ] as const;
       await writeFile(
         join(directory, 'runner.js'),
-        `export {
-          allBuiltinsLoadAndRollbackInWorkerd,
-          customAndCopilotStreamingAndDynamicRouteInWorkerd,
-          lazyPostAuthFourPluginsNoStarvationInWorkerd,
-          coldIsolatePluginReportsNeverFabricateActiveInWorkerd,
-          scheduledJobRunsViaLazyLeaseAndPersistsKvInWorkerd,
-        } from "./worker.js";\n`,
+        `export {\n${runnerExports.map(name => `  ${name},`).join('\n')}\n} from "./worker.js";\n`,
       );
 
       const compat = `compatibilityDate = ${JSON.stringify(config.compatibility_date)},
@@ -232,7 +401,7 @@ const config :Workerd.Config = (
       );
       const output = stdout + stderr;
       expect(output, output).not.toContain('[ FAIL ]');
-      expect(output.match(/\[ PASS \]/g), output).toHaveLength(5);
+      expect(output.match(/\[ PASS \]/g), output).toHaveLength(runnerExports.length);
     } finally {
       await rm(directory, { recursive: true, force: true });
     }

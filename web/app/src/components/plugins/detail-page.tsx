@@ -18,17 +18,21 @@ import {
 } from './actions';
 import { usePluginsDataStore } from './data-store';
 import {
+  dedupePluginUsageRefs,
   describePluginIssue,
   pluginDescription,
   pluginDisplayName,
   pluginIssueTone,
   pluginProvidesText,
   sortPluginsByDisplayName,
+  type PluginUsageDisplayItem,
 } from './format';
 import { PluginIssuesExpander } from './issues-expander';
+import { PluginPanelSection } from './panel-section';
 import { usePluginSharedStyles } from './styles';
 import {
   mergePluginDiagnostics,
+  resolvePluginLocalizedText,
   type PluginRuntimeReport,
 } from '@floway-dev/gateway-plugins-shared';
 import { pageNavigation, slideBackNavigation } from '@floway-dev/web-lib';
@@ -51,9 +55,12 @@ import {
 import { InlineMarkdown } from '@floway-dev/web-ui/markdown';
 import { MessageBar, MessageBarBody, MessageBarTitle, Text } from '@floway-dev/web-winui';
 
-const pluginUsedBySummary = (plugin: PluginRuntimeReport, t: TFunction): string | null => {
-  if (plugin.inUse.length === 0) return null;
-  const names = plugin.inUse.map(ref => ref.resourceName);
+const pluginUsedBySummary = (
+  uniqueUsage: readonly PluginUsageDisplayItem[],
+  t: TFunction,
+): string | null => {
+  if (uniqueUsage.length === 0) return null;
+  const names = uniqueUsage.map(item => item.ref.resourceName);
   return names.length <= 2
     ? names.join(', ')
     : t('plugins.list.usedBySummary', {
@@ -81,6 +88,7 @@ export function PluginDetailPage({
   const setPickerScrollTop = usePluginsDataStore(state => state.setPickerScrollTop);
 
   const [busy, setBusy] = useState(false);
+  const [enabling, setEnabling] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [deleteAnchor, setDeleteAnchor] = useState<HTMLElement | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -89,9 +97,10 @@ export function PluginDetailPage({
   const issue = describePluginIssue(plugin, clientEntry?.status, t);
   const diagnostics = mergePluginDiagnostics(plugin.diagnostics, clientEntry?.diagnostics ?? []);
   const displayName = pluginDisplayName(plugin, i18n.language);
-  const provides = pluginProvidesText(plugin, i18n.language);
-  const usedBy = pluginUsedBySummary(plugin, t);
-  const inUse = plugin.inUse.length > 0;
+  const provides = pluginProvidesText(plugin, i18n.language, t);
+  const uniqueUsage = dedupePluginUsageRefs(plugin.inUse);
+  const usedBy = pluginUsedBySummary(uniqueUsage, t);
+  const inUse = uniqueUsage.length > 0;
   const author = plugin.manifest?.author?.trim() ?? '';
   const description = pluginDescription(plugin, i18n.language);
 
@@ -121,6 +130,7 @@ export function PluginDetailPage({
     language: i18n.language,
     t,
     toasts,
+    preloadPanel: true,
   };
 
   const handleSwitchPlugin = (item: { id: string }) => {
@@ -128,8 +138,15 @@ export function PluginDetailPage({
     void navigate(`/dashboard/admin/plugins/${encodeURIComponent(item.id)}`, pageNavigation);
   };
 
-  const handleToggleEnabled = (enabled: boolean) =>
-    togglePluginEnabled(plugin, enabled, actionContext);
+  const handleToggleEnabled = async (enabled: boolean) => {
+    if (busy) return;
+    if (enabled) setEnabling(true);
+    try {
+      await togglePluginEnabled(plugin, enabled, actionContext);
+    } finally {
+      if (enabled) setEnabling(false);
+    }
+  };
 
   const handleDownload = () => downloadPlugin(plugin, actionContext);
 
@@ -173,6 +190,15 @@ export function PluginDetailPage({
           },
         ]}
       />
+
+      {clientState.syncError !== null && (
+        <MessageBar intent="error">
+          <MessageBarBody>
+            <MessageBarTitle>{t('plugins.syncError.title')}</MessageBarTitle>
+            {t('plugins.syncError.detail', { message: clientState.syncError })}
+          </MessageBarBody>
+        </MessageBar>
+      )}
 
       {error && (
         <OutcomeMessageBar onDismiss={() => setError(null)}>{error}</OutcomeMessageBar>
@@ -236,22 +262,22 @@ export function PluginDetailPage({
           )}
           <SettingsExpanderItem
             action={
-              plugin.inUse.length === 0 ? (
+              uniqueUsage.length === 0 ? (
                 <Text className="text-fui-fg3" size={300}>{t('plugins.detail.usedByNone')}</Text>
               ) : (
                 <div className="flex flex-wrap justify-end gap-x-3 gap-y-1">
-                  {plugin.inUse.map(ref => (
-                    ref.contributionType === 'upstream'
+                  {uniqueUsage.map(({ key, isUpstream, ref }) => (
+                    isUpstream
                       ? (
                           <RouteLink
-                            key={`${ref.contributionType}:${ref.resourceId}`}
+                            key={key}
                             to={`/dashboard/providers/upstreams/${encodeURIComponent(ref.resourceId)}`}
                           >
                             {ref.resourceName}
                           </RouteLink>
                         )
                       : (
-                          <Text className="text-fui-fg2" key={`${ref.contributionType}:${ref.resourceId}`} size={300}>
+                          <Text className="text-fui-fg2" key={key} size={300}>
                             {ref.resourceName}
                           </Text>
                         )
@@ -264,6 +290,18 @@ export function PluginDetailPage({
         </SettingsExpander>
 
         <PluginIssuesExpander diagnostics={diagnostics} />
+
+        {plugin.enabled && !enabling && plugin.manifest?.contributions.panel !== undefined && (
+          <PluginPanelSection
+            panelTitle={
+              plugin.manifest.contributions.panel.title !== undefined
+                ? resolvePluginLocalizedText(plugin.manifest.contributions.panel.title, i18n.language)
+                : t('plugins.detail.sectionPanel')
+            }
+            pluginId={plugin.id}
+            pluginSha256={plugin.sha256}
+          />
+        )}
 
         <div className={SETTINGS_SECTION_HEADER_CLASS}>
           <SectionHeader level={4} title={t('plugins.detail.sectionActions')} />

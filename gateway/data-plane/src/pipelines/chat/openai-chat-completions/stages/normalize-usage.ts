@@ -1,4 +1,3 @@
-import { rewriteDeepSeekInboundDeltas } from '../lib/shape.ts';
 import {
   isZeroTotalOpenAIChatUsage,
   normalizeOpenAIChatUsageObject,
@@ -23,9 +22,9 @@ import {
 } from '@floway-dev/upstream';
 
 // Runs in target below metering so billing, translation, and client egress all
-// observe normalized DeepSeek reasoning deltas and canonical OpenAI usage chunks.
-export const normalizeOpenAIChatCompletionsStreamStage = defineStep({
-  name: 'gateway:openai-chat-completions:normalize-stream',
+// observe canonical OpenAI usage chunks.
+export const normalizeOpenAIChatCompletionsUsageStage = defineStep({
+  name: 'gateway:openai-chat-completions:normalize-usage',
   request: {
     needs: {
       upstream: required<UpstreamSnapshot>(),
@@ -41,8 +40,8 @@ export const normalizeOpenAIChatCompletionsStreamStage = defineStep({
     },
   },
   execute: async (req, scope) => {
-    const isDeepSeek = req.model.options.vendorDialect === 'deepseek';
     const declaredExclusive = req.model.options.usageCachedTokensAccounting === 'exclusive';
+    const reasoningAccounting = req.model.options.usageReasoningTokensAccounting;
     const identity = `${req.upstream.id}/${req.model.id}`;
 
     const res = await scope.next(req);
@@ -62,10 +61,10 @@ export const normalizeOpenAIChatCompletionsStreamStage = defineStep({
             continue;
           }
 
-          const chunk = isDeepSeek ? rewriteDeepSeekInboundDeltas(item.value) : item.value;
+          const chunk = item.value;
           const rawUsage = chunk.usage;
           if (rawUsage === undefined || rawUsage === null || typeof rawUsage !== 'object') {
-            yield chunk === item.value ? item : ok(chunk);
+            yield item;
             continue;
           }
 
@@ -77,7 +76,11 @@ export const normalizeOpenAIChatCompletionsStreamStage = defineStep({
             continue;
           }
 
-          const normalizedUsage = normalizeOpenAIChatUsageObject(rawUsage, { declaredExclusive, identity });
+          const normalizedUsage = normalizeOpenAIChatUsageObject(rawUsage, {
+            declaredExclusive,
+            reasoningAccounting,
+            identity,
+          });
 
           if (chunk.choices.length > 0) {
             const { usage: _stripped, ...withoutUsage } = chunk;
@@ -86,7 +89,7 @@ export const normalizeOpenAIChatCompletionsStreamStage = defineStep({
           } else if (normalizedUsage !== rawUsage) {
             yield ok({ ...chunk, usage: normalizedUsage });
           } else {
-            yield chunk === item.value ? item : ok(chunk);
+            yield item;
           }
         }
       } finally {

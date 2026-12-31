@@ -2,7 +2,7 @@ import { CheckmarkCircleRegular, ScanTypeRegular } from '@fluentui/react-icons';
 import { useState, type ReactNode } from 'react';
 import { useFormContext, useWatch } from 'react-hook-form';
 
-import { chatgptApi, type ChatGPTRecord } from './account';
+import { chatgptApi, type ChatGPTRecord, planLabel } from './account';
 import { useTranslation } from './translation';
 import { OAuthCallbackImport, type UpstreamEditorValues } from '@floway-dev/upstream-web';
 import { callApi, errorMessage } from '@floway-dev/web-lib';
@@ -203,7 +203,7 @@ export function ChatGPTImportForm({ buildPreviewRecord, hasAccount, onImported, 
                 {candidate.chatgptAccountId ?? t('upstreamVendors.chatgpt.editor.unknownAccountId')}
               </Text>
               <div className="flex flex-wrap gap-x-3 text-fui-fg3">
-                <Text size={200}>{candidate.planType ?? t('upstreamVendors.chatgpt.editor.unknownPlan')}</Text>
+                <Text size={200}>{planLabel(candidate) ?? t('upstreamVendors.chatgpt.editor.unknownPlan')}</Text>
                 <Text size={200}>{candidateExpiry(candidate)}</Text>
               </div>
               {candidate.issues.map(issue => <Text key={issue} size={200} className="text-fui-danger-fg">{issue}</Text>)}

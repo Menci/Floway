@@ -172,3 +172,5 @@ export const createTypedTranslation = <Texts extends Record<string, string>>(
 
   return { useTranslation, Trans } as TypedTranslation<Texts>;
 };
+
+export const pluginLocaleNamespace = (pluginId: string): string => `plugin:${pluginId}`;

@@ -1,10 +1,13 @@
 import { applyRulesToOpenAIResponses } from '../../common/index.ts';
 import { normalizeAssistantInputText } from '../lib/items.ts';
 import {
+  applyOpenAIResponsesDisableThinkingStyle,
+  applyOpenAIResponsesForceBreakPrefixCache,
+  applyOpenAIResponsesMergeConsecutiveSameRole,
+  applyOpenAIResponsesMinMaxTokens,
   applyOpenAIResponsesRoleCompatibility,
   forceOpenAIResponsesStoreFalse,
   normalizeOpenAIResponsesEmptyToolsToolChoice,
-  normalizeOpenAIResponsesVendorQwen,
   nullOpenAIResponsesUnresolvedFunctionCallNamespace,
   stripOpenAIResponsesPromptCacheKey,
 } from '../lib/shape.ts';
@@ -34,15 +37,18 @@ const shapeOpenAIResponsesPayload = (
     : { ...inputPayload, input: normalizedInput };
   payload = normalizeOpenAIResponsesEmptyToolsToolChoice(payload, options);
   payload = stripOpenAIResponsesPromptCacheKey(payload, options);
+  payload = applyOpenAIResponsesForceBreakPrefixCache(payload, options);
+  payload = nullOpenAIResponsesUnresolvedFunctionCallNamespace(payload, options);
+  payload = applyOpenAIResponsesRoleCompatibility(payload, options);
+  payload = applyOpenAIResponsesMergeConsecutiveSameRole(payload, options);
   if (candidate.rules !== undefined) {
     const rules = mode === 'input_tokens'
       ? (({ serviceTier: _serviceTier, ...rest }) => rest)(candidate.rules)
       : candidate.rules;
     payload = applyRulesToOpenAIResponses(payload, rules);
   }
-  payload = nullOpenAIResponsesUnresolvedFunctionCallNamespace(payload, options);
-  payload = applyOpenAIResponsesRoleCompatibility(payload, options);
-  payload = normalizeOpenAIResponsesVendorQwen(payload, options);
+  payload = applyOpenAIResponsesMinMaxTokens(payload, options);
+  payload = applyOpenAIResponsesDisableThinkingStyle(payload, options);
   if (mode === 'compact' || mode === 'input_tokens') {
     if ('store' in payload || 'stream' in payload) {
       const { store: _store, stream: _stream, ...stripped } = payload;

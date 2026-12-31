@@ -20,7 +20,7 @@ import {
   DEFAULT_SEARCH_CONTEXT_SIZE,
   openAISearchRequestOptions,
 } from '../../../../common/lib/openai-search/settings.ts';
-import { getCompiledDataPlane } from '../../../../compiled.ts';
+import { getCompiledSubRequest } from '../../../../compiled.ts';
 import type {
   HostedToolDispatcher,
   HostedToolHistoryExpansion,
@@ -645,15 +645,20 @@ const executeAlphaSearchViaSubRequest = async (args: {
   const { signal } = producerCtx.producer;
   if (signal.aborted) return abortedResolution(signal);
 
-  const res = await producerCtx.runSubRequest(getCompiledDataPlane().subRequests.alphaSearch, {
-    'inbound.http.headers': [],
-    payload: {
-      id: sessionId,
-      input,
-      commands,
-      settings,
+  const res = await producerCtx.runSubRequest(
+    getCompiledSubRequest('alphaSearch', {
+      dynamicUpstreamDispatch: producerCtx.producer.services.withUpstreamKind !== undefined,
+    }),
+    {
+      'inbound.http.headers': [],
+      payload: {
+        id: sessionId,
+        input,
+        commands,
+        settings,
+      },
     },
-  });
+  );
 
   if (!res.response.ok) {
     const error = res.response.error;

@@ -1,9 +1,11 @@
 export {
+  DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS,
   normalizeOptionOverrides,
   parseOptionOverridesWire,
   resolveEffectiveOptions,
 } from '@floway-dev/upstream-shared';
 export type {
+  BudgetToEffortThresholds,
   PresetOrStringOptionValue,
   UpstreamOptionDefaults,
   UpstreamOptionOverrides,
@@ -175,6 +177,16 @@ export type {
   UpstreamResponsesSessionRecord,
   UpstreamResponsesSessionStore,
 } from './responses-session.ts';
+
+export {
+  getUpstreamContributionRegistry,
+  UpstreamPluginDependencyUnavailableError,
+} from './contribution-registry.ts';
+export type {
+  RegisteredUpstreamContribution,
+  UpstreamContributionOverlayEntry,
+  UpstreamContributionRegistry,
+} from './contribution-registry.ts';
 
 export { upstreamRegistry, upstreamRequiresNetworkForModels } from './registry.ts';
 export type {

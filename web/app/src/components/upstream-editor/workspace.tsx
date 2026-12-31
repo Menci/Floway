@@ -22,7 +22,11 @@ import { shapeForKind } from './endpoints';
 import { ModelDetail } from './model-detail';
 import { modelValidationIssues } from './model-validation';
 import { UpstreamOptionsEditor } from './options';
-import type { UpstreamModelConfig } from '@floway-dev/upstream-shared';
+import type { ModelOptionProfile } from './options-visibility';
+import {
+  kindForEndpoints,
+  type UpstreamModelConfig,
+} from '@floway-dev/upstream-shared';
 import { useLocale } from '@floway-dev/web-i18n';
 import { dateTime, useEntryRewrite, useMediaQuery } from '@floway-dev/web-lib';
 import {
@@ -146,6 +150,14 @@ const ModelsYamlEditor = lazy(async () => {
   };
 });
 
+const isAutoFetchEnabled = (
+  record: UpstreamRecord,
+  registration: ReturnType<typeof useRequiredUpstreamWebRegistration>,
+  config: UpstreamEditorValues['config'],
+): boolean => isPluginConfigReadOnly(record) || registration.autoFetchEnabled === undefined
+  ? true
+  : registration.autoFetchEnabled(config);
+
 export function UpstreamWorkspace({
   configPane,
   discovered,
@@ -173,7 +185,24 @@ export function UpstreamWorkspace({
   const dangerText = useDangerTextClass();
   const { control, formState: { errors, submitCount }, getValues } = useFormContext<UpstreamEditorValues>();
   const editedConfig = useWatch({ control, name: 'config' });
+  const watchedManualModels = useWatch({ control, name: 'manualModels' });
   const optionDefaults = record.option_defaults === null ? null : (registration.optionDefaultsForConfig?.(editedConfig, record.option_defaults) ?? record.option_defaults);
+  const autoFetchEnabled = isAutoFetchEnabled(record, registration, editedConfig);
+  const upstreamModelProfiles = useMemo<readonly ModelOptionProfile[]>(() => {
+    const visibleDiscovered = autoFetchEnabled ? discovered : [];
+    const manualIds = new Set(watchedManualModels.map(m => m.upstreamModelId));
+    const effectiveModels = [
+      ...watchedManualModels,
+      ...visibleDiscovered.filter(m => !manualIds.has(m.upstreamModelId)),
+    ];
+    if (effectiveModels.length > 0) return effectiveModels;
+    if (isPluginConfigReadOnly(record) || registration.defaultEndpointsForConfig === undefined) return [];
+    const defaultEndpoints = registration.defaultEndpointsForConfig(editedConfig);
+    return [{
+      kind: kindForEndpoints(defaultEndpoints),
+      endpoints: defaultEndpoints,
+    }];
+  }, [autoFetchEnabled, discovered, editedConfig, record, registration, watchedManualModels]);
   const [params, setParams] = useSearchParams();
   const rewrite = useEntryRewrite();
   // The YAML text is a projection of the manual models — serialized on the way
@@ -292,7 +321,7 @@ export function UpstreamWorkspace({
                 {tab === 'models' ? <div className="grid gap-4">
                   {errors.manualModels?.message && <Text className={dangerText} role="alert" size={200}>{t(errors.manualModels.message)}</Text>}
                   {modelsWorkspace}
-                </div> : <Controller name="optionOverrides" render={({ field }) => <UpstreamOptionsEditor defaults={optionDefaults} readOnly={editLevel !== 'full'} value={field.value} onChange={field.onChange} />} />}
+                </div> : <Controller name="optionOverrides" render={({ field }) => <UpstreamOptionsEditor defaults={optionDefaults} modelProfiles={upstreamModelProfiles} readOnly={editLevel !== 'full'} scope="upstream" value={field.value} onChange={field.onChange} />} />}
               </div>}
         </ScrollArea>}
   </section>;
@@ -343,8 +372,7 @@ function ModelsWorkspace({ detailSection, discovered, editableModels, modelSelec
   const narrowItem = useNarrowListItemClass();
   const registration = useRequiredUpstreamWebRegistration(record.kind);
   const optionDefaults = record.option_defaults === null ? null : (registration.optionDefaultsForConfig?.(config, record.option_defaults) ?? record.option_defaults);
-  const autoFetchCheck = registration.autoFetchEnabled;
-  const autoFetchEnabled = isPluginConfigReadOnly(record) || autoFetchCheck === undefined ? true : autoFetchCheck(config);
+  const autoFetchEnabled = isAutoFetchEnabled(record, registration, config);
   const showRemoteStatus = fetchesRemoteCatalog(record, config);
   const savedFetchesRemote = fetchesRemoteCatalog(record, record.config);
   const persisted = isPersisted(record);

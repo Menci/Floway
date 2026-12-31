@@ -17,6 +17,7 @@ import {
   createLayeredUpstreamRegistry,
   type DecisionTarget,
   type LayeredUpstreamRegistry,
+  type ModelEndpoints,
   type ModelKind,
   type UpstreamCatalogMode,
   type UpstreamKind,
@@ -70,6 +71,7 @@ export interface UpstreamWebRegistration<
   readonly buildSignals?: (record: TRecord, ctx: UpstreamSignalBuildContext) => UpstreamSignal[];
   readonly canFetchModelCatalog?: (config: TConfig) => boolean;
   readonly autoFetchEnabled?: (config: TConfig) => boolean;
+  readonly defaultEndpointsForConfig?: (config: TConfig) => ModelEndpoints;
   readonly optionDefaultsForConfig?: (config: TConfig, defaults: UpstreamOptionDefaults) => UpstreamOptionDefaults;
   readonly manualOverridesShadowAuto?: (config: TConfig) => boolean;
   readonly usageRefreshRequirement?: (config: TConfig, state: TState) => UpstreamUsageRefreshRequirement;
@@ -91,6 +93,7 @@ export interface UpstreamWebRegistration<
     options: UpstreamMetricDisplayOptions,
   ) => UpstreamMetricDisplaySeries[];
   readonly metricLabelKeys?: readonly string[];
+  readonly preloadEditor?: (ctx: { readonly signal?: AbortSignal | undefined }) => Promise<void>;
   readonly ConfigSection: ComponentType<UpstreamConfigSectionProps<TRecord>>;
   readonly ApiPathsSection?: ComponentType<{ readonly readOnly: boolean }>;
 }

@@ -267,6 +267,72 @@ describe('host contract type registry & compatibility evaluation', () => {
     ]);
     expect(withUpstreamsWeb['@floway-dev/upstream-web']?.has('UpstreamWebRegistration')).toBe(true);
 
+    const withMetaServer = collectRequiredHostContractTypes('server', {
+      customModelMetadata: {},
+    });
+    expect(Object.keys(withMetaServer).sort()).toEqual([
+      '@floway-dev/gateway-plugins-shared',
+      '@floway-dev/upstream-custom-shared',
+    ]);
+    expect([...withMetaServer['@floway-dev/upstream-custom-shared']!].sort()).toEqual([
+      'CustomModelMetadataContext',
+      'CustomModelMetadataEnricher',
+      'CustomModelMetadataEntry',
+    ]);
+
+    const withMetaWeb = collectRequiredHostContractTypes('web', {
+      customModelMetadata: {},
+    });
+    expect(Object.keys(withMetaWeb)).toEqual(['@floway-dev/gateway-plugins-shared']);
+
+    const withControlRoutesServer = collectRequiredHostContractTypes('server', {
+      controlRoutes: { auth: 'admin' },
+    });
+    expect(Object.keys(withControlRoutesServer)).toEqual(['@floway-dev/gateway-plugins-shared']);
+    expect(withControlRoutesServer['@floway-dev/gateway-plugins-shared']?.has('PluginControlRoutesVars')).toBe(true);
+    expect(withControlRoutesServer['@floway-dev/gateway-plugins-shared']?.has('PluginBaseContext')).toBe(true);
+
+    const withPanelWeb = collectRequiredHostContractTypes('web', {
+      panel: {},
+    });
+    expect(Object.keys(withPanelWeb)).toEqual(['@floway-dev/gateway-plugins-shared']);
+    expect(withPanelWeb['@floway-dev/gateway-plugins-shared']).toEqual(new Set([
+      ...minimalWeb['@floway-dev/gateway-plugins-shared']!,
+      'PluginPanelFetch',
+      'PluginPanelLoadContext',
+      'PluginPanelLoader',
+      'PluginPanelProps',
+    ]));
+
+    const withModelsCatalogServer = collectRequiredHostContractTypes('server', {
+      modelsCatalog: { transforms: [{ id: 'acme.demo:hide-beta' }] },
+    });
+    expect(Object.keys(withModelsCatalogServer).sort()).toEqual([
+      '@floway-dev/gateway-data-plane/models-catalog',
+      '@floway-dev/gateway-plugins-shared',
+    ]);
+    expect(withModelsCatalogServer['@floway-dev/gateway-data-plane/models-catalog']?.has('ModelsCatalogTransform')).toBe(true);
+    expect(withModelsCatalogServer['@floway-dev/gateway-data-plane/models-catalog']?.has('PublicModelAliasedFrom')).toBe(true);
+
+    const withModelsCatalogFormatterServer = collectRequiredHostContractTypes('server', {
+      modelsCatalog: { formatters: [{ id: 'acme.demo:acme-feed' }] },
+    });
+    expect(withModelsCatalogFormatterServer['@floway-dev/gateway-data-plane/models-catalog']?.has('ModelsCatalogFormatter')).toBe(true);
+
+    const withModelsCatalogWeb = collectRequiredHostContractTypes('web', {
+      modelsCatalog: { transforms: [{ id: 'acme.demo:hide-beta' }] },
+    });
+    expect(Object.keys(withModelsCatalogWeb)).toEqual(['@floway-dev/gateway-plugins-shared']);
+
+    const withPipelineStagesServer = collectRequiredHostContractTypes('server', {
+      pipelineStages: [{ id: 'acme.demo:guard', anchor: 'before-read-body' }],
+    });
+    expect(Object.keys(withPipelineStagesServer).sort()).toEqual([
+      '@floway-dev/gateway-data-plane/pipeline-stages',
+      '@floway-dev/gateway-plugins-shared',
+    ]);
+    expect(withPipelineStagesServer['@floway-dev/gateway-data-plane/pipeline-stages']?.has('PluginPipelineStep')).toBe(true);
+
     const withScheduledJobsServer = collectRequiredHostContractTypes('server', {
       scheduledJobs: [{ id: 'acme.demo:tick', intervalMs: 60_000 }],
     });

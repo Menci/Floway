@@ -18,9 +18,31 @@ import {
   type UpstreamKind,
   type UpstreamModel,
   type UpstreamModelConfig,
+  type UpstreamRecord,
 } from '@floway-dev/upstream';
 
 export { upstreamRequiresNetworkForModels };
+
+export const withModelsRefreshPluginLease = async <T>(
+  record: Pick<UpstreamRecord, 'kind' | 'config'>,
+  withPluginLease: WithPluginLease | undefined,
+  fn: () => Promise<T>,
+): Promise<T> => {
+  if (withPluginLease === undefined) return await fn();
+  const loadedReg = upstreamRegistry.find(record.kind);
+  if (loadedReg !== undefined) {
+    const extra = loadedReg.modelRefreshPluginRequirements?.(record);
+    return await withPluginLease(
+      extra !== undefined ? { ...extra, upstreams: [record.kind] } : { upstreams: [record.kind] },
+      fn,
+    );
+  }
+  return await withPluginLease({ upstreams: [record.kind] }, async () => {
+    const extra = upstreamRegistry.find(record.kind)?.modelRefreshPluginRequirements?.(record);
+    if (extra === undefined) return await fn();
+    return await withPluginLease(extra, fn);
+  });
+};
 
 const MODELS_REFRESH_BACKOFF_DELAYS_MS = [60_000, 5 * 60_000, 30 * 60_000, 2 * 60 * 60_000] as const;
 
@@ -208,11 +230,16 @@ const tagModelEntries = (
 const localOnlyModelsFetcher: Fetcher = () =>
   Promise.reject(new Error('Unexpected network fetch while refreshing a local-only upstream catalog'));
 
+export interface RefreshModelsOptions {
+  readonly signal?: AbortSignal;
+}
+
 const runSavedRefresh = async (input: {
   readonly upstreamId: string;
   readonly version: number;
   readonly mode: 'automatic' | 'explicit';
   readonly runtimeLocation: string | null;
+  readonly signal?: AbortSignal;
 }): Promise<ModelsRefreshResult> => {
   const repo = getRepo();
   const record = await repo.upstreams.getById(input.upstreamId);
@@ -249,6 +276,7 @@ const runSavedRefresh = async (input: {
         fetcher: trackedFetcher,
         repo: runtimeRepo,
         manualModels,
+        ...(input.signal !== undefined ? { signal: input.signal } : {}),
       })]);
   } catch (error) {
     if (input.mode === 'explicit' && isModelsRefreshConfigurationError(error)) throw error;
@@ -280,14 +308,26 @@ const runSavedRefresh = async (input: {
 export const refreshModels = (
   target: { readonly upstreamId: string; readonly version: number },
   runtimeLocation: string | null,
+  options?: RefreshModelsOptions,
 ): Promise<ModelsRefreshResult> =>
-  runSavedRefresh({ ...target, mode: 'automatic', runtimeLocation });
+  runSavedRefresh({
+    ...target,
+    mode: 'automatic',
+    runtimeLocation,
+    ...(options?.signal !== undefined ? { signal: options.signal } : {}),
+  });
 
 export const refreshModelsExplicit = (
   target: { readonly upstreamId: string; readonly version: number },
   runtimeLocation: string | null,
+  options?: RefreshModelsOptions,
 ): Promise<ModelsRefreshResult> =>
-  runSavedRefresh({ ...target, mode: 'explicit', runtimeLocation });
+  runSavedRefresh({
+    ...target,
+    mode: 'explicit',
+    runtimeLocation,
+    ...(options?.signal !== undefined ? { signal: options.signal } : {}),
+  });
 
 export const refreshAllUpstreamModels = async (
   runtimeLocation: string | null,
@@ -312,8 +352,15 @@ export const refreshAllUpstreamModels = async (
   const rows = await repo.upstreams.listEnabledModelsCacheRows();
   for (const [kind, kindRows] of groupRowsByKind(rows)) {
     await withPluginLease({ upstreams: [kind] }, async () => {
+      const registration = upstreamRegistry.find(kind);
+      if (registration === undefined) return;
       const due = kindRows.filter(row => isRowDueForModelsRefresh(row, nowMs));
-      await Promise.all(due.map(row => runOne(row.id, row.version)));
+      const extraRequirements = registration.modelRefreshPluginRequirements;
+      await Promise.all(due.map(row => {
+        const extra = extraRequirements?.(row);
+        if (extra === undefined) return runOne(row.id, row.version);
+        return withPluginLease(extra, () => runOne(row.id, row.version));
+      }));
     });
   }
 };
@@ -327,7 +374,7 @@ export const scheduleUpstreamModelsRefresh = (
   if (!record.enabled || upstreamRegistry.find(record.kind) === undefined || !upstreamRequiresNetworkForModels(record)) return;
   const run = () => refreshModels({ upstreamId: record.id, version: record.version }, runtimeLocation);
   scheduler(
-    (withPluginLease === undefined ? run() : withPluginLease({ upstreams: [record.kind] }, run))
+    withModelsRefreshPluginLease(record, withPluginLease, run)
       .catch(error => console.error(`[models-refresh] background refresh failed for ${record.id}`, error)),
   );
 };

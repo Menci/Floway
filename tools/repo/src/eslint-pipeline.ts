@@ -120,7 +120,8 @@ export const DEFINE_SPACE_ALLOWLIST: Readonly<Record<string, DefineSpaceAllowlis
  * Production pipelines follow a single-point static compilation model:
  * every production pipeline is compiled in
  * `gateway/data-plane/src/pipelines/compiled.ts` (and retrieved via
- * `getCompiledDataPlane()`).
+ * `getCompiledHttpRoute()`, `getCompiledSubRequest()`,
+ * `getCompiledWebSocketPipeline()`, or `getCompiledWebSocketTurn()`).
  *
  * Never add ad-hoc `compile(...)` calls in route modules, stages, upstream
  * packages, or HTTP handlers: lazy per-request or scattered compilation hides
@@ -535,7 +536,7 @@ const compileAllowlistRule = {
     },
     schema: [],
     messages: {
-      compileNotAllowlisted: 'compile() from @floway-dev/pipeline is only permitted in gateway/data-plane/src/pipelines/compiled.ts (found in "{{file}}"). Register production pipelines in compiled.ts and read them through getCompiledDataPlane(); see the STOP! allowlist in tools/repo/src/eslint-pipeline.ts.',
+      compileNotAllowlisted: 'compile() from @floway-dev/pipeline is only permitted in gateway/data-plane/src/pipelines/compiled.ts (found in "{{file}}"). Register production pipelines in compiled.ts and read them through getCompiledHttpRoute() or getCompiledSubRequest(); see the STOP! allowlist in tools/repo/src/eslint-pipeline.ts.',
       missingComposeName: 'compose() must pass an options object with a non-empty static `name` property (string literal or template literal with non-empty text).',
     },
   },

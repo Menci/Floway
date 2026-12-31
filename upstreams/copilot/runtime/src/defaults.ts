@@ -1,21 +1,33 @@
-import type { UpstreamModel, UpstreamOptionDefaults, UpstreamOptionOverrides } from '@floway-dev/upstream';
+import { DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS, type UpstreamModel, type UpstreamOptionDefaults, type UpstreamOptionOverrides } from '@floway-dev/upstream';
 
 // Exhaustive option defaults for GitHub Copilot upstreams. Provider-wide
 // defaults; per-Claude-model deltas live in `defaultOptionsForCopilotModel`
 // below.
 export const COPILOT_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
-  vendorDialect: 'standard',
   usageCachedTokensAccounting: 'auto',
+  usageReasoningTokensAccounting: 'auto',
   stripPromptCacheKey: false,
+  forceBreakPrefixCache: false,
   onClientDisconnect: 'cancel',
   instructionRole: 'preserve',
   // Upstream default is `keep`; Claude models flip this via the per-model
   // default. See `defaultOptionsForCopilotModel` for the empirical basis.
   inlineSystem: 'keep',
+  mergeConsecutiveSameRole: false,
   emptyToolsToolChoiceNone: false,
+  minMaxTokens: 0,
+  budgetToEffortThresholds: DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS,
+  openaiChatCompletionsTargetProtocol: 'auto',
+  openaiChatCompletionsMaxTokensParam: 'max_completion_tokens',
+  openaiChatCompletionsDisableThinkingStyle: 'effort-none',
+  openaiChatCompletionsContinuousUsageStats: false,
+  openaiChatCompletionsJsonSchemaFallback: 'native',
+  openaiChatCompletionsStrictFieldWhitelist: 'none',
   // Copilot's `/chat/completions` backend does not accept OpenAI `type: "custom"`
   // tools, while its `/responses` backend supports them natively.
   openaiChatCompletionsCustomTools: 'shim',
+  openaiResponsesTargetProtocol: 'auto',
+  openaiResponsesDisableThinkingStyle: 'effort-none',
   openaiResponsesCompaction: 'shim',
   openaiResponsesWebSearch: 'shim',
   openaiResponsesImageGeneration: 'shim',
@@ -31,9 +43,11 @@ export const COPILOT_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   // supported","code":"unsupported_value","param":"store"}}`.
   openaiResponsesStore: 'force-false',
   openaiResponsesPersistentEffort: { preset: 'off' },
+  anthropicMessagesTargetProtocol: 'auto',
   anthropicMessagesWebSearch: 'shim',
   anthropicMessagesSafeguards: 'shim',
   anthropicMessagesStripBillingAttribution: true,
+  geminiGenerateContentTargetProtocol: 'auto',
   geminiGenerateContentWebSearch: 'shim',
   geminiGenerateContentUrlContext: 'shim',
 };

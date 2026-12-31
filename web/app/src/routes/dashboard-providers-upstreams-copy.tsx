@@ -59,13 +59,11 @@ export async function clientLoader({ params, request }: Route.ClientLoaderArgs) 
   if (source.pluginUnavailable === true) {
     throw redirect('/dashboard/providers/upstreams');
   }
-  const [creatable] = await Promise.all([
-    ensureUpstreamKindCreatable(source.kind),
-    preloadUpstreamKindEditor(source.kind),
-  ]);
+  const creatable = await ensureUpstreamKindCreatable(source.kind);
   if (!creatable) {
     throw redirect('/dashboard/providers/upstreams');
   }
+  await preloadUpstreamKindEditor(source.kind, request.signal);
   const record = copyableRecord(
     source,
     withoutUiTextEditorMarkers(() => i18n.t('upstreams.copy.nameSuffix', { name: source.name })),

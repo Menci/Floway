@@ -23,6 +23,7 @@ export {
   type ListedUpstreamModel,
   type MergeUpstreamControlPlaneRoutesSchema,
   type ModelsCacheStatus,
+  type PluginContributionSummary,
   type RedactedResponseForUpstreams,
   type RedactedSerializedForUpstreams,
   type SaveRefreshContext,

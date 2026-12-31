@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 
 import {
+  DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS,
   describeOptionValueError,
   normalizeOptionOverrides,
   parseOptionOverridesWire,
@@ -13,18 +14,32 @@ import {
 const SAMPLE_DEFAULTS: UpstreamOptionDefaults = {
   anthropicMessagesSafeguards: 'shim',
   anthropicMessagesStripBillingAttribution: true,
+  anthropicMessagesTargetProtocol: 'auto',
   anthropicMessagesWebSearch: 'shim',
+  budgetToEffortThresholds: DEFAULT_BUDGET_TO_EFFORT_THRESHOLDS,
   emptyToolsToolChoiceNone: false,
+  forceBreakPrefixCache: false,
   geminiGenerateContentUrlContext: 'shim',
+  geminiGenerateContentTargetProtocol: 'auto',
   geminiGenerateContentWebSearch: 'shim',
   inlineSystem: 'keep',
   instructionRole: 'preserve',
+  mergeConsecutiveSameRole: false,
+  minMaxTokens: 0,
   onClientDisconnect: 'cancel',
+  openaiChatCompletionsContinuousUsageStats: false,
   openaiChatCompletionsCustomTools: 'native',
+  openaiChatCompletionsDisableThinkingStyle: 'effort-none',
+  openaiChatCompletionsJsonSchemaFallback: 'native',
+  openaiChatCompletionsTargetProtocol: 'auto',
+  openaiChatCompletionsMaxTokensParam: 'max_completion_tokens',
+  openaiChatCompletionsStrictFieldWhitelist: 'none',
   openaiResponsesAgentMessages: 'native',
   openaiResponsesCollaboration: 'shim',
   openaiResponsesCompaction: 'shim',
   openaiResponsesCustomTools: 'native',
+  openaiResponsesTargetProtocol: 'auto',
+  openaiResponsesDisableThinkingStyle: 'effort-none',
   openaiResponsesImageGeneration: 'shim',
   openaiResponsesNullUnresolvedFunctionCallNamespace: true,
   openaiResponsesStandaloneToolOutput: 'native',
@@ -33,18 +48,18 @@ const SAMPLE_DEFAULTS: UpstreamOptionDefaults = {
   openaiResponsesWebSearch: 'shim',
   stripPromptCacheKey: false,
   usageCachedTokensAccounting: 'auto',
-  vendorDialect: 'standard',
+  usageReasoningTokensAccounting: 'auto',
 };
 
 describe('upstream options', () => {
   test('resolveEffectiveOptions applies defaults then layers left-to-right and skips undefined layers', () => {
     const resolved = resolveEffectiveOptions(SAMPLE_DEFAULTS, [
       undefined,
-      { vendorDialect: 'deepseek', openaiResponsesCompaction: 'native', stripPromptCacheKey: true },
+      { openaiChatCompletionsDisableThinkingStyle: 'deepseek-thinking-disabled', openaiResponsesCompaction: 'native', stripPromptCacheKey: true },
       { openaiResponsesCompaction: 'native-decrypt', stripPromptCacheKey: false },
     ]);
 
-    expect(resolved.vendorDialect).toBe('deepseek');
+    expect(resolved.openaiChatCompletionsDisableThinkingStyle).toBe('deepseek-thinking-disabled');
     expect(resolved.openaiResponsesCompaction).toBe('native-decrypt');
     expect(resolved.stripPromptCacheKey).toBe(false);
     expect(resolved.openaiResponsesWebSearch).toBe('shim');
@@ -52,11 +67,11 @@ describe('upstream options', () => {
 
   test('resolveUpstreamOptionsWithSource tracks the owning scope for each option', () => {
     const resolved = resolveUpstreamOptionsWithSource(SAMPLE_DEFAULTS, [
-      { scope: 'upstream', overrides: { vendorDialect: 'qwen', openaiResponsesCompaction: 'native' } },
+      { scope: 'upstream', overrides: { openaiChatCompletionsDisableThinkingStyle: 'qwen-enable-thinking-false', openaiResponsesCompaction: 'native' } },
       { scope: 'model', overrides: { openaiResponsesCompaction: 'native-decrypt', inlineSystem: 'rewrite-all' } },
     ]);
 
-    expect(resolved.vendorDialect).toEqual({ value: 'qwen', source: 'upstream' });
+    expect(resolved.openaiChatCompletionsDisableThinkingStyle).toEqual({ value: 'qwen-enable-thinking-false', source: 'upstream' });
     expect(resolved.openaiResponsesCompaction).toEqual({ value: 'native-decrypt', source: 'model' });
     expect(resolved.inlineSystem).toEqual({ value: 'rewrite-all', source: 'model' });
     expect(resolved.openaiResponsesWebSearch).toEqual({ value: 'shim', source: 'default' });
@@ -64,16 +79,16 @@ describe('upstream options', () => {
 
   test('parseOptionOverridesWire and normalizeOptionOverrides canonicalize keys and reject invalid payloads', () => {
     const parsed = parseOptionOverridesWire({
-      vendorDialect: 'mistral',
       stripPromptCacheKey: true,
+      openaiChatCompletionsStrictFieldWhitelist: 'mistral',
     });
-    expect(Object.keys(parsed)).toEqual(['stripPromptCacheKey', 'vendorDialect']);
+    expect(Object.keys(parsed)).toEqual(['openaiChatCompletionsStrictFieldWhitelist', 'stripPromptCacheKey']);
     expect(normalizeOptionOverrides(parsed)).toEqual(parsed);
 
     expect(() => parseOptionOverridesWire(null)).toThrow(/must be an object/);
     expect(() => parseOptionOverridesWire([])).toThrow(/must be an object/);
     expect(() => parseOptionOverridesWire({ unknownOption: true })).toThrow(/Unknown option_overrides ids: unknownOption/);
-    expect(() => parseOptionOverridesWire({ vendorDialect: 'invalid' })).toThrow(/option_overrides\.vendorDialect must be one of/);
+    expect(() => parseOptionOverridesWire({ openaiChatCompletionsStrictFieldWhitelist: 'invalid' })).toThrow(/option_overrides\.openaiChatCompletionsStrictFieldWhitelist must be one of/);
     expect(() => parseOptionOverridesWire({ stripPromptCacheKey: 'yes' })).toThrow(/option_overrides\.stripPromptCacheKey must be a boolean/);
   });
 
@@ -89,6 +104,17 @@ describe('upstream options', () => {
     expect(describeOptionValueError({ kind: 'number', integer: true, min: 1, max: 10, group: 'general' }, 0)).toBe('must be >= 1');
     expect(describeOptionValueError({ kind: 'number', integer: true, min: 1, max: 10, group: 'general' }, 11)).toBe('must be <= 10');
     expect(describeOptionValueError({ kind: 'number', group: 'general' }, Number.NaN)).toBe('must be a finite number');
+
+    const budgetSpec = { kind: 'budgetThresholds', min: 1, max: 10_000_000, group: 'messagesAndTools' } as const;
+    expect(describeOptionValueError(budgetSpec, { lowMax: 4000, mediumMax: 4000, highMax: 16000 })).not.toBeNull();
+    expect(describeOptionValueError(budgetSpec, { lowMax: 1000, mediumMax: 16000, highMax: 8000 })).not.toBeNull();
+    expect(describeOptionValueError(budgetSpec, { lowMax: 0, mediumMax: 4000, highMax: 16000 })).not.toBeNull();
+    expect(describeOptionValueError(budgetSpec, { lowMax: 1000, mediumMax: 4000, highMax: 16000, extra: 1 })).not.toBeNull();
+    expect(parseOptionOverridesWire({
+      budgetToEffortThresholds: { highMax: 16000, lowMax: 1000, mediumMax: 4000 },
+    })).toEqual({
+      budgetToEffortThresholds: { lowMax: 1000, mediumMax: 4000, highMax: 16000 },
+    });
 
     expect(describeOptionValueError({ kind: 'string', minLength: 2, maxLength: 4, group: 'general' }, 'abc')).toBeNull();
     expect(describeOptionValueError({ kind: 'string', minLength: 2, maxLength: 4, group: 'general' }, 'a')).toBe('must be at least 2 characters');
@@ -112,8 +138,8 @@ describe('upstream options', () => {
   });
 
   test('normalizeOptionOverrides preserves explicit overrides that equal the default', () => {
-    const overrides: UpstreamOptionOverrides = { vendorDialect: 'standard', stripPromptCacheKey: false };
-    expect(normalizeOptionOverrides(overrides)).toEqual({ stripPromptCacheKey: false, vendorDialect: 'standard' });
+    const overrides: UpstreamOptionOverrides = { openaiChatCompletionsMaxTokensParam: 'max_completion_tokens', stripPromptCacheKey: false };
+    expect(normalizeOptionOverrides(overrides)).toEqual({ openaiChatCompletionsMaxTokensParam: 'max_completion_tokens', stripPromptCacheKey: false });
   });
 
   test('instructionRole accepts user across parsing and layer resolution', () => {

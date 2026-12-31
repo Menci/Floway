@@ -62,7 +62,7 @@ export const shimOpenAIResponsesCompactStage = defineStep({
       return await scope.next(expandedReq);
     }
 
-    const targetApi = openaiResponsesTargetPicker.pick(req.model.endpoints);
+    const targetApi = openaiResponsesTargetPicker.pick(req.model);
     const compaction = targetApi !== 'openaiResponses'
       ? 'shim'
       : req.model.options.openaiResponsesCompaction;
