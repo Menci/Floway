@@ -1,130 +1,56 @@
 import { jsonrepair } from 'jsonrepair';
 
 import { internalDebugErrorFields, toInternalDebugError } from '../../../../../shared/internal-error.ts';
-import {
-  abortedFailure,
-  isAbortedOperationStreamError,
-  operationStreamErrorToError,
-  type GatewayServices,
-} from '../../../../common/index.ts';
+import { abortedFailure, bufferedBodyText, isAbortedOperationStreamError, operationStreamErrorToError, type GatewayServices } from '../../../../common/index.ts';
+import { getCompiledSubRequest, type SubRequestPipelineKey } from '../../../../compiled.ts';
 import { hostedTurns, sidecarCodecFactoryFor, SidecarDomain, type ChatTargetApi } from '../../../common/index.ts';
-import {
-  openaiResponsesInputError,
-  openaiResponsesStreamErrorMessage,
-} from '../../lib/errors.ts';
+import { openaiResponsesInputError, openaiResponsesStreamErrorMessage } from '../../lib/errors.ts';
 import { openaiResponsesTargetPicker } from '../../lib/shape.ts';
 import { sumOpenAIResponsesUsage, type OpenAIResponsesUsage } from '../../lib/usage.ts';
 import { imageGenerationHostedTool } from './image-generation.ts';
 import { webSearchHostedTool } from './web-search.ts';
+import { isJsonObject, parseJSONWithRawNumbers, readSafeJsonInteger, requireNonNegativeSafeJsonInteger, unspillAllLazyText, type TextValue } from '@floway-dev/json-shared';
+import { createStream, defineStep, err, ok, required, service, type CompiledPipeline, type Err, type Result, type Scope, type StageScope } from '@floway-dev/pipeline';
 import {
-  isJsonObject,
-  parseJSONWithRawNumbers,
-  readSafeJsonInteger,
-  requireNonNegativeSafeJsonInteger,
-  unspillAllLazyText,
-  type TextValue,
-} from '@floway-dev/json-shared';
-import {
-  createStream,
-  defineStep,
-  err,
-  ok,
-  required,
-  service,
-  type CompiledPipeline,
-  type Err,
-  type Result,
-  type Scope,
-  type StageScope,
-  type StreamReader,
-} from '@floway-dev/pipeline';
-import {
-  createRandomOpenAIResponsesItemId,
-  isOpenAIResponsesAssistantInputItem,
-  isOpenAIResponsesTerminalEvent,
-  WEB_SEARCH_HOSTED_TYPE_NAMES,
-  type CanonicalOpenAIResponsesInputItem,
-  type CanonicalOpenAIResponsesPayload,
-  type OpenAIResponsesErrorBodyEx,
-  type OpenAIResponsesErrorEx,
-  type OpenAIResponsesErrorPayload,
-  type OpenAIResponsesFunctionCallOutputItem,
-  type OpenAIResponsesFunctionTool,
-  type OpenAIResponsesHostedTool,
-  type OpenAIResponsesOutputFunctionCallEx,
-  type OpenAIResponsesOutputItemEx,
-  type OpenAIResponsesResultEx,
-  type OpenAIResponsesStreamEventEx,
-  type OpenAIResponsesTool,
-  type OpenAIResponsesToolChoice,
+  createRandomOpenAIResponsesItemId, imageGenerationCallLifecycleEvents, isOpenAIResponsesAssistantInputItem,
+  WEB_SEARCH_HOSTED_TYPE_NAMES, webSearchCallLifecycleEvents,
+  type CanonicalOpenAIResponsesInputItem, type CanonicalOpenAIResponsesPayload, type OpenAIResponsesErrorBodyEx,
+  type OpenAIResponsesErrorEx, type OpenAIResponsesErrorPayload, type OpenAIResponsesFunctionCallOutputItem,
+  type OpenAIResponsesFunctionTool, type OpenAIResponsesHostedTool, type OpenAIResponsesOutputCustomToolCall,
+  type OpenAIResponsesOutputFunctionCallEx, type OpenAIResponsesOutputImageGenerationCall, type OpenAIResponsesOutputItemEx,
+  type OpenAIResponsesOutputWebSearchCall, type OpenAIResponsesResultEx, type OpenAIResponsesStreamEventEx,
+  type OpenAIResponsesTool, type OpenAIResponsesToolChoice,
 } from '@floway-dev/protocols/openai-responses';
 import type { SidecarCodec } from '@floway-dev/translate';
-import {
-  formatBufferedBodySnippet,
-  operationOk,
-  type OpenAIResponsesAction,
-  type OperationError,
-  type OperationStreamError,
-  type ProtocolOperationResult,
-  type UpstreamModel,
-} from '@floway-dev/upstream';
+import { formatBufferedBodySnippet, operationOk, type OpenAIResponsesAction, type OperationError, type OperationStreamError, type ProtocolOperationResult, type UpstreamModel } from '@floway-dev/upstream';
 
-interface HostedToolSubRequestHandle<O> {
-  readonly response: O;
-  readonly release: () => void;
-}
+type SubRequestPipeline<K extends SubRequestPipelineKey> = ReturnType<typeof getCompiledSubRequest<K>>;
+type SubRequestInput<K extends SubRequestPipelineKey> =
+  SubRequestPipeline<K> extends CompiledPipeline<infer Req, unknown, GatewayServices> ? Omit<Req, 'inbound.http.headers'> : never;
+type SubRequestOutput<K extends SubRequestPipelineKey> =
+  SubRequestPipeline<K> extends CompiledPipeline<any, infer Res, GatewayServices> ? Res : never;
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+type UnstampedErrorEvent = DistributiveOmit<Extract<OpenAIResponsesStreamEventEx, { type: 'error' }>, 'sequence_number'>;
+type NonStringToolChoice = Exclude<OpenAIResponsesToolChoice, string>;
+type AllowedToolSelector = Extract<NonStringToolChoice, { type: 'allowed_tools' }>['tools'][number];
+type StreamFrame = Result<OpenAIResponsesStreamEventEx, OperationStreamError>;
 
 export interface HostedToolProducerContext {
   readonly producer: StageScope<GatewayServices>;
-  readonly openSubRequest: <I, O>(
-    entry: CompiledPipeline<I, O, GatewayServices>,
-    req: I,
-  ) => Promise<HostedToolSubRequestHandle<O>>;
-  readonly runSubRequest: <I, O>(
-    entry: CompiledPipeline<I, O, GatewayServices>,
-    req: I,
-  ) => Promise<O>;
+  readonly openSubRequest: <K extends SubRequestPipelineKey>(
+    key: K,
+    req: SubRequestInput<K>,
+  ) => Promise<{ readonly response: SubRequestOutput<K>; readonly release: () => void }>;
 }
 
-interface MergeState {
-  sequenceNumber: number;
-  outputIndex: number;
-  accumulatedOutput: Map<number, OpenAIResponsesOutputItemEx>;
-  accumulatedUsage: OpenAIResponsesUsage | undefined;
-  lastSeenModel: string | null;
-  synthesizedResponseId: string;
-  upstreamResponseSnapshot: OpenAIResponsesResultEx | undefined;
-  firstTurnEchoedTools: OpenAIResponsesResultEx['tools'];
-  firstTurnEchoedToolChoice: OpenAIResponsesToolChoice | null | undefined;
-  firstTurnEchoedMaxToolCalls: OpenAIResponsesResultEx['max_tool_calls'];
-}
-
-interface InterceptedFunctionCall {
-  readonly functionCall: OpenAIResponsesOutputFunctionCallEx;
-  readonly parsedArguments: Record<string, unknown> | null;
-}
-
-export type HostedToolOutputItem = { type: string; id?: string; [key: string]: unknown };
-export type HostedToolLifecycleEvent = { type: string; [key: string]: unknown };
-
-export interface HostedToolSlotResult {
-  readonly item: HostedToolOutputItem;
-  readonly endEvents: HostedToolLifecycleEvent[];
-  readonly replayData?: unknown;
-}
-
+export type HostedToolCallItem = OpenAIResponsesOutputWebSearchCall | OpenAIResponsesOutputImageGenerationCall;
+export type HostedToolProgressEvent = Omit<
+  Extract<OpenAIResponsesStreamEventEx, { type: 'response.image_generation_call.partial_image' }>,
+  'output_index' | 'item_id' | 'sequence_number'
+>;
 export type HostedToolSlotReturn =
-  | HostedToolSlotResult
+  | { readonly item: HostedToolCallItem; readonly replayData?: unknown }
   | { readonly aborted: true; readonly reason?: unknown };
-
-interface OpenAIResponsesHostedToolCallPayload {
-  readonly v: 1;
-  readonly type: string;
-  readonly functionCall: OpenAIResponsesOutputFunctionCallEx;
-  readonly data?: unknown;
-}
-
-const SERVER_TOOL_REPLAY_VERSION = 1;
 
 export type HostedToolHistoryExpansion = (
   | { readonly callSource: 'replay' }
@@ -134,34 +60,20 @@ export type HostedToolHistoryExpansion = (
   readonly feedback?: Array<Extract<CanonicalOpenAIResponsesInputItem<TextValue>, { type: 'message' }> & { role: 'user' }>;
 };
 
-interface HostedToolResultSlot {
+export interface HostedToolResultSlot {
   readonly id: string;
-  readonly startItem: HostedToolOutputItem;
-  readonly startEvents: readonly HostedToolLifecycleEvent[];
-  readonly run: () => AsyncGenerator<HostedToolLifecycleEvent, HostedToolSlotReturn>;
+  readonly itemType: 'web_search_call' | 'image_generation_call';
+  readonly run: () => AsyncGenerator<HostedToolProgressEvent, HostedToolSlotReturn>;
 }
 
-export interface HostedToolLoopState {
-  iterationCount: number;
-  remainingToolCalls: number | undefined;
-}
+export interface HostedToolLoopState { iterationCount: number; remainingToolCalls: number | undefined }
 
-interface DispatchedHostedToolSlot {
-  readonly intercepted: InterceptedFunctionCall;
-  readonly slot: HostedToolResultSlot;
-  readonly outputIndex: number;
-  readonly carrierIndex: number;
-  readonly carrierId: string;
-}
-
-interface HostedToolDispatchArgs {
-  readonly intercepted: InterceptedFunctionCall;
+export type HostedToolDispatcher = (args: {
+  readonly intercepted: { readonly functionCall: OpenAIResponsesOutputFunctionCallEx; readonly parsedArguments: Record<string, unknown> | null };
   readonly loopState: HostedToolLoopState;
   readonly currentInput: readonly CanonicalOpenAIResponsesInputItem<TextValue>[];
   readonly producerCtx: HostedToolProducerContext;
-}
-
-export type HostedToolDispatcher = (args: HostedToolDispatchArgs) => HostedToolResultSlot[];
+}) => HostedToolResultSlot;
 
 interface HostedToolDispatchSpec {
   readonly hostedTypes: readonly string[];
@@ -170,117 +82,74 @@ interface HostedToolDispatchSpec {
   readonly dispatcher: HostedToolDispatcher;
 }
 
-type HostedToolPrepareResult =
+export type HostedToolPrepareResult =
   | { readonly type: 'inactive' }
-  | {
-    readonly type: 'invalid-request';
-    readonly message: string;
-    readonly param: string | null;
-    readonly errorType?: string;
-    readonly code?: string | null;
-  }
+  | { readonly type: 'invalid-request'; readonly message: string; readonly param: string | null; readonly errorType?: string; readonly code?: string | null }
   | {
     readonly type: 'active';
     readonly baseToolName: string;
     readonly payload?: CanonicalOpenAIResponsesPayload<TextValue>;
-    readonly expandHistoryItem?: (
-      item: CanonicalOpenAIResponsesInputItem<TextValue>,
-      replay?: { readonly data: unknown },
-    ) => HostedToolHistoryExpansion | undefined;
+    readonly expandHistoryItem?: (item: CanonicalOpenAIResponsesInputItem<TextValue>, replay?: { readonly data: unknown }) => HostedToolHistoryExpansion | undefined;
     readonly hosted?: HostedToolDispatchSpec;
   };
 
-interface HostedToolPrepareContext {
+export type HostedToolRegistration = (context: {
   readonly payload: CanonicalOpenAIResponsesPayload<TextValue>;
   readonly model: UpstreamModel;
   readonly scope: Pick<Scope, 'signal'> & { readonly services: GatewayServices };
   readonly targetApi: ChatTargetApi;
-}
-
-export type HostedToolRegistration = (
-  context: HostedToolPrepareContext,
-) => HostedToolPrepareResult | Promise<HostedToolPrepareResult>;
+}) => HostedToolPrepareResult | Promise<HostedToolPrepareResult>;
 
 type ActiveHostedTool = Extract<HostedToolPrepareResult, { readonly type: 'active' }> & {
   readonly toolName: string;
   readonly canonicalHostedTool: OpenAIResponsesHostedTool | undefined;
-  readonly originalToolChoice: Exclude<OpenAIResponsesToolChoice, string> | undefined;
 };
 
-type UpstreamTerminal =
+type SynthesizedTerminal =
   | { readonly kind: 'completed' }
-  | { readonly kind: 'failed'; readonly response: OpenAIResponsesResultEx }
-  | { readonly kind: 'incomplete'; readonly response: OpenAIResponsesResultEx }
-  | { readonly kind: 'error'; readonly event: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> }
-  | { readonly kind: 'stream-error'; readonly error: OperationStreamError }
-  | { readonly kind: 'bare-error-pre-shell'; readonly error: OpenAIResponsesErrorEx };
+  | { readonly kind: 'failed'; readonly error: OpenAIResponsesResultEx['error'] }
+  | { readonly kind: 'incomplete'; readonly incompleteDetails: OpenAIResponsesResultEx['incomplete_details'] };
 
-interface TurnSummary {
-  readonly dispatchedSlots: DispatchedHostedToolSlot[];
-  readonly sawServerToolCall: boolean;
-  readonly sawClientToolCall: boolean;
-  readonly sawRejectedHostedCall: boolean;
-  readonly sawAnswerOutput: boolean;
-  readonly turnUsage: OpenAIResponsesUsage | undefined;
-  readonly terminalStatus: UpstreamTerminal;
+interface HostedToolCallPayload {
+  readonly v: 1;
+  readonly type: string;
+  readonly functionCall: OpenAIResponsesOutputFunctionCallEx;
+  readonly data?: unknown;
 }
 
-const createMergeState = (): MergeState => ({
-  sequenceNumber: 0,
-  outputIndex: 0,
-  accumulatedOutput: new Map(),
-  accumulatedUsage: undefined,
-  lastSeenModel: null,
-  synthesizedResponseId: `resp_shim_${crypto.randomUUID().replace(/-/g, '')}`,
-  upstreamResponseSnapshot: undefined,
-  firstTurnEchoedTools: undefined,
-  firstTurnEchoedToolChoice: undefined,
-  firstTurnEchoedMaxToolCalls: undefined,
-});
+const SERVER_TOOL_REPLAY_VERSION = 1;
+const HOSTED_TOOL_REGISTRATIONS: readonly HostedToolRegistration[] = [webSearchHostedTool, imageGenerationHostedTool];
 
-const materializeAccumulatedOutput = (state: MergeState): OpenAIResponsesOutputItemEx[] => {
-  const sorted = [...state.accumulatedOutput.keys()].sort((a, b) => a - b);
-  return sorted.map(k => state.accumulatedOutput.get(k)!);
+const isUnqualifiedSelector = (selector: unknown): selector is Record<string, unknown> & { type: string } =>
+  isJsonObject(selector) && typeof selector.type === 'string' && selector.namespace === undefined;
+
+const choiceSelectors = (choice: OpenAIResponsesToolChoice | null | undefined): readonly unknown[] =>
+  (typeof choice !== 'object' || choice === null ? [] : choice.type === 'allowed_tools' ? (Array.isArray(choice.tools) ? choice.tools : []) : [choice]);
+
+const mapToolChoiceSelectors = (choice: NonStringToolChoice, transform: (selector: unknown, inAllowedTools: boolean) => unknown): NonStringToolChoice => {
+  if (choice.type === 'allowed_tools' && Array.isArray(choice.tools)) {
+    const tools = choice.tools.map(selector => transform(selector, true) as AllowedToolSelector);
+    return tools.some((tool, index) => tool !== choice.tools[index]) ? { ...choice, tools } : choice;
+  }
+  return transform(choice, false) as NonStringToolChoice;
 };
 
-const rewriteHostedToolChoice = (
-  toolChoice: OpenAIResponsesToolChoice | null,
-  active: readonly ActiveHostedTool[],
-): OpenAIResponsesToolChoice | null => {
-  if (toolChoice == null || typeof toolChoice === 'string') return toolChoice;
-  if (toolChoice.type === 'allowed_tools' && Array.isArray(toolChoice.tools)) {
-    const tools = toolChoice.tools.map(selector => {
-      if (typeof selector !== 'object' || selector === null || typeof selector.type !== 'string' || selector.namespace !== undefined) {
-        return selector;
-      }
-      const type = selector.type;
-      const entry = active.find(candidate => candidate.hosted?.hostedTypes.includes(type));
-      return entry === undefined ? selector : { ...selector, type: 'function', name: entry.toolName };
-    });
-    return tools.some((tool, index) => tool !== toolChoice.tools[index]) ? { ...toolChoice, tools } : toolChoice;
-  }
-  for (const entry of active) {
-    if (entry.hosted === undefined) continue;
-    if (entry.hosted.hostedTypes.includes(toolChoice.type)) return { type: 'function', name: entry.toolName };
-  }
-  return toolChoice;
-};
-
-const hostedToolChoiceToRestore = (
-  choice: OpenAIResponsesToolChoice | null | undefined,
-  hosted: HostedToolDispatchSpec | undefined,
-  toolName: string,
-): Exclude<OpenAIResponsesToolChoice, string> | undefined => {
-  if (hosted === undefined || typeof choice !== 'object' || choice === null) return undefined;
-  if (hosted.hostedTypes.includes(choice.type)) return choice;
-  if (choice.type !== 'allowed_tools' || !Array.isArray(choice.tools)) return undefined;
-
-  const selectsHostedTool = choice.tools.some(selector => {
-    if (typeof selector?.type !== 'string' || selector.namespace !== undefined) return false;
-    if (hosted.hostedTypes.includes(selector.type)) return true;
-    return choice.mode === 'required' && selector.type === 'function' && selector.name === toolName;
+const mapPayloadToolLists = (
+  payload: CanonicalOpenAIResponsesPayload<TextValue>,
+  transform: (tools: OpenAIResponsesTool<TextValue>[], isTopLevel: boolean) => OpenAIResponsesTool<TextValue>[],
+): CanonicalOpenAIResponsesPayload<TextValue> => {
+  const tools = Array.isArray(payload.tools) ? transform(payload.tools, true) : undefined;
+  let inputChanged = false;
+  const input = payload.input.map(item => {
+    if (item.type !== 'additional_tools' && item.type !== 'tool_search_output') return item;
+    const next = transform(item.tools, false);
+    if (next === item.tools) return item;
+    inputChanged = true;
+    return { ...item, tools: next };
   });
-  return selectsHostedTool ? choice : undefined;
+  return tools === payload.tools && !inputChanged
+    ? payload
+    : { ...payload, ...(tools === undefined ? {} : { tools }), ...(inputChanged ? { input } : {}) };
 };
 
 // Native declarations and their output items share the hosted call budget.
@@ -288,24 +157,13 @@ const hostedToolChoiceToRestore = (
 // https://developers.openai.com/api/reference/python/resources/responses/methods/create
 const isNativeHostedToolOrCall = (item: { type?: unknown; execution?: unknown; environment?: unknown }): boolean => {
   switch (item.type) {
-  case 'file_search':
-  case 'file_search_call':
-  case 'web_search_call':
-  case 'image_generation':
-  case 'image_generation_call':
-  case 'code_interpreter':
-  case 'code_interpreter_call':
-  case 'mcp':
-  case 'mcp_call':
+  case 'file_search': case 'file_search_call': case 'web_search_call':
+  case 'image_generation': case 'image_generation_call':
+  case 'code_interpreter': case 'code_interpreter_call': case 'mcp': case 'mcp_call':
     return true;
-  case 'tool_search':
-  case 'tool_search_call':
-    return item.execution !== 'client';
-  case 'shell':
-  case 'shell_call':
-    return isJsonObject(item.environment) && item.environment.type !== 'local';
-  default:
-    return WEB_SEARCH_HOSTED_TYPE_NAMES.some(type => type === item.type);
+  case 'tool_search': case 'tool_search_call': return item.execution !== 'client';
+  case 'shell': case 'shell_call': return isJsonObject(item.environment) && item.environment.type !== 'local';
+  default: return WEB_SEARCH_HOSTED_TYPE_NAMES.some(type => type === item.type);
   }
 };
 
@@ -318,377 +176,130 @@ const reserveHostedCall = (state: HostedToolLoopState): boolean => {
 
 // Check the rewritten name since client declarations can displace a helper.
 // https://developers.openai.com/api/docs/guides/function-calling
-const allowsHostedCall = (choice: OpenAIResponsesToolChoice | null | undefined, name: string): boolean => {
-  if (choice == null || typeof choice === 'string') return choice !== 'none';
-  if (choice.type === 'function') return choice.name === name;
-  return choice.type === 'allowed_tools' && Array.isArray(choice.tools) && choice.tools.some(selector =>
-    selector?.type === 'function' && selector.name === name);
-};
+const allowsHostedCall = (choice: OpenAIResponsesToolChoice | null | undefined, name: string): boolean =>
+  (choice == null || typeof choice === 'string'
+    ? choice !== 'none'
+    : (choice.type === 'function' || choice.type === 'allowed_tools')
+      && choiceSelectors(choice).some(s => isJsonObject(s) && s.type === 'function' && s.name === name));
 
 // max_tool_calls counts built-in calls. Preserve the caller's client functions
 // and allowed subset when the last slot is spent, including input declarations.
 // https://developers.openai.com/api/reference/python/resources/responses/methods/create
-const afterHostedBudget = (
-  payload: CanonicalOpenAIResponsesPayload<TextValue>,
-  dispatchers: ReadonlyMap<string, HostedToolDispatcher>,
-): CanonicalOpenAIResponsesPayload<TextValue> => {
+const afterHostedBudget = (payload: CanonicalOpenAIResponsesPayload<TextValue>, dispatchers: ReadonlyMap<string, HostedToolDispatcher>): CanonicalOpenAIResponsesPayload<TextValue> => {
   const keep = (tool: { type?: unknown; name?: unknown; namespace?: unknown }): boolean =>
-    tool.type === 'function'
-      ? tool.namespace !== undefined || typeof tool.name !== 'string' || !dispatchers.has(tool.name)
-      : !isNativeHostedToolOrCall(tool);
-  const { max_tool_calls: _max, tool_choice: choice, ...rest } = payload;
-  const tools = payload.tools?.filter(keep);
-  const input = payload.input.map(item => {
-    if (item.type !== 'additional_tools' && item.type !== 'tool_search_output') return item;
-    const remaining = item.tools.filter(keep);
-    return remaining.length === item.tools.length ? item : { ...item, tools: remaining };
+    (tool.type === 'function' ? tool.namespace !== undefined || typeof tool.name !== 'string' || !dispatchers.has(tool.name) : !isNativeHostedToolOrCall(tool));
+  let hasClientTools = false;
+  const stripped = mapPayloadToolLists(payload, tools => {
+    const remaining = tools.filter(keep);
+    if (remaining.length > 0) hasClientTools = true;
+    return remaining.length === tools.length ? tools : remaining;
   });
-  const remaining = { ...rest, input, ...(tools === undefined ? {} : { tools }) };
+  const { max_tool_calls: _max, tool_choice: choice, ...rest } = stripped;
   if (typeof choice === 'object' && choice?.type === 'allowed_tools') {
     const allowed = choice.tools.filter(keep);
-    return { ...remaining, tool_choice: allowed.length === 0 ? 'none' : { ...choice, mode: 'auto', tools: allowed } };
+    return { ...rest, tool_choice: allowed.length === 0 ? 'none' : { ...choice, mode: 'auto', tools: allowed } };
   }
-  const hasClientTools = (tools?.length ?? 0) > 0 || input.some(item =>
-    (item.type === 'additional_tools' || item.type === 'tool_search_output') && item.tools.length > 0);
-  return { ...remaining, tool_choice: hasClientTools ? 'auto' : 'none' };
+  return { ...rest, tool_choice: hasClientTools ? 'auto' : 'none' };
 };
 
-const isForcedServerToolChoice = (
-  choice: OpenAIResponsesToolChoice | null | undefined,
-  dispatchers: ReadonlyMap<string, HostedToolDispatcher>,
-): boolean => {
+const isForcedServerToolChoice = (choice: OpenAIResponsesToolChoice | null | undefined, dispatchers: ReadonlyMap<string, HostedToolDispatcher>): boolean => {
   if (choice === 'required') return true;
   if (typeof choice !== 'object' || choice === null) return false;
   if (choice.type === 'function') return dispatchers.has(choice.name);
-  if (choice.type !== 'allowed_tools' || choice.mode !== 'required' || !Array.isArray(choice.tools)) return false;
-  return choice.tools.some(selector =>
-    selector?.type === 'function'
-    && selector.namespace === undefined
-    && typeof selector.name === 'string'
-    && dispatchers.has(selector.name));
+  return choice.type === 'allowed_tools' && choice.mode === 'required' && choiceSelectors(choice).some(s =>
+    isUnqualifiedSelector(s) && s.type === 'function' && typeof s.name === 'string' && dispatchers.has(s.name));
 };
 
-const restoreEchoedToolChoice = (
-  toolChoice: OpenAIResponsesToolChoice | null | undefined,
-  active: readonly ActiveHostedTool[],
-): OpenAIResponsesToolChoice | null | undefined => {
-  for (const entry of active) {
-    if (entry.originalToolChoice !== undefined) return entry.originalToolChoice;
-  }
-  return toolChoice;
-};
-
-const restoreEchoedTools = (
-  tools: readonly OpenAIResponsesTool[] | undefined,
-  active: readonly ActiveHostedTool[],
-): OpenAIResponsesTool[] | undefined => {
-  if (tools === undefined) return undefined;
-  return tools.map(tool => {
-    if (tool.type !== 'function' || ('namespace' in tool && tool.namespace !== undefined)) return tool;
-    for (const entry of active) {
-      if (entry.canonicalHostedTool !== undefined && tool.name === entry.toolName) {
-        return entry.canonicalHostedTool;
-      }
-    }
-    return tool;
-  });
-};
-
-const resolveServerToolName = (
+const allocateServerToolName = (
   baseName: string,
   tools: readonly OpenAIResponsesTool<TextValue>[],
-  input: readonly CanonicalOpenAIResponsesInputItem<TextValue>[] = [],
+  input: readonly CanonicalOpenAIResponsesInputItem<TextValue>[],
   choice?: OpenAIResponsesToolChoice | null,
-): string => {
-  const MAX_NAME_RESOLUTION_ATTEMPTS = 1000;
+): { readonly toolName: string; readonly clientOwnsBaseName: boolean } => {
   const taken = new Set<string>();
+  const unqualifiedClientNames = new Set<string>();
   const reserveTools = (inventory: readonly OpenAIResponsesTool<TextValue>[]): void => {
     for (const tool of inventory) {
-      if (tool.type === 'function' || tool.type === 'custom') taken.add(tool.name);
-      else if (tool.type === 'namespace' && Array.isArray(tool.tools)) {
+      if (tool.type === 'function' || tool.type === 'custom') {
+        taken.add(tool.name);
+        if (!('namespace' in tool) || tool.namespace === undefined) unqualifiedClientNames.add(tool.name);
+      } else if (tool.type === 'namespace' && Array.isArray(tool.tools)) {
         for (const child of tool.tools) {
-          if (typeof child === 'object' && child !== null && (child.type === 'function' || child.type === 'custom')) {
-            taken.add(child.name);
-          }
+          if (isJsonObject(child) && (child.type === 'function' || child.type === 'custom') && typeof child.name === 'string') taken.add(child.name);
         }
       }
     }
   };
   reserveTools(tools);
   for (const item of input) {
-    if (item.type === 'function_call' || item.type === 'custom_tool_call') taken.add(item.name);
-    else if ((item.type === 'tool_search_output' || item.type === 'additional_tools') && Array.isArray(item.tools)) {
+    if (item.type === 'function_call' || item.type === 'custom_tool_call') {
+      taken.add(item.name);
+      if (item.namespace === undefined) unqualifiedClientNames.add(item.name);
+    } else if ((item.type === 'tool_search_output' || item.type === 'additional_tools') && Array.isArray(item.tools)) {
       reserveTools(item.tools);
     }
   }
-  if (typeof choice === 'object' && choice !== null) {
-    const selectors = choice.type === 'allowed_tools'
-      ? (Array.isArray(choice.tools) ? choice.tools : [])
-      : [choice];
-    for (const selector of selectors) {
-      if (
-        typeof selector === 'object'
-        && selector !== null
-        && (selector.type === 'function' || selector.type === 'custom')
-        && typeof selector.name === 'string'
-      ) {
-        const selectsHelper = selector.type === 'function'
-          && selector.name === baseName
-          && (!('namespace' in selector) || selector.namespace === undefined);
-        if (!selectsHelper) taken.add(selector.name);
-      }
-    }
+  for (const selector of choiceSelectors(choice)) {
+    if (isJsonObject(selector) && (selector.type === 'function' || selector.type === 'custom') && typeof selector.name === 'string'
+      && !(selector.type === 'function' && selector.name === baseName && selector.namespace === undefined)) taken.add(selector.name);
   }
-  if (!taken.has(baseName)) return baseName;
-  for (let i = 2; i <= MAX_NAME_RESOLUTION_ATTEMPTS; i += 1) {
+  const clientOwnsBaseName = unqualifiedClientNames.has(baseName);
+  if (!taken.has(baseName)) return { toolName: baseName, clientOwnsBaseName };
+  for (let i = 2; i <= 1000; i += 1) {
     const candidate = `${baseName}_${i}`;
-    if (!taken.has(candidate)) return candidate;
+    if (!taken.has(candidate)) return { toolName: candidate, clientOwnsBaseName };
   }
-  throw new Error(`Unable to resolve a free server tool function name for ${baseName} within ${MAX_NAME_RESOLUTION_ATTEMPTS} attempts`);
-};
-
-const historicalClientCallableUsesName = (
-  name: string,
-  input: readonly CanonicalOpenAIResponsesInputItem<TextValue>[],
-): boolean => input.some(item => {
-  if (item.type === 'additional_tools' || item.type === 'tool_search_output') {
-    return Array.isArray(item.tools) && item.tools.some(tool =>
-      tool != null
-      && (tool.type === 'function' || tool.type === 'custom')
-      && tool.name === name
-      && (!('namespace' in tool) || tool.namespace === undefined));
-  }
-  return (item.type === 'function_call' || item.type === 'custom_tool_call')
-    && item.namespace === undefined
-    && item.name === name;
-});
-
-const rewriteToolsForHostedShim = (
-  tools: readonly OpenAIResponsesTool<TextValue>[],
-  hosted: HostedToolDispatchSpec,
-  toolName: string,
-): { readonly rewritten: OpenAIResponsesTool<TextValue>[]; readonly canonicalHostedTool: OpenAIResponsesHostedTool<TextValue> } => {
-  const rewritten: OpenAIResponsesTool<TextValue>[] = [];
-  let canonicalHostedTool: OpenAIResponsesHostedTool<TextValue> | undefined;
-  let replacementIndex = -1;
-  for (const raw of tools) {
-    const canonical = hosted.recognizeHostedTool(raw);
-    if (canonical === undefined) {
-      rewritten.push(raw);
-      continue;
-    }
-    if (replacementIndex === -1) {
-      replacementIndex = rewritten.length;
-      rewritten.push(raw);
-    }
-    canonicalHostedTool = canonical;
-  }
-  if (canonicalHostedTool === undefined) {
-    throw new Error('Hosted server-tool registration did not match any request tool');
-  }
-  rewritten[replacementIndex] = hosted.buildFunctionTool(canonicalHostedTool, toolName);
-  return { rewritten, canonicalHostedTool };
+  throw new Error(`Unable to resolve a free server tool function name for ${baseName} within 1000 attempts`);
 };
 
 const rewriteHostedDeclarations = (
   payload: CanonicalOpenAIResponsesPayload<TextValue>,
   hosted: HostedToolDispatchSpec,
   toolName: string,
-): {
-  readonly payload: CanonicalOpenAIResponsesPayload<TextValue>;
-  readonly canonicalTopLevelHostedTool: OpenAIResponsesHostedTool<TextValue> | undefined;
-} => {
+): { readonly payload: CanonicalOpenAIResponsesPayload<TextValue>; readonly canonicalTopLevelHostedTool: OpenAIResponsesHostedTool<TextValue> | undefined } => {
   let matchedAny = false;
   let canonicalTopLevelHostedTool: OpenAIResponsesHostedTool<TextValue> | undefined;
-  const rewrite = (
-    tools: OpenAIResponsesTool<TextValue>[],
-    onCanonical?: (canonical: OpenAIResponsesHostedTool<TextValue>) => void,
-  ): OpenAIResponsesTool<TextValue>[] => {
-    if (!tools.some(tool => hosted.recognizeHostedTool(tool) !== undefined)) return tools;
-    const result = rewriteToolsForHostedShim(tools, hosted, toolName);
+  const nextPayload = mapPayloadToolLists(payload, (tools, isTopLevel) => {
+    const rewritten: OpenAIResponsesTool<TextValue>[] = [];
+    let canonical: OpenAIResponsesHostedTool<TextValue> | undefined;
+    let replacementIndex = -1;
+    for (const raw of tools) {
+      const recognized = hosted.recognizeHostedTool(raw);
+      if (recognized === undefined) {
+        rewritten.push(raw);
+        continue;
+      }
+      if (replacementIndex === -1) {
+        replacementIndex = rewritten.length;
+        rewritten.push(raw);
+      }
+      canonical = recognized;
+    }
+    if (canonical === undefined) return tools;
     matchedAny = true;
-    onCanonical?.(result.canonicalHostedTool);
-    return result.rewritten;
-  };
-  const tools = Array.isArray(payload.tools)
-    ? rewrite(payload.tools, canonical => { canonicalTopLevelHostedTool = canonical; })
-    : undefined;
-  const input = payload.input.map(item => {
-    if (item.type !== 'additional_tools' && item.type !== 'tool_search_output') return item;
-    const rewritten = rewrite(item.tools);
-    return rewritten === item.tools ? item : { ...item, tools: rewritten };
+    if (isTopLevel) canonicalTopLevelHostedTool = canonical;
+    rewritten[replacementIndex] = hosted.buildFunctionTool(canonical, toolName);
+    return rewritten;
   });
-  if (!matchedAny) {
-    throw new Error('Hosted server-tool registration did not match any request tool');
-  }
-  return {
-    payload: { ...payload, ...(tools === undefined ? {} : { tools }), input },
-    canonicalTopLevelHostedTool,
-  };
+  if (!matchedAny) throw new Error('Hosted server-tool registration did not match any request tool');
+  return { payload: nextPayload, canonicalTopLevelHostedTool };
 };
 
 const parseServerToolArguments = (argumentsJson: string): Record<string, unknown> | null => {
   if (argumentsJson === '') return {};
-  let parsed: unknown;
   try {
-    parsed = parseJSONWithRawNumbers(jsonrepair(argumentsJson));
+    const parsed = parseJSONWithRawNumbers(jsonrepair(argumentsJson));
+    return isJsonObject(parsed) ? parsed : null;
   } catch {
     return null;
   }
-  if (!isJsonObject(parsed)) return null;
-  return parsed;
 };
 
-const syntheticPrologueResponse = (
-  state: MergeState,
-  id: string,
-  model: string,
-  active: readonly ActiveHostedTool[],
-  status: 'queued' | 'in_progress',
-): OpenAIResponsesResultEx => {
-  if (state.upstreamResponseSnapshot === undefined) {
-    throw new Error('Server-tool shim cannot synthesize an OpenAI Responses prologue envelope before an upstream response snapshot is captured.');
-  }
-  const snapshot = state.upstreamResponseSnapshot;
-  const restoredTools = restoreEchoedTools(state.firstTurnEchoedTools ?? snapshot.tools, active);
-  const restoredToolChoice = restoreEchoedToolChoice(snapshot.tool_choice, active);
-  return {
-    ...snapshot,
-    id,
-    object: 'response',
-    model,
-    output: [],
-    status,
-    error: null,
-    incomplete_details: null,
-    ...(restoredTools !== undefined ? { tools: restoredTools } : {}),
-    ...(restoredToolChoice !== undefined ? { tool_choice: restoredToolChoice } : {}),
-  };
-};
-
-const rewriteOutputIndex = (
-  event: OpenAIResponsesStreamEventEx,
-  openItems: Map<number, number>,
-  openItemIds: Map<number, string>,
-  merge: MergeState,
-): OpenAIResponsesStreamEventEx | null => {
-  const indexed = event as OpenAIResponsesStreamEventEx & { output_index?: unknown; item_id?: unknown };
-  const upstreamIndex = readSafeJsonInteger(indexed.output_index);
-  if (upstreamIndex === undefined) return null;
-  let downstreamIndex = openItems.get(upstreamIndex);
-  if (downstreamIndex === undefined) {
-    downstreamIndex = merge.outputIndex++;
-    openItems.set(upstreamIndex, downstreamIndex);
-  }
-  const downstreamItemId = openItemIds.get(upstreamIndex);
-  return {
-    ...event,
-    output_index: downstreamIndex,
-    ...(typeof indexed.item_id === 'string' && downstreamItemId !== undefined ? { item_id: downstreamItemId } : {}),
-  } as OpenAIResponsesStreamEventEx;
-};
-
-const captureUpstreamSnapshot = (
-  merge: MergeState,
-  response: OpenAIResponsesResultEx,
-  isFirstTurn: boolean,
-): void => {
-  merge.upstreamResponseSnapshot = response;
-  if (isFirstTurn) {
-    merge.firstTurnEchoedTools ??= response.tools;
-    merge.firstTurnEchoedToolChoice = response.tool_choice;
-    merge.firstTurnEchoedMaxToolCalls = response.max_tool_calls;
-  }
-};
-
-const captureTerminalEvent = (
-  event: OpenAIResponsesStreamEventEx,
-  merge: MergeState,
-  isFirstTurn: boolean,
-): { readonly status: UpstreamTerminal; readonly usage: OpenAIResponsesUsage | undefined } | null => {
-  if (event.type === 'response.completed') {
-    captureUpstreamSnapshot(merge, event.response, isFirstTurn);
-    return { status: { kind: 'completed' }, usage: event.response.usage ?? undefined };
-  }
-  if (event.type === 'response.failed') {
-    if (merge.lastSeenModel === null && typeof event.response.model === 'string' && event.response.model.length > 0) {
-      merge.lastSeenModel = event.response.model;
-    }
-    captureUpstreamSnapshot(merge, event.response, isFirstTurn);
-    return { status: { kind: 'failed', response: event.response }, usage: event.response.usage ?? undefined };
-  }
-  if (event.type === 'response.incomplete') {
-    if (merge.lastSeenModel === null && typeof event.response.model === 'string' && event.response.model.length > 0) {
-      merge.lastSeenModel = event.response.model;
-    }
-    captureUpstreamSnapshot(merge, event.response, isFirstTurn);
-    return { status: { kind: 'incomplete', response: event.response }, usage: event.response.usage ?? undefined };
-  }
-  return null;
-};
-
-const stampServerToolEvent = (
-  merge: MergeState,
-  outputIndex: number,
-  itemId: string,
-  event: HostedToolLifecycleEvent,
-): Result<OpenAIResponsesStreamEventEx, OperationStreamError> => ok({
-  ...event,
-  output_index: outputIndex,
-  item_id: itemId,
-  sequence_number: merge.sequenceNumber++,
-} as OpenAIResponsesStreamEventEx);
-
-const attachServerToolItemId = (item: HostedToolOutputItem, id: string): OpenAIResponsesOutputItemEx =>
-  ({ ...item, id } as OpenAIResponsesOutputItemEx);
-
-const serverToolStartFrames = (
-  merge: MergeState,
-  outputIndex: number,
-  slot: HostedToolResultSlot,
-): Result<OpenAIResponsesStreamEventEx, OperationStreamError>[] => [
-  ok({
-    type: 'response.output_item.added',
-    output_index: outputIndex,
-    item: attachServerToolItemId(slot.startItem, slot.id),
-    sequence_number: merge.sequenceNumber++,
-  } as OpenAIResponsesStreamEventEx),
-  ...slot.startEvents.map(event => stampServerToolEvent(merge, outputIndex, slot.id, event)),
-];
-
-const serverToolEndFrames = (
-  merge: MergeState,
-  outputIndex: number,
-  slot: HostedToolResultSlot,
-  result: HostedToolSlotResult,
-): Result<OpenAIResponsesStreamEventEx, OperationStreamError>[] => {
-  const doneItem = attachServerToolItemId(result.item, slot.id);
-  const frames: Result<OpenAIResponsesStreamEventEx, OperationStreamError>[] = [
-    ...result.endEvents.map(event => stampServerToolEvent(merge, outputIndex, slot.id, event)),
-    ok({
-      type: 'response.output_item.done',
-      output_index: outputIndex,
-      item: doneItem,
-      sequence_number: merge.sequenceNumber++,
-    } as OpenAIResponsesStreamEventEx),
-  ];
-  merge.accumulatedOutput.set(outputIndex, doneItem);
-  return frames;
-};
-
-const isCallBatchItem = (item: CanonicalOpenAIResponsesInputItem<TextValue>): boolean =>
-  item.type === 'function_call' || item.type === 'custom_tool_call';
-
-const isHostedToolCallPayload = (value: unknown): value is OpenAIResponsesHostedToolCallPayload =>
-  isJsonObject(value)
-  && value.v === SERVER_TOOL_REPLAY_VERSION
-  && typeof value.type === 'string'
-  && isJsonObject(value.functionCall)
-  && value.functionCall.type === 'function_call'
-  && typeof value.functionCall.call_id === 'string'
-  && typeof value.functionCall.name === 'string'
-  && typeof value.functionCall.arguments === 'string'
-  && typeof value.functionCall.status === 'string';
+const isHostedToolCallPayload = (value: unknown): value is HostedToolCallPayload =>
+  isJsonObject(value) && value.v === SERVER_TOOL_REPLAY_VERSION && typeof value.type === 'string'
+  && isJsonObject(value.functionCall) && value.functionCall.type === 'function_call'
+  && typeof value.functionCall.call_id === 'string' && typeof value.functionCall.name === 'string'
+  && typeof value.functionCall.arguments === 'string' && typeof value.functionCall.status === 'string';
 
 const expandServerToolHistory = async (
   items: readonly CanonicalOpenAIResponsesInputItem<TextValue>[],
@@ -708,25 +319,15 @@ const expandServerToolHistory = async (
     const turn = items.slice(start, end);
     start = end;
 
-    const decoded = await Promise.all(turn.flatMap(item =>
-      (item.type === 'reasoning' && typeof item.encrypted_content === 'string'
-        ? [codec.decode(item.encrypted_content)]
-        : [])));
-    const replays: OpenAIResponsesHostedToolCallPayload[] = [];
+    const replays: HostedToolCallPayload[] = [];
     const content: CanonicalOpenAIResponsesInputItem<TextValue>[] = [];
-    let decodedIndex = 0;
-    for (const item of turn) {
-      const value = item.type === 'reasoning' && typeof item.encrypted_content === 'string'
-        ? decoded[decodedIndex++]
-        : undefined;
-      if (value === undefined) {
-        content.push(item);
-        continue;
-      }
-      if (!isHostedToolCallPayload(value)) {
-        throw new TypeError('Invalid hosted-tool replay data');
-      }
-      replays.push(value);
+    for (const [item, value] of await Promise.all(turn.map(async item => [
+      item,
+      item.type === 'reasoning' && typeof item.encrypted_content === 'string' ? await codec.decode(item.encrypted_content) : undefined,
+    ] as const))) {
+      if (value === undefined) content.push(item);
+      else if (!isHostedToolCallPayload(value)) throw new TypeError('Invalid hosted-tool replay data');
+      else replays.push(value);
     }
 
     const feedback: CanonicalOpenAIResponsesInputItem<TextValue>[] = [];
@@ -734,39 +335,22 @@ const expandServerToolHistory = async (
     for (const item of content) {
       const candidate = replays[carrierIndex];
       const replay = candidate?.type === item.type ? candidate : undefined;
-      if (candidate !== undefined && replay !== undefined) carrierIndex += 1;
-      const toolReplay = replay === undefined ? undefined : { data: replay.data };
-      let ownedExpansion: { readonly toolName: string; readonly expansion: HostedToolHistoryExpansion } | undefined;
+      if (replay !== undefined) carrierIndex += 1;
+      let handled = false;
       for (const entry of active) {
-        const expansion = entry.expandHistoryItem?.(item, toolReplay);
-        if (expansion !== undefined) {
-          ownedExpansion = { toolName: entry.toolName, expansion };
-          break;
-        }
-      }
-      if (ownedExpansion !== undefined) {
-        const { toolName, expansion } = ownedExpansion;
-        let functionCall: OpenAIResponsesOutputFunctionCallEx;
-        if (expansion.callSource === 'replay') {
-          if (replay === undefined) throw new TypeError('Hosted-tool history expansion matched an absent replay');
-          functionCall = replay.functionCall;
-        } else {
-          functionCall = {
-            type: 'function_call',
-            call_id: expansion.synthesizedCall.callId,
-            name: toolName,
-            arguments: expansion.synthesizedCall.arguments,
-            status: 'completed',
-          };
-        }
+        const expansion = entry.expandHistoryItem?.(item, replay === undefined ? undefined : { data: replay.data });
+        if (expansion === undefined) continue;
+        if (expansion.callSource === 'replay' && replay === undefined) throw new TypeError('Hosted-tool history expansion matched an absent replay');
+        const functionCall: OpenAIResponsesOutputFunctionCallEx = expansion.callSource === 'replay'
+          ? replay!.functionCall
+          : { type: 'function_call', call_id: expansion.synthesizedCall.callId, name: entry.toolName, arguments: expansion.synthesizedCall.arguments, status: 'completed' };
         result.push(functionCall);
-        feedback.push(
-          { type: 'function_call_output', call_id: functionCall.call_id, output: expansion.output },
-          ...(expansion.feedback ?? []),
-        );
-        continue;
+        feedback.push({ type: 'function_call_output', call_id: functionCall.call_id, output: expansion.output }, ...(expansion.feedback ?? []));
+        handled = true;
+        break;
       }
-      if (!isCallBatchItem(item)) {
+      if (handled) continue;
+      if (item.type !== 'function_call' && item.type !== 'custom_tool_call') {
         result.push(...feedback);
         feedback.length = 0;
       }
@@ -777,525 +361,15 @@ const expandServerToolHistory = async (
   return result;
 };
 
-const deferHostedCallBatch = async function* (
-  reader: StreamReader<OpenAIResponsesStreamEventEx, OperationStreamError>,
-  dispatchers: ReadonlyMap<string, HostedToolDispatcher>,
-): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> {
-  let deferring = false;
-  const deferredIndexes = new Set<number>();
-  const pending = new Map<number, Result<OpenAIResponsesStreamEventEx, OperationStreamError>[]>();
-
-  try {
-    for await (const item of reader) {
-      if (!item.ok) {
-        for (const batch of pending.values()) yield* batch;
-        pending.clear();
-        yield item;
-        return;
-      }
-      const event = item.value;
-      if (isOpenAIResponsesTerminalEvent(event) || event.type === 'error') {
-        for (const batch of pending.values()) yield* batch;
-        pending.clear();
-        yield item;
-        continue;
-      }
-      if (event.type === 'response.output_item.added') {
-        if (event.item.type === 'function_call' && event.item.namespace === undefined && dispatchers.has(event.item.name)) {
-          deferring = true;
-        }
-        if (deferring && (event.item.type === 'function_call' || event.item.type === 'custom_tool_call')) {
-          const outputIndex = readSafeJsonInteger(event.output_index);
-          if (outputIndex !== undefined) deferredIndexes.add(outputIndex);
-        }
-      }
-      const eventOutputIndex = 'output_index' in event ? readSafeJsonInteger(event.output_index) : undefined;
-      if (eventOutputIndex !== undefined && deferredIndexes.has(eventOutputIndex)) {
-        const batch = pending.get(eventOutputIndex) ?? [];
-        batch.push(item);
-        pending.set(eventOutputIndex, batch);
-      } else {
-        yield item;
-      }
-    }
-  } catch (error) {
-    for (const batch of pending.values()) yield* batch;
-    throw error;
-  }
-  for (const batch of pending.values()) yield* batch;
+const errorEventFromOperationError = (error: Exclude<OperationError<OpenAIResponsesErrorBodyEx>, { readonly kind: 'aborted' }>): UnstampedErrorEvent => {
+  if (error.kind === 'transport') throw error.error;
+  if (error.kind === 'protocol') return { ...error.error, type: 'error' };
+  if (error.body.kind === 'json' && isJsonObject(error.body.value)) return { ...error.body.value, type: 'error' } as UnstampedErrorEvent;
+  const message = error.body.kind === 'bytes' && error.body.bytes.byteLength > 0
+    ? formatBufferedBodySnippet(error.body)
+    : error.body.kind === 'json' ? JSON.stringify(error.body.value) : bufferedBodyText(error.body) || `Upstream returned HTTP ${error.head.status}`;
+  return { type: 'error', code: 'server_error', message, param: null };
 };
-
-const consumeTurnStreaming = async function* (args: {
-  readonly reader: StreamReader<OpenAIResponsesStreamEventEx, OperationStreamError>;
-  readonly merge: MergeState;
-  readonly isFirstTurn: boolean;
-  readonly dispatchers: ReadonlyMap<string, HostedToolDispatcher>;
-  readonly loopState: HostedToolLoopState;
-  readonly active: readonly ActiveHostedTool[];
-  readonly currentInput: readonly CanonicalOpenAIResponsesInputItem<TextValue>[];
-  readonly toolChoice: OpenAIResponsesToolChoice | null | undefined;
-  readonly producerCtx: HostedToolProducerContext;
-}): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>, TurnSummary> {
-  const { reader, merge, isFirstTurn, dispatchers, loopState, active, currentInput, producerCtx } = args;
-  const dispatchedSlots: DispatchedHostedToolSlot[] = [];
-  let sawServerToolCall = false;
-  let sawClientToolCall = false;
-  let sawRejectedHostedCall = false;
-  let sawAnswerOutput = false;
-  let turnUsage: OpenAIResponsesUsage | undefined;
-  let terminalStatus: UpstreamTerminal | undefined;
-  let errorEvent: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> | undefined;
-
-  const openItems = new Map<number, number>();
-  const openItemIds = new Map<number, string>();
-  const interceptedByUpstreamIndex = new Map<number, {
-    readonly addedItem: OpenAIResponsesOutputFunctionCallEx;
-    readonly bufferedEvents: OpenAIResponsesStreamEventEx[];
-  }>();
-
-  // Fail-hard contract: never synthesize a fallback model when upstream omits it.
-  const ensureModel = (): string => {
-    if (merge.lastSeenModel === null) {
-      throw new Error('Server-tool shim cannot synthesize an OpenAI Responses envelope because upstream `response.created` did not report a `model` field.');
-    }
-    return merge.lastSeenModel;
-  };
-
-  const stamp = (event: OpenAIResponsesStreamEventEx): Result<OpenAIResponsesStreamEventEx, OperationStreamError> =>
-    ok({
-      ...event,
-      sequence_number: merge.sequenceNumber++,
-    } as OpenAIResponsesStreamEventEx);
-
-  for await (const item of deferHostedCallBatch(reader, dispatchers)) {
-    if (!item.ok) {
-      return {
-        dispatchedSlots,
-        sawServerToolCall,
-        sawClientToolCall,
-        sawRejectedHostedCall,
-        sawAnswerOutput,
-        turnUsage,
-        terminalStatus: { kind: 'stream-error', error: item.error },
-      };
-    }
-
-    const event = item.value;
-
-    if (event.type === 'response.queued' || event.type === 'response.created') {
-      const reportedModel = event.response.model;
-      if (typeof reportedModel === 'string' && reportedModel.length > 0) merge.lastSeenModel = reportedModel;
-      captureUpstreamSnapshot(merge, event.response, isFirstTurn);
-      ensureModel();
-      if (isFirstTurn) {
-        const status = event.type === 'response.queued' ? 'queued' : 'in_progress';
-        yield stamp({
-          type: event.type,
-          response: syntheticPrologueResponse(merge, merge.synthesizedResponseId, ensureModel(), active, status),
-        } as OpenAIResponsesStreamEventEx);
-      }
-      continue;
-    }
-
-    if (event.type === 'response.in_progress') {
-      if (isFirstTurn) {
-        yield stamp({
-          type: 'response.in_progress',
-          response: syntheticPrologueResponse(merge, merge.synthesizedResponseId, ensureModel(), active, 'in_progress'),
-        });
-      }
-      continue;
-    }
-
-    if (event.type === 'error') {
-      errorEvent = event;
-      yield stamp(event);
-      continue;
-    }
-
-    const terminal = captureTerminalEvent(event, merge, isFirstTurn);
-    if (terminal !== null) {
-      terminalStatus = terminal.status;
-      turnUsage = terminal.usage;
-      continue;
-    }
-
-    if (event.type === 'response.output_item.added') {
-      const upstreamIndex = requireNonNegativeSafeJsonInteger(event.output_index, 'OpenAI Responses output_index');
-      const addedItem = event.item;
-      if (isNativeHostedToolOrCall(addedItem)) reserveHostedCall(loopState);
-      if (addedItem.type === 'function_call' && dispatchers.has(addedItem.name)) {
-        interceptedByUpstreamIndex.set(upstreamIndex, {
-          addedItem,
-          bufferedEvents: [],
-        });
-        continue;
-      }
-
-      if (addedItem.type === 'function_call' || addedItem.type === 'custom_tool_call') sawClientToolCall = true;
-      if (addedItem.type !== 'reasoning') sawAnswerOutput = true;
-
-      const downstreamIndex = merge.outputIndex++;
-      openItems.set(upstreamIndex, downstreamIndex);
-      const wireItemId = (addedItem as { id?: unknown }).id;
-      const itemId = typeof wireItemId === 'string' && wireItemId.length > 0
-        ? wireItemId
-        : addedItem.type === 'message'
-          ? createRandomOpenAIResponsesItemId('message')
-          : undefined;
-      if (itemId !== undefined) openItemIds.set(upstreamIndex, itemId);
-      yield stamp({
-        type: 'response.output_item.added',
-        output_index: downstreamIndex,
-        item: itemId !== undefined && wireItemId !== itemId
-          ? ({ ...addedItem, id: itemId } as OpenAIResponsesOutputItemEx)
-          : addedItem,
-      });
-      continue;
-    }
-
-    if (event.type === 'response.output_item.done') {
-      const upstreamIndex = requireNonNegativeSafeJsonInteger(event.output_index, 'OpenAI Responses output_index');
-      const intercepted = interceptedByUpstreamIndex.get(upstreamIndex);
-      if (intercepted !== undefined) {
-        if (
-          event.item.type !== 'function_call'
-          || event.item.name !== intercepted.addedItem.name
-          || event.item.call_id !== intercepted.addedItem.call_id
-          || event.item.id !== intercepted.addedItem.id
-        ) {
-          throw new Error('Upstream changed a server-tool function identity before closing its call.');
-        }
-        interceptedByUpstreamIndex.delete(upstreamIndex);
-        const finalDispatcher = event.item.namespace === undefined ? dispatchers.get(event.item.name) : undefined;
-        if (finalDispatcher === undefined) {
-          const downstreamIndex = merge.outputIndex++;
-          const itemId = intercepted.addedItem.id ?? event.item.id;
-          const doneItem = itemId === undefined ? event.item : { ...event.item, id: itemId };
-          openItems.set(upstreamIndex, downstreamIndex);
-          if (itemId !== undefined) openItemIds.set(upstreamIndex, itemId);
-          sawClientToolCall = true;
-          sawAnswerOutput = true;
-          yield stamp({
-            type: 'response.output_item.added',
-            output_index: downstreamIndex,
-            item: { ...doneItem, arguments: '', status: 'in_progress' },
-          });
-          for (const buffered of intercepted.bufferedEvents) {
-            const rewritten = rewriteOutputIndex(buffered, openItems, openItemIds, merge);
-            if (rewritten !== null) yield stamp(rewritten);
-          }
-          yield stamp({ type: 'response.output_item.done', output_index: downstreamIndex, item: doneItem });
-          merge.accumulatedOutput.set(downstreamIndex, doneItem);
-          continue;
-        }
-        // Several calls may arrive in one batch. Reserve before dispatch so a
-        // rejected call neither starts work nor consumes a stream output index.
-        if (!allowsHostedCall(args.toolChoice, event.item.name) || !reserveHostedCall(loopState)) {
-          sawRejectedHostedCall = true;
-          continue;
-        }
-        const call: InterceptedFunctionCall = {
-          functionCall: event.item,
-          parsedArguments: parseServerToolArguments(event.item.arguments),
-        };
-        const slots = finalDispatcher({ intercepted: call, loopState, currentInput, producerCtx });
-        sawServerToolCall = true;
-        for (const slot of slots) {
-          const carrierIndex = merge.outputIndex++;
-          const outputIndex = merge.outputIndex++;
-          const carrierId = createRandomOpenAIResponsesItemId('reasoning');
-          dispatchedSlots.push({ intercepted: call, slot, outputIndex, carrierIndex, carrierId });
-          yield stamp({
-            type: 'response.output_item.added',
-            output_index: carrierIndex,
-            item: { type: 'reasoning', id: carrierId, summary: [] },
-          });
-          yield* serverToolStartFrames(merge, outputIndex, slot);
-        }
-        continue;
-      }
-
-      const downstreamIndex = openItems.get(upstreamIndex);
-      if (downstreamIndex === undefined) continue;
-      const itemId = openItemIds.get(upstreamIndex);
-      const upstreamDoneItemId = (event.item as { id?: unknown }).id;
-      const doneItem: OpenAIResponsesOutputItemEx = itemId !== undefined && upstreamDoneItemId !== itemId
-        ? ({ ...event.item, id: itemId } as OpenAIResponsesOutputItemEx)
-        : event.item;
-      yield stamp({ type: 'response.output_item.done', output_index: downstreamIndex, item: doneItem });
-      merge.accumulatedOutput.set(downstreamIndex, doneItem);
-      continue;
-    }
-
-    if (event.type === 'response.function_call_arguments.delta' || event.type === 'response.function_call_arguments.done') {
-      const upstreamIndex = readSafeJsonInteger(event.output_index);
-      const intercepted = upstreamIndex === undefined ? undefined : interceptedByUpstreamIndex.get(upstreamIndex);
-      if (intercepted !== undefined) {
-        intercepted.bufferedEvents.push(event);
-        continue;
-      }
-      const rewritten = rewriteOutputIndex(event, openItems, openItemIds, merge);
-      if (rewritten !== null) yield stamp(rewritten);
-      continue;
-    }
-
-    const maybeIndexedForIntercepted = event as OpenAIResponsesStreamEventEx & { output_index?: unknown };
-    const maybeInterceptedIndex = readSafeJsonInteger(maybeIndexedForIntercepted.output_index);
-    const pending = maybeInterceptedIndex !== undefined
-      ? interceptedByUpstreamIndex.get(maybeInterceptedIndex)
-      : undefined;
-    if (pending !== undefined) {
-      pending.bufferedEvents.push(event);
-      continue;
-    }
-
-    // https://github.com/openai/openai-node/blob/d77cf24d9f3885739c6cba76bc009abf0ab97428/src/lib/responses/ResponseAccumulator.ts#L382-L386
-    if ((event.type as string) === 'ping' || (event.type as string) === 'keepalive') continue;
-
-    const rewriteResult = rewriteOutputIndex(event, openItems, openItemIds, merge);
-    if (rewriteResult !== null) {
-      const maybeItemEvent = rewriteResult as OpenAIResponsesStreamEventEx & { output_index?: number; item?: unknown };
-      if (
-        maybeItemEvent.item !== undefined
-        && typeof maybeItemEvent.output_index === 'number'
-        && (rewriteResult.type.endsWith('.added') || rewriteResult.type.endsWith('.done'))
-      ) {
-        merge.accumulatedOutput.set(maybeItemEvent.output_index, maybeItemEvent.item as OpenAIResponsesOutputItemEx);
-      }
-      yield stamp(rewriteResult);
-      continue;
-    }
-
-    yield stamp(event);
-  }
-
-  if (producerCtx.producer.signal.aborted && terminalStatus === undefined) {
-    return {
-      dispatchedSlots,
-      sawServerToolCall,
-      sawClientToolCall,
-      sawRejectedHostedCall,
-      sawAnswerOutput,
-      turnUsage,
-      terminalStatus: { kind: 'stream-error', error: abortedFailure(producerCtx.producer.signal.reason) },
-    };
-  }
-
-  if (terminalStatus === undefined) {
-    if (errorEvent !== undefined) {
-      terminalStatus = { kind: 'error', event: errorEvent };
-    } else if (merge.lastSeenModel === null) {
-      terminalStatus = {
-        kind: 'bare-error-pre-shell',
-        error: { message: 'Upstream stream ended without a terminal event (no response.created observed)', code: 'server_error' },
-      };
-    } else {
-      terminalStatus = {
-        kind: 'failed',
-        response: {
-          id: merge.synthesizedResponseId,
-          object: 'response',
-          model: ensureModel(),
-          output: [],
-          status: 'failed',
-          error: { message: 'Upstream stream ended without a terminal event.', code: 'server_error' },
-          incomplete_details: null,
-        },
-      };
-    }
-  }
-
-  if (interceptedByUpstreamIndex.size > 0) {
-    const unmatched = [...interceptedByUpstreamIndex.keys()];
-    const priorKind = terminalStatus.kind;
-    const priorLabel = priorKind === 'error'
-      ? 'an error event'
-      : priorKind === 'bare-error-pre-shell'
-        ? 'a pre-shell bare error'
-        : `response.${priorKind}`;
-    terminalStatus = {
-      kind: 'failed',
-      response: {
-        id: merge.synthesizedResponseId,
-        object: 'response',
-        model: ensureModel(),
-        output: [],
-        status: 'failed',
-        error: {
-          message: `Upstream emitted ${priorLabel} without closing shim call items at upstream output_index ${unmatched.join(', ')}.`,
-          code: 'server_error',
-        },
-        incomplete_details: null,
-      },
-    };
-  }
-
-  return {
-    dispatchedSlots,
-    sawServerToolCall,
-    sawClientToolCall,
-    sawRejectedHostedCall,
-    sawAnswerOutput,
-    turnUsage,
-    terminalStatus,
-  };
-};
-
-const errorEventFromOperationError = (
-  error: Exclude<OperationError<OpenAIResponsesErrorBodyEx>, { readonly kind: 'aborted' }>,
-): Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> => {
-  if (error.kind === 'transport') {
-    throw error.error;
-  }
-  if (error.kind === 'protocol') {
-    return { ...error.error, type: 'error' } as Extract<OpenAIResponsesStreamEventEx, { type: 'error' }>;
-  }
-  if (error.body.kind === 'json') {
-    if (isJsonObject(error.body.value)) {
-      return { ...error.body.value, type: 'error' } as Extract<OpenAIResponsesStreamEventEx, { type: 'error' }>;
-    }
-    return {
-      type: 'error',
-      code: 'server_error',
-      message: JSON.stringify(error.body.value),
-      param: null,
-    };
-  }
-  if (error.body.kind === 'text' && error.body.text.length > 0) {
-    return {
-      type: 'error',
-      code: 'server_error',
-      message: error.body.text,
-      param: null,
-    };
-  }
-  if (error.body.kind === 'bytes' && error.body.bytes.byteLength > 0) {
-    return {
-      type: 'error',
-      code: 'server_error',
-      message: formatBufferedBodySnippet(error.body),
-      param: null,
-    };
-  }
-  return {
-    type: 'error',
-    code: 'server_error',
-    message: `Upstream returned HTTP ${error.head.status}`,
-    param: null,
-  };
-};
-
-const responseErrorFromEvent = (
-  event: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }>,
-): OpenAIResponsesErrorEx | null => {
-  const { type: _type, sequence_number: _sequenceNumber, ...fields } = event;
-  const payload = ('error' in fields && isJsonObject(fields.error)
-    ? fields.error
-    : fields) as OpenAIResponsesErrorPayload;
-  return typeof payload.code === 'string' ? { ...payload, code: payload.code, message: payload.message } : null;
-};
-
-type SynthesizedTerminal =
-  | { readonly kind: 'completed' }
-  | { readonly kind: 'failed'; readonly error: OpenAIResponsesResultEx['error'] }
-  | { readonly kind: 'incomplete'; readonly incompleteDetails: OpenAIResponsesResultEx['incomplete_details'] };
-
-const SYNTHESIZED_TERMINAL_FRAME: Record<
-  SynthesizedTerminal['kind'],
-  { readonly type: 'response.completed' | 'response.failed' | 'response.incomplete'; readonly status: OpenAIResponsesResultEx['status'] }
-> = {
-  completed: { type: 'response.completed', status: 'completed' },
-  failed: { type: 'response.failed', status: 'failed' },
-  incomplete: { type: 'response.incomplete', status: 'incomplete' },
-};
-
-const synthesizeTerminalEnvelope = (
-  state: MergeState,
-  kind: SynthesizedTerminal,
-  active: readonly ActiveHostedTool[],
-): Result<OpenAIResponsesStreamEventEx, OperationStreamError> => {
-  if (state.lastSeenModel === null) {
-    throw new Error('Server-tool shim cannot synthesize an OpenAI Responses terminal envelope before upstream `response.created` reports a model.');
-  }
-  if (state.upstreamResponseSnapshot === undefined) {
-    throw new Error('Server-tool shim cannot synthesize an OpenAI Responses terminal envelope before upstream `response.created` is captured.');
-  }
-  const output = materializeAccumulatedOutput(state);
-  const usage = state.accumulatedUsage;
-  const frame = SYNTHESIZED_TERMINAL_FRAME[kind.kind];
-  const snapshot = state.upstreamResponseSnapshot;
-  const restoredTools = restoreEchoedTools(state.firstTurnEchoedTools ?? snapshot.tools, active);
-  const restoredToolChoice = restoreEchoedToolChoice(state.firstTurnEchoedToolChoice, active);
-  const restoredMaxToolCalls = state.firstTurnEchoedMaxToolCalls;
-  const { tool_choice: _ignoredToolChoice, max_tool_calls: _ignoredMaxToolCalls, ...baseSnapshot } = snapshot;
-  return ok({
-    type: frame.type,
-    sequence_number: state.sequenceNumber++,
-    response: {
-      ...baseSnapshot,
-      id: state.synthesizedResponseId,
-      object: 'response',
-      model: state.lastSeenModel,
-      status: frame.status,
-      output,
-      ...(restoredTools !== undefined ? { tools: restoredTools } : {}),
-      ...(restoredToolChoice !== undefined ? { tool_choice: restoredToolChoice } : {}),
-      ...(restoredMaxToolCalls !== undefined ? { max_tool_calls: restoredMaxToolCalls } : {}),
-      ...(usage !== undefined ? { usage } : {}),
-      ...(kind.kind === 'failed' ? { error: kind.error } : {}),
-      ...(kind.kind === 'incomplete' ? { incomplete_details: kind.incompleteDetails } : {}),
-    },
-  } as OpenAIResponsesStreamEventEx);
-};
-
-async function* materializeServerToolItems(
-  dispatchedSlots: readonly DispatchedHostedToolSlot[],
-  merge: MergeState,
-  codec: SidecarCodec,
-): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>, boolean> {
-  for (const { intercepted, slot, outputIndex, carrierIndex, carrierId } of dispatchedSlots) {
-    const lifecycle = slot.run();
-    let step = await lifecycle.next();
-    while (!step.done) {
-      yield stampServerToolEvent(merge, outputIndex, slot.id, step.value);
-      step = await lifecycle.next();
-    }
-    if ('aborted' in step.value) {
-      const abortedErr: OperationStreamError = step.value.reason === undefined
-        ? { kind: 'aborted' }
-        : { kind: 'aborted', reason: step.value.reason };
-      yield err(abortedErr);
-      return true;
-    }
-    const slotResult = step.value;
-    const replayItem: OpenAIResponsesOutputItemEx = {
-      type: 'reasoning',
-      id: carrierId,
-      summary: [],
-      encrypted_content: await codec.encode({
-        v: SERVER_TOOL_REPLAY_VERSION,
-        type: slotResult.item.type,
-        functionCall: intercepted.functionCall,
-        ...(slotResult.replayData === undefined ? {} : { data: slotResult.replayData }),
-      }),
-    };
-    merge.accumulatedOutput.set(carrierIndex, replayItem);
-    yield ok({
-      type: 'response.output_item.done',
-      output_index: carrierIndex,
-      item: replayItem,
-      sequence_number: merge.sequenceNumber++,
-    });
-    yield* serverToolEndFrames(merge, outputIndex, slot, slotResult);
-  }
-  return false;
-}
-
-const HOSTED_TOOL_REGISTRATIONS: readonly HostedToolRegistration[] = [
-  webSearchHostedTool,
-  imageGenerationHostedTool,
-];
 
 export const prepareOpenAIResponsesHostedToolsRequest = async (
   payload: CanonicalOpenAIResponsesPayload<TextValue>,
@@ -1308,6 +382,7 @@ export const prepareOpenAIResponsesHostedToolsRequest = async (
   | {
     readonly kind: 'active';
     readonly active: readonly ActiveHostedTool[];
+    readonly restoredToolChoice: NonStringToolChoice | undefined;
     readonly canonicalInput: readonly CanonicalOpenAIResponsesInputItem<TextValue>[];
     readonly replayCodec: SidecarCodec;
     readonly payload: CanonicalOpenAIResponsesPayload<TextValue>;
@@ -1320,252 +395,402 @@ export const prepareOpenAIResponsesHostedToolsRequest = async (
   // Validate the original request before any hosted rewrite changes the
   // tool-array indexes used in error paths.
   for (const prepareTool of HOSTED_TOOL_REGISTRATIONS) {
-    const prepared = await prepareTool({
-      payload: workingPayload,
-      model,
-      scope,
-      targetApi,
-    });
+    const prepared = await prepareTool({ payload: workingPayload, model, scope, targetApi });
     if (prepared.type === 'inactive') continue;
     if (prepared.type === 'invalid-request') {
-      return {
-        kind: 'error',
-        error: openaiResponsesInputError({
-          message: prepared.message,
-          param: prepared.param,
-          code: prepared.code === undefined ? 'invalid_request_error' : prepared.code,
-          ...(prepared.errorType !== undefined ? { errorType: prepared.errorType } : {}),
-        }),
-      };
+      const { message, param, code = 'invalid_request_error', errorType } = prepared;
+      return { kind: 'error', error: openaiResponsesInputError({ message, param, code, ...(errorType !== undefined ? { errorType } : {}) }) };
     }
     if (prepared.payload !== undefined) workingPayload = prepared.payload;
     preparedTools.push(prepared);
   }
 
   if (preparedTools.length === 0) return { kind: 'inactive' };
+  let restoredToolChoice: NonStringToolChoice | undefined;
   for (const prepared of preparedTools) {
     const currentTools = Array.isArray(workingPayload.tools) ? workingPayload.tools : [];
-    const toolName = resolveServerToolName(
-      prepared.baseToolName,
-      currentTools,
-      workingPayload.input,
-      workingPayload.tool_choice,
-    );
+    const { toolName, clientOwnsBaseName } = allocateServerToolName(prepared.baseToolName, currentTools, workingPayload.input, workingPayload.tool_choice);
     const { hosted } = prepared;
-    const choice = workingPayload.tool_choice;
-    let helperFunctionChoice:
-      | { readonly original: Exclude<OpenAIResponsesToolChoice, string>; readonly rewritten: Exclude<OpenAIResponsesToolChoice, string> }
-      | undefined;
-
-    if (hosted !== undefined && toolName !== prepared.baseToolName && typeof choice === 'object' && choice !== null) {
-      const clientOwnsName = currentTools.some(tool =>
-        (tool.type === 'function' || tool.type === 'custom')
-        && tool.name === prepared.baseToolName
-        && (!('namespace' in tool) || tool.namespace === undefined))
-        || historicalClientCallableUsesName(prepared.baseToolName, workingPayload.input);
-      if (!clientOwnsName) {
-        const rebaseSelector = <T>(selector: T): T => {
-          if (
-            typeof selector !== 'object'
-            || selector === null
-            || !('type' in selector)
-            || selector.type !== 'function'
-            || !('name' in selector)
-            || selector.name !== prepared.baseToolName
-            || ('namespace' in selector && selector.namespace !== undefined)
-          ) {
-            return selector;
-          }
-          return { ...selector, name: toolName };
-        };
-        let rewritten = choice;
-        if (choice.type === 'allowed_tools' && Array.isArray(choice.tools)) {
-          const tools = choice.tools.map(rebaseSelector);
-          if (tools.some((tool, index) => tool !== choice.tools[index])) rewritten = { ...choice, tools };
-        } else {
-          rewritten = rebaseSelector(choice);
-        }
-        if (rewritten !== choice) helperFunctionChoice = { original: choice, rewritten };
-      }
-    }
-
     let canonicalHostedTool: OpenAIResponsesHostedTool | undefined;
     if (hosted !== undefined) {
       const rewrite = rewriteHostedDeclarations(workingPayload, hosted, toolName);
       canonicalHostedTool = await unspillAllLazyText(rewrite.canonicalTopLevelHostedTool, scope.services.fileStore);
       workingPayload = rewrite.payload;
     }
-    const originalToolChoice = helperFunctionChoice?.original ?? hostedToolChoiceToRestore(choice, hosted, toolName);
-    if (helperFunctionChoice !== undefined) {
-      workingPayload = { ...workingPayload, tool_choice: helperFunctionChoice.rewritten };
+
+    const choice = workingPayload.tool_choice;
+    if (hosted !== undefined && typeof choice === 'object' && choice !== null) {
+      const rebased = toolName !== prepared.baseToolName && !clientOwnsBaseName
+        ? mapToolChoiceSelectors(choice, selector =>
+            (isUnqualifiedSelector(selector) && selector.type === 'function' && selector.name === prepared.baseToolName
+              ? { ...selector, name: toolName }
+              : selector))
+        : choice;
+      const selectsHosted = rebased !== choice || hosted.hostedTypes.includes(choice.type)
+        || (choice.type === 'allowed_tools' && choiceSelectors(choice).some(s =>
+          isUnqualifiedSelector(s) && (hosted.hostedTypes.includes(s.type) || (choice.mode === 'required' && s.type === 'function' && s.name === toolName))));
+      if (selectsHosted) restoredToolChoice ??= choice;
+      if (rebased !== choice) workingPayload = { ...workingPayload, tool_choice: rebased };
     }
-    active.push({ ...prepared, toolName, canonicalHostedTool, originalToolChoice });
+    active.push({ ...prepared, toolName, canonicalHostedTool });
   }
 
-  if (workingPayload.tool_choice !== undefined) {
-    const rewrittenToolChoice = rewriteHostedToolChoice(workingPayload.tool_choice, active);
-    if (rewrittenToolChoice !== workingPayload.tool_choice) {
-      workingPayload = { ...workingPayload, tool_choice: rewrittenToolChoice };
-    }
+  const finalChoice = workingPayload.tool_choice;
+  if (typeof finalChoice === 'object' && finalChoice !== null) {
+    const rewrittenChoice = mapToolChoiceSelectors(finalChoice, (selector, inAllowedTools) => {
+      if (inAllowedTools && !isUnqualifiedSelector(selector)) return selector;
+      const selectorType = isJsonObject(selector) ? selector.type : undefined;
+      const entry = typeof selectorType === 'string' ? active.find(candidate => candidate.hosted?.hostedTypes.includes(selectorType)) : undefined;
+      if (entry === undefined) return selector;
+      return inAllowedTools && isJsonObject(selector) ? { ...selector, type: 'function', name: entry.toolName } : { type: 'function', name: entry.toolName };
+    });
+    if (rewrittenChoice !== finalChoice) workingPayload = { ...workingPayload, tool_choice: rewrittenChoice };
   }
 
   const canonicalInput = workingPayload.input;
   const replayCodec = sidecarCodecFactoryFor(scope.services.auth).codecFor(SidecarDomain.OpenAIResponsesHostedToolCall);
   const expandedInput = await expandServerToolHistory(canonicalInput, active, replayCodec);
-  return {
-    kind: 'active',
-    active,
-    canonicalInput,
-    replayCodec,
-    payload: { ...workingPayload, input: expandedInput },
-  };
+  return { kind: 'active', active, restoredToolChoice, canonicalInput, replayCodec, payload: { ...workingPayload, input: expandedInput } };
 };
 
 export const runOpenAIResponsesHostedToolsStage = defineStep({
   name: 'gateway:openai-responses:run-hosted-tools',
   services: service<GatewayServices>(),
   request: {
-    needs: {
-      model: required<UpstreamModel>(),
-      payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
-      action: required<OpenAIResponsesAction>(),
-    },
-    provides: {
-      payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(),
-    },
+    needs: { model: required<UpstreamModel>(), payload: required<CanonicalOpenAIResponsesPayload<TextValue>>(), action: required<OpenAIResponsesAction>() },
+    provides: { payload: required<CanonicalOpenAIResponsesPayload<TextValue>>() },
   },
-  response: {
-    needs: { response: required<ProtocolOperationResult<'openaiResponses'>>() },
-    provides: { response: required<ProtocolOperationResult<'openaiResponses'>>() },
-  },
-  shortCircuit: {
-    response: required<ProtocolOperationResult<'openaiResponses'>>(),
-  },
+  response: { needs: { response: required<ProtocolOperationResult<'openaiResponses'>>() }, provides: { response: required<ProtocolOperationResult<'openaiResponses'>>() } },
+  shortCircuit: { response: required<ProtocolOperationResult<'openaiResponses'>>() },
   execute: async (req, scope) => {
-    const targetApi = openaiResponsesTargetPicker.pick(req.model);
-    const prepared = await prepareOpenAIResponsesHostedToolsRequest(req.payload, req.model, scope, targetApi);
+    const prepared = await prepareOpenAIResponsesHostedToolsRequest(req.payload, req.model, scope, openaiResponsesTargetPicker.pick(req.model));
     if (prepared.kind === 'inactive') return await scope.next(req);
-    if (prepared.kind === 'error') {
-      return { response: prepared.error };
-    }
+    if (prepared.kind === 'error') return { response: prepared.error };
 
-    const { active, canonicalInput, replayCodec, payload: turn1Payload } = prepared;
+    const { active, restoredToolChoice, canonicalInput, replayCodec } = prepared;
     const { payload: _original, ...requestBase } = req;
-    const turn1Req = { ...requestBase, payload: turn1Payload };
+    let currentPayload: CanonicalOpenAIResponsesPayload<TextValue> = prepared.payload;
 
-    // Native compaction returns a compacted snapshot that may echo recent
-    // history items; only request-side hosted-tool rewriting applies.
-    if (req.action === 'compact') {
-      return await scope.next(turn1Req);
-    }
+    const dispatchers = new Map(active.flatMap(entry => (entry.hosted === undefined ? [] : [[entry.toolName, entry.hosted.dispatcher] as const])));
+    // Native compaction echoes recent history items; only request-side rewriting applies.
+    if (req.action === 'compact' || dispatchers.size === 0) return await scope.next({ ...requestBase, payload: currentPayload });
 
-    const hostedActive = active.filter(
-      (entry): entry is ActiveHostedTool & { readonly hosted: HostedToolDispatchSpec } =>
-        entry.hosted !== undefined,
-    );
-    if (hostedActive.length === 0) return await scope.next(turn1Req);
-
-    const dispatchers = new Map<string, HostedToolDispatcher>();
-    for (const entry of hostedActive) dispatchers.set(entry.toolName, entry.hosted.dispatcher);
-
-    const firstRes = await scope.next(turn1Req);
+    const firstRes = await scope.next({ ...requestBase, payload: currentPayload });
     if (!firstRes.response.ok) return firstRes;
 
     const { head: firstHead, body: firstStream } = firstRes.response.value;
-    const demoteForcedServerToolChoiceAfterFirstTurn = isForcedServerToolChoice(
-      turn1Payload.tool_choice,
-      dispatchers,
-    );
-    const initialRemainingToolCalls = readSafeJsonInteger(turn1Payload.max_tool_calls);
+    const demoteForcedChoice = isForcedServerToolChoice(currentPayload.tool_choice, dispatchers);
+    const initialRemainingToolCalls = readSafeJsonInteger(currentPayload.max_tool_calls);
 
-    let currentPayload = turn1Payload;
     const wrappedStream = createStream(scope, producer =>
-      (async function* (): AsyncGenerator<Result<OpenAIResponsesStreamEventEx, OperationStreamError>> {
+      (async function* (): AsyncGenerator<StreamFrame> {
         const turns = hostedTurns(producer, firstStream);
         const activeCalls = new Set<Promise<unknown>>();
         const releaseCall = (call: Promise<unknown>): void => {
-          if (!activeCalls.delete(call)) return;
-          producer.cancel(call);
+          if (activeCalls.delete(call)) producer.cancel(call);
         };
 
-        const openSubRequest = async <I, O>(
-          entry: CompiledPipeline<I, O, GatewayServices>,
-          subReq: I,
-        ): Promise<HostedToolSubRequestHandle<O>> => {
-          const call = producer.run(entry, subReq, producer.services.subRequestServices());
+        const openSubRequest: HostedToolProducerContext['openSubRequest'] = async (key, subReq) => {
+          const entry = getCompiledSubRequest(key, {
+            dynamicUpstreamDispatch: producer.services.withUpstreamKind !== undefined,
+          }) as CompiledPipeline<Record<string, unknown>, SubRequestOutput<typeof key>, GatewayServices>;
+          const call = producer.run(entry, { 'inbound.http.headers': [], ...subReq }, producer.services.subRequestServices());
           activeCalls.add(call);
           try {
-            const response = await call;
-            return {
-              response,
-              release: () => releaseCall(call),
-            };
+            return { response: await call, release: () => releaseCall(call) };
           } catch (error) {
             releaseCall(call);
             throw error;
           }
         };
+        const producerCtx: HostedToolProducerContext = { producer, openSubRequest };
 
-        const producerCtx: HostedToolProducerContext = {
-          producer,
-          openSubRequest,
-          runSubRequest: async <I, O>(entry: CompiledPipeline<I, O, GatewayServices>, subReq: I): Promise<O> => {
-            const opened = await openSubRequest(entry, subReq);
-            try {
-              return opened.response;
-            } finally {
-              opened.release();
-            }
-          },
-        };
+        const loopState: HostedToolLoopState = { iterationCount: 1, remainingToolCalls: initialRemainingToolCalls };
+        const synthesizedResponseId = `resp_shim_${crypto.randomUUID().replace(/-/g, '')}`;
+        const output: Array<OpenAIResponsesOutputItemEx | undefined> = [];
+        let sequenceNumber = 0;
+        let nextOutputIndex = 0;
+        let accumulatedUsage: OpenAIResponsesUsage | undefined;
+        let lastSeenModel: string | null = null;
+        let upstreamSnapshot: OpenAIResponsesResultEx | undefined;
+        let firstTurnTools: OpenAIResponsesResultEx['tools'];
+        let firstTurnChoice: OpenAIResponsesToolChoice | null | undefined;
+        let firstTurnMaxCalls: OpenAIResponsesResultEx['max_tool_calls'];
 
-        const loopState: HostedToolLoopState = {
-          iterationCount: 1,
-          remainingToolCalls: initialRemainingToolCalls,
+        const stamp = (event: OpenAIResponsesStreamEventEx): StreamFrame => ok({ ...event, sequence_number: sequenceNumber++ });
+        // Fail-hard contract: never synthesize a fallback model when upstream omits it.
+        const requireModel = (): string => {
+          if (lastSeenModel === null) {
+            throw new Error('Server-tool shim cannot synthesize an OpenAI Responses envelope because upstream `response.created` did not report a `model` field.');
+          }
+          return lastSeenModel;
         };
-        const merge = createMergeState();
+        const buildResponse = (
+          status: OpenAIResponsesResultEx['status'],
+          options: { readonly isTerminal: boolean; readonly error?: OpenAIResponsesResultEx['error']; readonly incompleteDetails?: OpenAIResponsesResultEx['incomplete_details'] },
+        ): OpenAIResponsesResultEx => {
+          const model = requireModel();
+          if (upstreamSnapshot === undefined) {
+            throw new Error(`Server-tool shim cannot synthesize an OpenAI Responses ${options.isTerminal ? 'terminal' : 'prologue'} envelope before upstream \`response.created\` is captured.`);
+          }
+          const restoredTools = (firstTurnTools ?? upstreamSnapshot.tools)?.map(tool =>
+            (tool.type !== 'function' || ('namespace' in tool && tool.namespace !== undefined)
+              ? tool
+              : active.find(entry => entry.canonicalHostedTool !== undefined && entry.toolName === tool.name)?.canonicalHostedTool ?? tool));
+          const choiceToEcho = restoredToolChoice ?? (options.isTerminal ? firstTurnChoice : upstreamSnapshot.tool_choice);
+          const { tool_choice: _ignoredChoice, max_tool_calls: _ignoredMax, ...baseSnapshot } = upstreamSnapshot;
+          return {
+            ...(options.isTerminal ? baseSnapshot : upstreamSnapshot),
+            id: synthesizedResponseId,
+            object: 'response',
+            model,
+            status,
+            output: options.isTerminal ? output.filter((item): item is OpenAIResponsesOutputItemEx => item !== undefined) : [],
+            ...(!options.isTerminal ? { error: null, incomplete_details: null } : {}),
+            ...(restoredTools !== undefined ? { tools: restoredTools } : {}),
+            ...(choiceToEcho !== undefined ? { tool_choice: choiceToEcho } : {}),
+            ...(options.isTerminal && firstTurnMaxCalls !== undefined ? { max_tool_calls: firstTurnMaxCalls } : {}),
+            ...(options.isTerminal && accumulatedUsage !== undefined ? { usage: accumulatedUsage } : {}),
+            ...(options.error !== undefined ? { error: options.error } : {}),
+            ...(options.incompleteDetails !== undefined ? { incomplete_details: options.incompleteDetails } : {}),
+          };
+        };
+        const terminalEnvelope = (kind: SynthesizedTerminal): StreamFrame =>
+          (kind.kind === 'completed'
+            ? stamp({ type: 'response.completed', response: buildResponse('completed', { isTerminal: true }) })
+            : kind.kind === 'failed'
+              ? stamp({ type: 'response.failed', response: buildResponse('failed', { isTerminal: true, error: kind.error }) })
+              : stamp({ type: 'response.incomplete', response: buildResponse('incomplete', { isTerminal: true, incompleteDetails: kind.incompleteDetails }) }));
+        function* emitFailureAndTerminal(failure: UnstampedErrorEvent): Generator<StreamFrame> {
+          const stamped = { ...failure, sequence_number: sequenceNumber++ } as Extract<OpenAIResponsesStreamEventEx, { type: 'error' }>;
+          yield ok(stamped);
+          const { type: _type, sequence_number: _seq, ...fields } = stamped;
+          const payload = ('error' in fields && isJsonObject(fields.error) ? fields.error : fields) as OpenAIResponsesErrorPayload;
+          const error: OpenAIResponsesErrorEx | null = typeof payload.code === 'string' ? { ...payload, code: payload.code, message: payload.message } : null;
+          yield terminalEnvelope({ kind: 'failed', error });
+        }
 
         try {
           while (true) {
-            let turn: TurnSummary;
+            const isFirstTurn = loopState.iterationCount === 1;
+            const dispatchedSlots: Array<{ readonly functionCall: OpenAIResponsesOutputFunctionCallEx; readonly slot: HostedToolResultSlot; readonly outputIndex: number; readonly carrierIndex: number; readonly carrierId: string }> = [];
+            let sawClientToolCall = false;
+            let sawRejectedHostedCall = false;
+            let sawAnswerOutput = false;
+            let turnUsage: OpenAIResponsesUsage | undefined;
+            let deferring = false;
+            const openItems = new Map<number, { readonly index: number; readonly id?: string }>();
+            const pendingCalls = new Map<number, { readonly deferred: boolean; readonly intercepted: boolean; readonly added: OpenAIResponsesOutputFunctionCallEx | OpenAIResponsesOutputCustomToolCall; readonly events: OpenAIResponsesStreamEventEx[]; done?: OpenAIResponsesOutputItemEx }>();
+
+            const captureSnapshot = (response: OpenAIResponsesResultEx): void => {
+              upstreamSnapshot = response;
+              if (isFirstTurn) {
+                firstTurnTools ??= response.tools;
+                firstTurnChoice = response.tool_choice;
+                firstTurnMaxCalls = response.max_tool_calls;
+              }
+            };
+            const forwardAddedItem = (upstreamIndex: number, addedItem: OpenAIResponsesOutputItemEx): StreamFrame => {
+              if (addedItem.type === 'function_call' || addedItem.type === 'custom_tool_call') sawClientToolCall = true;
+              if (addedItem.type !== 'reasoning') sawAnswerOutput = true;
+              const downstreamIndex = nextOutputIndex++;
+              const wireId = 'id' in addedItem && typeof addedItem.id === 'string' && addedItem.id.length > 0 ? addedItem.id : undefined;
+              const itemId = wireId ?? (addedItem.type === 'message' ? createRandomOpenAIResponsesItemId('message') : undefined);
+              openItems.set(upstreamIndex, itemId === undefined ? { index: downstreamIndex } : { index: downstreamIndex, id: itemId });
+              return stamp({ type: 'response.output_item.added', output_index: downstreamIndex, item: itemId !== undefined && wireId !== itemId ? { ...addedItem, id: itemId } : addedItem });
+            };
+            const rewriteIndexedEvent = (event: OpenAIResponsesStreamEventEx): OpenAIResponsesStreamEventEx | null => {
+              if (!('output_index' in event)) return null;
+              const upstreamIndex = readSafeJsonInteger(event.output_index);
+              if (upstreamIndex === undefined) return null;
+              let downstream = openItems.get(upstreamIndex);
+              if (downstream === undefined) {
+                downstream = { index: nextOutputIndex++ };
+                openItems.set(upstreamIndex, downstream);
+              }
+              return { ...event, output_index: downstream.index, ...('item_id' in event && typeof event.item_id === 'string' && downstream.id !== undefined ? { item_id: downstream.id } : {}) };
+            };
+            const forwardDoneItem = (upstreamIndex: number, item: OpenAIResponsesOutputItemEx): StreamFrame | null => {
+              const downstream = openItems.get(upstreamIndex);
+              if (downstream === undefined) return null;
+              const wireId = 'id' in item ? item.id : undefined;
+              const doneItem = downstream.id !== undefined && wireId !== downstream.id ? { ...item, id: downstream.id } : item;
+              output[downstream.index] = doneItem;
+              return stamp({ type: 'response.output_item.done', output_index: downstream.index, item: doneItem });
+            };
+            function* forwardBufferedCall(upstreamIndex: number, addedItem: OpenAIResponsesOutputItemEx, events: readonly OpenAIResponsesStreamEventEx[], doneItem?: OpenAIResponsesOutputItemEx): Generator<StreamFrame> {
+              yield forwardAddedItem(upstreamIndex, addedItem);
+              for (const buffered of events) {
+                const rewritten = rewriteIndexedEvent(buffered);
+                if (rewritten !== null) yield stamp(rewritten);
+              }
+              const doneFrame = doneItem === undefined ? null : forwardDoneItem(upstreamIndex, doneItem);
+              if (doneFrame !== null) yield doneFrame;
+            }
+            function* resolvePendingCall(upstreamIndex: number, entry: NonNullable<ReturnType<typeof pendingCalls.get>>): Generator<StreamFrame> {
+              if (!entry.intercepted) {
+                yield* forwardBufferedCall(upstreamIndex, entry.added, entry.events, entry.done);
+                return;
+              }
+              const done = entry.done!;
+              if (done.type !== 'function_call' || entry.added.type !== 'function_call' || done.name !== entry.added.name || done.call_id !== entry.added.call_id || done.id !== entry.added.id) {
+                throw new Error('Upstream changed a server-tool function identity before closing its call.');
+              }
+              const finalDispatcher = done.namespace === undefined ? dispatchers.get(done.name) : undefined;
+              if (finalDispatcher === undefined) {
+                const itemId = entry.added.id ?? done.id;
+                const doneItem: OpenAIResponsesOutputFunctionCallEx = itemId === undefined ? done : { ...done, id: itemId };
+                yield* forwardBufferedCall(upstreamIndex, { ...doneItem, arguments: '', status: 'in_progress' }, entry.events, doneItem);
+                return;
+              }
+              // Several calls may arrive in one batch. Reserve before dispatch so a
+              // rejected call neither starts work nor consumes a stream output index.
+              if (!allowsHostedCall(currentPayload.tool_choice, done.name) || !reserveHostedCall(loopState)) {
+                sawRejectedHostedCall = true;
+                return;
+              }
+              const slot = finalDispatcher({ intercepted: { functionCall: done, parsedArguments: parseServerToolArguments(done.arguments) }, loopState, currentInput: currentPayload.input, producerCtx });
+              const carrierIndex = nextOutputIndex++;
+              const outputIndex = nextOutputIndex++;
+              const carrierId = createRandomOpenAIResponsesItemId('reasoning');
+              dispatchedSlots.push({ functionCall: done, slot, outputIndex, carrierIndex, carrierId });
+              yield stamp({ type: 'response.output_item.added', output_index: carrierIndex, item: { type: 'reasoning', id: carrierId, summary: [] } });
+              const startFrames = slot.itemType === 'web_search_call'
+                ? webSearchCallLifecycleEvents({ type: 'web_search_call', id: slot.id, status: 'in_progress' }, outputIndex).startFrames
+                : imageGenerationCallLifecycleEvents({ type: 'image_generation_call', id: slot.id, status: 'in_progress', result: null }, outputIndex).startFrames;
+              for (const frame of startFrames) yield stamp(frame);
+            }
+            function* flushPendingCalls(onlyNonIntercepted: boolean): Generator<StreamFrame> {
+              for (const [upstreamIndex, entry] of pendingCalls) {
+                if (entry.intercepted && (onlyNonIntercepted || entry.done === undefined)) continue;
+                pendingCalls.delete(upstreamIndex);
+                yield* resolvePendingCall(upstreamIndex, entry);
+              }
+            }
+
+            let terminalOutcome: SynthesizedTerminal | { readonly kind: 'error' } | { readonly kind: 'stream-error'; readonly error: OperationStreamError };
             try {
-              turn = yield* consumeTurnStreaming({
-                reader: turns.reader,
-                merge,
-                isFirstTurn: loopState.iterationCount === 1,
-                dispatchers,
-                loopState,
-                active,
-                currentInput: currentPayload.input,
-                toolChoice: currentPayload.tool_choice,
-                producerCtx,
-              });
+              let terminal: SynthesizedTerminal | undefined;
+              let sawErrorEvent = false;
+              let streamError: OperationStreamError | undefined;
+              try {
+                for await (const item of turns.reader) {
+                  if (!item.ok) {
+                    yield* flushPendingCalls(true);
+                    streamError = item.error;
+                    break;
+                  }
+                  const event = item.value;
+                  if (event.type === 'error' || event.type === 'response.completed' || event.type === 'response.failed' || event.type === 'response.incomplete') {
+                    yield* flushPendingCalls(false);
+                    if (event.type === 'error') {
+                      sawErrorEvent = true;
+                      yield stamp(event);
+                    } else {
+                      if (event.type !== 'response.completed' && lastSeenModel === null && typeof event.response.model === 'string' && event.response.model.length > 0) {
+                        lastSeenModel = event.response.model;
+                      }
+                      captureSnapshot(event.response);
+                      turnUsage = event.response.usage ?? undefined;
+                      terminal = event.type === 'response.completed'
+                        ? { kind: 'completed' }
+                        : event.type === 'response.failed' ? { kind: 'failed', error: event.response.error } : { kind: 'incomplete', incompleteDetails: event.response.incomplete_details };
+                    }
+                    continue;
+                  }
+                  if (event.type === 'response.queued' || event.type === 'response.created') {
+                    if (typeof event.response.model === 'string' && event.response.model.length > 0) lastSeenModel = event.response.model;
+                    captureSnapshot(event.response);
+                    requireModel();
+                    if (isFirstTurn) {
+                      const response = buildResponse(event.type === 'response.queued' ? 'queued' : 'in_progress', { isTerminal: false });
+                      yield stamp(event.type === 'response.queued' ? { type: 'response.queued', response } : { type: 'response.created', response });
+                    }
+                    continue;
+                  }
+                  if (event.type === 'response.in_progress') {
+                    if (isFirstTurn) yield stamp({ type: 'response.in_progress', response: buildResponse('in_progress', { isTerminal: false }) });
+                    continue;
+                  }
+                  if (event.type === 'response.output_item.added') {
+                    const upstreamIndex = requireNonNegativeSafeJsonInteger(event.output_index, 'OpenAI Responses output_index');
+                    const addedItem = event.item;
+                    if (isNativeHostedToolOrCall(addedItem)) reserveHostedCall(loopState);
+                    if (addedItem.type === 'function_call' && addedItem.namespace === undefined && dispatchers.has(addedItem.name)) deferring = true;
+                    if ((addedItem.type === 'function_call' || addedItem.type === 'custom_tool_call')
+                      && (deferring || (addedItem.type === 'function_call' && dispatchers.has(addedItem.name)))) {
+                      const isIntercepted = addedItem.type === 'function_call' && dispatchers.has(addedItem.name);
+                      pendingCalls.set(upstreamIndex, { deferred: deferring, intercepted: isIntercepted, added: addedItem, events: [] });
+                    } else {
+                      yield forwardAddedItem(upstreamIndex, addedItem);
+                    }
+                    continue;
+                  }
+                  if (event.type === 'response.output_item.done') {
+                    const upstreamIndex = requireNonNegativeSafeJsonInteger(event.output_index, 'OpenAI Responses output_index');
+                    const pending = pendingCalls.get(upstreamIndex);
+                    if (pending !== undefined) {
+                      pending.done = event.item;
+                      if (!pending.deferred) {
+                        pendingCalls.delete(upstreamIndex);
+                        yield* resolvePendingCall(upstreamIndex, pending);
+                      }
+                    } else {
+                      const doneFrame = forwardDoneItem(upstreamIndex, event.item);
+                      if (doneFrame !== null) yield doneFrame;
+                    }
+                    continue;
+                  }
+                  const pendingIndex = 'output_index' in event ? readSafeJsonInteger(event.output_index) : undefined;
+                  const pending = pendingIndex === undefined ? undefined : pendingCalls.get(pendingIndex);
+                  if (pending !== undefined) {
+                    pending.events.push(event);
+                    continue;
+                  }
+                  // https://github.com/openai/openai-node/blob/d77cf24d9f3885739c6cba76bc009abf0ab97428/src/lib/responses/ResponseAccumulator.ts#L382-L386
+                  if ((event.type as string) === 'ping' || (event.type as string) === 'keepalive') continue;
+                  const rewritten = rewriteIndexedEvent(event);
+                  if (rewritten !== null) {
+                    if ('item' in rewritten && rewritten.item !== undefined && typeof rewritten.output_index === 'number' && (rewritten.type.endsWith('.added') || rewritten.type.endsWith('.done'))) {
+                      output[rewritten.output_index] = rewritten.item;
+                    }
+                    yield stamp(rewritten);
+                    continue;
+                  }
+                  yield stamp(event);
+                }
+              } catch (error) {
+                yield* flushPendingCalls(true);
+                throw error;
+              }
+
+              if (streamError !== undefined) {
+                terminalOutcome = { kind: 'stream-error', error: streamError };
+              } else {
+                yield* flushPendingCalls(false);
+                if (producer.signal.aborted && terminal === undefined) {
+                  terminalOutcome = { kind: 'stream-error', error: abortedFailure(producer.signal.reason) };
+                } else {
+                  const eofMessage = lastSeenModel === null ? 'Upstream stream ended without a terminal event (no response.created observed)' : 'Upstream stream ended without a terminal event.';
+                  let resolved: SynthesizedTerminal | { readonly kind: 'error' } = terminal ?? (sawErrorEvent ? { kind: 'error' } : { kind: 'failed', error: { message: eofMessage, code: 'server_error' } });
+                  if (pendingCalls.size > 0) {
+                    const priorLabel = resolved.kind === 'error' ? 'an error event' : lastSeenModel === null ? 'a pre-shell bare error' : `response.${resolved.kind}`;
+                    requireModel();
+                    resolved = { kind: 'failed', error: { message: `Upstream emitted ${priorLabel} without closing shim call items at upstream output_index ${[...pendingCalls.keys()].join(', ')}.`, code: 'server_error' } };
+                  }
+                  terminalOutcome = resolved;
+                }
+              }
             } finally {
               turns.release();
             }
 
-            merge.accumulatedUsage = sumOpenAIResponsesUsage(merge.accumulatedUsage, turn.turnUsage);
+            accumulatedUsage = sumOpenAIResponsesUsage(accumulatedUsage, turnUsage);
 
-            if (turn.terminalStatus.kind === 'stream-error') {
-              const streamErr = turn.terminalStatus.error;
-              if (isAbortedOperationStreamError(streamErr) || producer.signal.aborted || merge.lastSeenModel === null) {
-                yield err(streamErr);
-                return;
-              }
-              const errObj = operationStreamErrorToError(streamErr);
-              const failure: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> = {
-                type: 'error',
-                code: 'server_error',
-                message: `Upstream stream failed mid-response: ${openaiResponsesStreamErrorMessage(streamErr)}`,
-                param: null,
-                provider_specific_fields: internalDebugErrorFields(toInternalDebugError(errObj)),
-                sequence_number: merge.sequenceNumber++,
-              };
-              yield ok(failure);
-              yield synthesizeTerminalEnvelope(merge, {
-                kind: 'failed',
-                error: responseErrorFromEvent(failure),
-              }, active);
+            if (terminalOutcome.kind === 'stream-error') {
+              const streamErr = terminalOutcome.error;
+              if (isAbortedOperationStreamError(streamErr) || producer.signal.aborted || lastSeenModel === null) yield err(streamErr);
+              else yield* emitFailureAndTerminal({ type: 'error', code: 'server_error', message: `Upstream stream failed mid-response: ${openaiResponsesStreamErrorMessage(streamErr)}`, param: null, provider_specific_fields: internalDebugErrorFields(toInternalDebugError(operationStreamErrorToError(streamErr))) });
               return;
             }
 
@@ -1574,98 +799,81 @@ export const runOpenAIResponsesHostedToolsStage = defineStep({
               return;
             }
 
-            const terminal = turn.terminalStatus;
-            if (terminal.kind === 'failed' || terminal.kind === 'incomplete' || terminal.kind === 'error') {
-              if (turn.sawServerToolCall && (yield* materializeServerToolItems(turn.dispatchedSlots, merge, replayCodec))) return;
-              if (terminal.kind !== 'error') {
-                yield synthesizeTerminalEnvelope(merge, terminal.kind === 'failed'
-                  ? { kind: 'failed', error: terminal.response.error }
-                  : { kind: 'incomplete', incompleteDetails: terminal.response.incomplete_details }, active);
+            for (const { functionCall, slot, outputIndex, carrierIndex, carrierId } of dispatchedSlots) {
+              const lifecycle = slot.run();
+              let step = await lifecycle.next();
+              while (!step.done) {
+                yield stamp({ ...step.value, output_index: outputIndex, item_id: slot.id });
+                step = await lifecycle.next();
               }
-              return;
-            }
-
-            if (turn.terminalStatus.kind === 'bare-error-pre-shell') {
-              yield synthesizeTerminalEnvelope(merge, {
-                kind: 'failed',
-                error: turn.terminalStatus.error,
-              }, active);
-              return;
-            }
-
-            if (!turn.sawServerToolCall && !turn.sawClientToolCall) {
-              if (turn.sawRejectedHostedCall && !turn.sawAnswerOutput) {
-                const failure: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> = {
-                  type: 'error',
-                  code: 'server_error',
-                  message: 'Upstream model only invoked disallowed hosted tools and produced no answer.',
-                  param: null,
-                  sequence_number: merge.sequenceNumber++,
-                };
-                yield ok(failure);
-                yield synthesizeTerminalEnvelope(merge, {
-                  kind: 'failed',
-                  error: responseErrorFromEvent(failure),
-                }, active);
+              if ('aborted' in step.value) {
+                yield err(abortedFailure(step.value.reason));
                 return;
               }
-              yield synthesizeTerminalEnvelope(merge, { kind: 'completed' }, active);
-              return;
+              const slotResult = step.value;
+              const replayItem: OpenAIResponsesOutputItemEx = {
+                type: 'reasoning',
+                id: carrierId,
+                summary: [],
+                encrypted_content: await replayCodec.encode({
+                  v: SERVER_TOOL_REPLAY_VERSION,
+                  type: slotResult.item.type,
+                  functionCall,
+                  ...(slotResult.replayData === undefined ? {} : { data: slotResult.replayData }),
+                }),
+              };
+              output[carrierIndex] = replayItem;
+              yield stamp({ type: 'response.output_item.done', output_index: carrierIndex, item: replayItem });
+              output[outputIndex] = slotResult.item;
+              const endFrames = slotResult.item.type === 'web_search_call'
+                ? webSearchCallLifecycleEvents(slotResult.item, outputIndex).endFrames
+                : imageGenerationCallLifecycleEvents(slotResult.item, outputIndex).endFrames;
+              for (const frame of endFrames) yield stamp(frame);
             }
 
-            if (yield* materializeServerToolItems(turn.dispatchedSlots, merge, replayCodec)) return;
-            if (turn.sawClientToolCall) {
-              yield synthesizeTerminalEnvelope(merge, { kind: 'completed' }, active);
+            if (terminalOutcome.kind !== 'completed') {
+              if (terminalOutcome.kind !== 'error') yield terminalEnvelope(terminalOutcome);
+              return;
+            }
+            if (dispatchedSlots.length === 0 || sawClientToolCall) {
+              if (sawRejectedHostedCall && !sawAnswerOutput) {
+                yield* emitFailureAndTerminal({ type: 'error', code: 'server_error', message: 'Upstream model only invoked disallowed hosted tools and produced no answer.', param: null });
+              } else {
+                yield terminalEnvelope({ kind: 'completed' });
+              }
               return;
             }
 
             const nextCanonicalInput: CanonicalOpenAIResponsesInputItem<TextValue>[] = [
               ...canonicalInput,
-              ...materializeAccumulatedOutput(merge).map(item => item as CanonicalOpenAIResponsesInputItem<TextValue>),
+              ...output.filter((item): item is OpenAIResponsesOutputItemEx => item !== undefined).map(item => item as CanonicalOpenAIResponsesInputItem<TextValue>),
             ];
-            const nextExpandedInput = await expandServerToolHistory(nextCanonicalInput, active, replayCodec);
-
-            let nextPayload: CanonicalOpenAIResponsesPayload<TextValue>;
+            const expandedInput = await expandServerToolHistory(nextCanonicalInput, active, replayCodec);
             if (loopState.remainingToolCalls !== undefined && loopState.remainingToolCalls <= 0) {
-              nextPayload = afterHostedBudget({ ...currentPayload, input: nextExpandedInput }, dispatchers);
+              currentPayload = afterHostedBudget({ ...currentPayload, input: expandedInput }, dispatchers);
             } else {
               const { max_tool_calls: _priorMax, ...withoutMax } = currentPayload;
               // https://developers.openai.com/api/reference/resources/responses/methods/create
-              const nextToolChoice = demoteForcedServerToolChoiceAfterFirstTurn
-                ? (typeof currentPayload.tool_choice === 'object' && currentPayload.tool_choice?.type === 'allowed_tools'
-                    ? { ...currentPayload.tool_choice, mode: 'auto' as const }
-                    : 'auto' as const)
+              const nextToolChoice = demoteForcedChoice
+                ? (typeof currentPayload.tool_choice === 'object' && currentPayload.tool_choice?.type === 'allowed_tools' ? { ...currentPayload.tool_choice, mode: 'auto' as const } : 'auto' as const)
                 : currentPayload.tool_choice;
-              nextPayload = {
+              currentPayload = {
                 ...withoutMax,
-                input: nextExpandedInput,
+                input: expandedInput,
                 ...(loopState.remainingToolCalls !== undefined ? { max_tool_calls: loopState.remainingToolCalls } : {}),
                 ...(nextToolChoice !== undefined ? { tool_choice: nextToolChoice } : {}),
               };
             }
-
-            currentPayload = nextPayload;
             loopState.iterationCount += 1;
 
             if (producer.signal.aborted) {
               yield err(abortedFailure(producer.signal.reason));
               return;
             }
-            const opError = await turns.next(producer.next({ ...requestBase, payload: nextPayload }));
+            const opError = await turns.next(producer.next({ ...requestBase, payload: currentPayload }));
             if (opError) {
-              if (opError.kind === 'aborted') {
-                yield err(abortedFailure(opError.reason));
-                return;
-              }
-              const event: Extract<OpenAIResponsesStreamEventEx, { type: 'error' }> = {
-                ...errorEventFromOperationError(opError),
-                sequence_number: merge.sequenceNumber++,
-              };
-              yield ok(event);
-              yield synthesizeTerminalEnvelope(merge, {
-                kind: 'failed',
-                error: responseErrorFromEvent(event),
-              }, active);
+              if (opError.kind === 'aborted') yield err(abortedFailure(opError.reason));
+              else yield* emitFailureAndTerminal(errorEventFromOperationError(opError));
               return;
             }
           }
@@ -1675,9 +883,6 @@ export const runOpenAIResponsesHostedToolsStage = defineStep({
         }
       })(), { moveResources: [firstStream] });
 
-    return {
-      ...firstRes,
-      response: operationOk(firstHead, wrappedStream),
-    };
+    return { ...firstRes, response: operationOk(firstHead, wrappedStream) };
   },
 });

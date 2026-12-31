@@ -1879,4 +1879,106 @@ describe('OpenAI Responses hosted-tools ReAct loop and sub-request boundaries', 
       throw new Error('expected eager unspilled PNG from utf8-spilled line-wrapped base64');
     }
   });
+
+  it('preserves batch order across mixed ordinary, same-batch hosted, deferred client/namespaced calls, replay carriers, and unclosed shim failures', async () => {
+    const { env, model } = await searchEnv();
+    const searchedQueries: string[] = [];
+    const observedTurns: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
+
+    const mixedBatchRes = await withStubResponses({
+      onGenerate: async ({ payload }) => {
+        observedTurns.push(payload);
+        const output: OpenAIResponsesOutputItemEx[] = [
+          { type: 'function_call', id: 'fc_pre', call_id: 'call_pre', name: 'pre_fn', arguments: '{"step":0}', status: 'completed' },
+          { type: 'function_call', id: 'fc_ws1', call_id: 'call_ws1', name: 'web_search', arguments: JSON.stringify({ search_query: [{ q: 'alpha' }] }), status: 'completed' },
+          { type: 'function_call', id: 'fc_ns', call_id: 'call_ns', name: 'web_search', namespace: 'client_ns', arguments: '{"ns":true}', status: 'completed' },
+          { type: 'function_call', id: 'fc_ws2', call_id: 'call_ws2', name: 'web_search', arguments: JSON.stringify({ search_query: [{ q: 'beta' }] }), status: 'completed' },
+          { type: 'custom_tool_call', id: 'ct_post', call_id: 'call_ct', name: 'custom_after', input: 'payload', status: 'completed' },
+          { type: 'message', id: 'msg_inline', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'Working...', annotations: [] }] },
+        ];
+        const events = openaiResponsesResultToEvents({
+          object: 'response', id: 'resp_batch_1', status: 'completed', model, output,
+          error: null, incomplete_details: null, usage: { input_tokens: 12, output_tokens: 8, total_tokens: 20 },
+        });
+        return { response: { kind: 'events', events: events.map(frame => ok(frame.event)) } };
+      },
+    }, async () => await withMockedTavily(q => { searchedQueries.push(q); }, async () =>
+      await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
+        body: {
+          model,
+          stream: false,
+          input: 'Run mixed batch',
+          tools: [
+            { type: 'web_search' },
+            { type: 'function', name: 'pre_fn', parameters: { type: 'object', properties: {} } },
+            { type: 'custom', name: 'custom_after' },
+          ],
+        },
+      })));
+
+    expect(mixedBatchRes.response.status, mixedBatchRes.bodyText).toBe(200);
+    expect(searchedQueries).toEqual(['alpha', 'beta']);
+    expect(observedTurns).toHaveLength(1);
+    const batchParsed = JSON.parse(mixedBatchRes.bodyText) as OpenAIResponsesResultEx;
+    expect(batchParsed.output.map(item => `${item.type}:${'name' in item ? ('namespace' in item && item.namespace ? `${item.namespace}.${item.name}` : item.name) : item.id?.slice(0, 3) ?? ''}`)).toEqual([
+      'reasoning:rs_',
+      'function_call:pre_fn',
+      'message:msg',
+      'reasoning:rs_',
+      'web_search_call:ws_',
+      'function_call:client_ns.web_search',
+      'reasoning:rs_',
+      'web_search_call:ws_',
+      'custom_tool_call:custom_after',
+    ]);
+
+    const replayTurns: CanonicalOpenAIResponsesPayload<TextValue>[] = [];
+    const replayRes = await withStubResponses({
+      onGenerate: async ({ payload }) => {
+        replayTurns.push(payload);
+        return { response: { kind: 'events', events: makeSimpleResponseEvents({ model, text: 'Done' }).map(e => ok(e)) } };
+      },
+    }, async () => await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
+      body: {
+        model,
+        stream: false,
+        tools: [{ type: 'web_search' }],
+        input: [
+          ...batchParsed.output,
+          { type: 'function_call_output', call_id: 'call_pre', output: 'ok_pre' },
+          { type: 'function_call_output', call_id: 'call_ns', output: 'ok_ns' },
+          { type: 'custom_tool_call_output', call_id: 'call_ct', output: 'ok_ct' },
+        ],
+      },
+    }));
+    expect(replayRes.response.status, replayRes.bodyText).toBe(200);
+    const replayedFunctionCalls = replayTurns[0]!.input.filter(item => item.type === 'function_call');
+    expect(replayedFunctionCalls.map(fc => fc.call_id)).toEqual(['call_pre', 'call_ws1', 'call_ns', 'call_ws2']);
+    const replayedOutputs = replayTurns[0]!.input.filter(item => item.type === 'function_call_output');
+    expect(replayedOutputs.map(out => out.call_id)).toEqual(['call_ws1', 'call_ws2', 'call_pre', 'call_ns']);
+
+    const unclosedRes = await withStubResponses({
+      onGenerate: async () => ({
+        response: {
+          kind: 'events',
+          events: [
+            ok({ type: 'response.created', sequence_number: 0, response: { id: 'resp_u', object: 'response', created_at: 1, status: 'in_progress', model, output: [], error: null, incomplete_details: null } as OpenAIResponsesResultEx }),
+            ok({ type: 'response.output_item.added', sequence_number: 1, output_index: 2, item: { type: 'function_call', id: 'fc_open', call_id: 'call_open', name: 'web_search', arguments: '', status: 'in_progress' } }),
+            ok({ type: 'response.completed', sequence_number: 2, response: { id: 'resp_u', object: 'response', created_at: 1, status: 'completed', model, output: [], error: null, incomplete_details: null } as OpenAIResponsesResultEx }),
+          ],
+        },
+      }),
+    }, async () => await invokeHttpEntry(getCompiledHttpRoute('openaiResponses'), env, {
+      body: { model, stream: true, input: 'Unclosed', tools: [{ type: 'web_search' }] },
+    }));
+    const unclosedFrames = parseSseEvents(unclosedRes.bodyText);
+    const failedFrame = unclosedFrames.find(frame => frame.event === 'response.failed');
+    expect(failedFrame).toBeDefined();
+    expect(JSON.parse(failedFrame!.data)).toMatchObject({
+      response: {
+        status: 'failed',
+        error: { code: 'server_error', message: expect.stringContaining('without closing shim call items at upstream output_index 2') },
+      },
+    });
+  });
 });

@@ -1,93 +1,44 @@
 import { isEqual } from 'es-toolkit';
 
 import {
-  createExternalImageFetcher,
-  editFileExt,
-  editSupportedMime,
-  IMAGE_HEADER_SNIFF_BYTES,
-  isAbortedOperationStreamError,
-  sniffImageMimeFromPrefix,
-  toOwnedBytes,
-  type EditMime,
-  type ExternalImageFetcher,
-  type ExternalImageFetchResult,
+  abortedOperationStreamReason, createExternalImageFetcher, editFileExt, editSupportedMime,
+  IMAGE_HEADER_SNIFF_BYTES, isAbortedOperationStreamError, sniffImageMimeFromPrefix, toOwnedBytes,
+  type EditMime, type ExternalImageFetchResult,
 } from '../../../../common/index.ts';
-import { getCompiledSubRequest } from '../../../../compiled.ts';
 import { openaiResponsesStreamErrorMessage } from '../../lib/errors.ts';
 import type {
-  HostedToolHistoryExpansion,
-  HostedToolLifecycleEvent,
-  HostedToolOutputItem,
-  HostedToolProducerContext,
-  HostedToolRegistration,
-  HostedToolSlotResult,
-  HostedToolSlotReturn,
+  HostedToolHistoryExpansion, HostedToolPrepareResult, HostedToolProducerContext,
+  HostedToolProgressEvent, HostedToolRegistration, HostedToolSlotReturn,
 } from './index.ts';
 import {
-  createLazyText,
-  decodeForgivingBase64,
-  encodeHex,
-  isJsonObject,
-  isLazyText,
-  isTextValue,
-  isTextValueNonEmpty,
-  lazy,
-  matchInlineDataUrlPrefix,
-  readLazyBase64Bytes,
-  readLazyBase64PrefixBytes,
-  readSafeJsonInteger,
-  strictBinaryLazyBase64DecodedByteLength,
-  unspillLazyFields,
-  type ExternalBlobRef,
-  type LazyText,
-  type LazyTextBlobStore,
-  type TextValue,
+  createLazyText, decodeForgivingBase64, encodeHex, isJsonObject, isLazyText, isTextValue,
+  isTextValueNonEmpty, lazy, matchInlineDataUrlPrefix, readLazyBase64Bytes, readLazyBase64PrefixBytes,
+  readSafeJsonInteger, strictBinaryLazyBase64DecodedByteLength, unspillLazyFields,
+  type ExternalBlobRef, type LazyText, type LazyTextBlobStore, type TextValue,
 } from '@floway-dev/json-shared';
+import { getHeader, isStream, type HttpHeaders } from '@floway-dev/pipeline';
+import { dimensionsFromBytes, sleep, type ImageProcessor } from '@floway-dev/platform';
+import { isImageMediaType, mediaTypeEssence, type OpenAIErrorBodyEx, type UploadedFile } from '@floway-dev/protocols/common';
 import {
-  getHeader,
-  isStream,
-  type HttpHeaders,
-  type StreamReader,
-} from '@floway-dev/pipeline';
-import { sleep, dimensionsFromBytes, type ImageProcessor } from '@floway-dev/platform';
-import {
-  isImageMediaType,
-  mediaTypeEssence,
-  type OpenAIErrorBodyEx,
-  type UploadedFile,
-} from '@floway-dev/protocols/common';
-import {
-  isOpenAIImagesCompletedEvent,
-  isOpenAIImagesErrorEvent,
-  isOpenAIImagesPartialImageEvent,
-  type OpenAIImagesEditsRequest,
-  type OpenAIImagesGenerationsPayload,
-  type OpenAIImagesResultEx,
-  type OpenAIImagesStreamItem,
+  isOpenAIImagesCompletedEvent, isOpenAIImagesErrorEvent, isOpenAIImagesPartialImageEvent,
+  type OpenAIImagesEditsRequest, type OpenAIImagesGenerationsPayload,
 } from '@floway-dev/protocols/openai-images';
 import {
-  collectOpenAIResponsesToolEntries,
-  createRandomOpenAIResponsesItemId,
-  type CanonicalOpenAIResponsesInputItem,
-  type OpenAIResponsesFunctionTool,
-  type OpenAIResponsesImageGenerationTool,
-  type OpenAIResponsesInputImage,
-  type OpenAIResponsesInputImageGenerationCall,
-  type OpenAIResponsesOutputImageGenerationCall,
-  type OpenAIResponsesTool,
+  collectOpenAIResponsesToolEntries, createRandomOpenAIResponsesItemId,
+  type CanonicalOpenAIResponsesInputItem, type OpenAIResponsesFunctionTool, type OpenAIResponsesImageGenerationTool,
+  type OpenAIResponsesInputImageGenerationCall, type OpenAIResponsesOutputImageGenerationCall, type OpenAIResponsesTool,
 } from '@floway-dev/protocols/openai-responses';
-import type {
-  OperationError,
-  OperationStreamError,
-} from '@floway-dev/upstream';
+import type { OperationError } from '@floway-dev/upstream';
 
 const SHIM_TOOL_NAME = 'image_generation';
 const DEFAULT_IMAGE_MODEL = 'gpt-image-2';
-
 const IMAGE_ITERATION_CAP = 10;
 const RETRY_CAP_MS = 60_000;
 const MAX_RATE_LIMIT_RETRIES = 2;
 const MAX_REMOTE_IMAGE_TOTAL_BYTES = 50 * 1024 * 1024;
+const RETRYABLE_IMAGE_ERROR_CODES = new Set(['EngineOverloaded', 'server_error', 'image_generation_server_error', 'image_generation_failed']);
+const INVALID_REMOTE_IMAGE_MESSAGE = "The image data you provided does not represent a valid image. Please check your input and try again with one of the supported image formats: ['image/jpeg', 'image/png', 'image/gif', 'image/webp'].";
+const REMOTE_IMAGE_TIMEOUT_MESSAGE = 'Unable to download content from the provided URL before the timeout. Check that the URL is publicly accessible and responds promptly, or upload the file and provide a file_id instead.';
 
 // The declaration order is also the diagnostic order for an invalid tool.
 // https://developers.openai.com/api/docs/guides/tools-image-generation
@@ -106,341 +57,16 @@ type ImageOptions = { readonly [K in ImageChoice]: (typeof imageChoices)[K][numb
 const choiceKeys = Object.keys(imageChoices) as ImageChoice[];
 const KNOWN_TOOL_FIELDS = new Set(['type', 'model', ...choiceKeys, 'output_compression', 'partial_images', 'input_image_mask']);
 
-const outputFormatMime = (outputFormat: string | null | undefined): string =>
-  (outputFormat === 'jpeg' ? 'image/jpeg' : outputFormat === 'webp' ? 'image/webp' : 'image/png');
-
-const isHostedImageGenerationTool = (tool: OpenAIResponsesTool<TextValue>): tool is OpenAIResponsesImageGenerationTool<TextValue> =>
-  tool.type === 'image_generation';
-
-const recognizeImageGenerationTool = (raw: OpenAIResponsesTool<TextValue>): OpenAIResponsesImageGenerationTool<TextValue> | undefined =>
-  (isHostedImageGenerationTool(raw) ? raw : undefined);
-
-interface EagerImageSource {
-  readonly kind: 'eager';
-  readonly bytes: Uint8Array<ArrayBuffer>;
-  readonly mimeType: string;
-}
-
-interface LazyImageSource {
-  readonly kind: 'lazy';
-  readonly lazyBase64: LazyText;
-  readonly byteLength: number;
-  readonly mimeType: string;
-}
-
-type ImageSource = EagerImageSource | LazyImageSource;
-
-type PreparedImageSource =
-  | {
-    readonly kind: 'eager';
-    readonly bytes: Uint8Array<ArrayBuffer>;
-    readonly mimeType: EditMime;
-  }
-  | {
-    readonly kind: 'lazy';
-    readonly lazyBase64: LazyText;
-    readonly byteLength: number;
-    readonly mimeType: EditMime;
-  };
-
+type InvalidRequest = Extract<HostedToolPrepareResult, { readonly type: 'invalid-request' }>;
+type ImageSource =
+  | { readonly kind: 'eager'; readonly bytes: Uint8Array<ArrayBuffer>; readonly mimeType: string }
+  | { readonly kind: 'lazy'; readonly lazyBase64: LazyText; readonly byteLength: number; readonly mimeType: string };
 interface RemoteImageSource {
   readonly wireUrl: string;
   readonly invalidUrlParam: string;
-  readonly afterMaterializationError?: PrepareConfigError;
+  readonly afterMaterializationError?: InvalidRequest;
 }
-
 type ImageSourceReference = ImageSource | RemoteImageSource;
-
-const isRemoteImageSource = (source: ImageSourceReference): source is RemoteImageSource =>
-  'wireUrl' in source;
-
-const splitLazyDataUrlTail = (lazy: LazyText, firstInlineText: string, commaIndex: number): LazyText => {
-  const tail = firstInlineText.slice(commaIndex + 1);
-  return createLazyText([
-    ...(tail.length > 0 ? [{ kind: 'inline' as const, text: tail }] : []),
-    ...lazy.chunks.slice(1),
-  ]) as LazyText;
-};
-
-const parseDataUrlHeader = (
-  header: string,
-): { readonly suppliedMimeType: string; readonly isBase64: boolean } | null => {
-  if (header.length < 6 || header.slice(0, 5).toLowerCase() !== 'data:' || !header.endsWith(',')) {
-    return null;
-  }
-  const meta = header.slice(5, -1);
-  const semi = meta.indexOf(';');
-  if (semi === -1) {
-    return { suppliedMimeType: meta, isBase64: false };
-  }
-  const suppliedMimeType = meta.slice(0, semi);
-  const lastParam = meta.slice(meta.lastIndexOf(';') + 1).toLowerCase();
-  return { suppliedMimeType, isBase64: lastParam === 'base64' };
-};
-
-const lazySourceKey = (lazy: LazyText): string =>
-  lazy.chunks.map(chunk =>
-    (chunk.kind === 'inline'
-      ? `i:${chunk.text}`
-      : `b:${chunk.blob.fileKey}\0${chunk.blob.encoding}\0${chunk.blob.rawByteLength}`)).join('\u0001');
-
-const singleBinaryBlob = (lazy: LazyText): ExternalBlobRef | null => {
-  if (lazy.chunks.length !== 1) return null;
-  const only = lazy.chunks[0]!;
-  return only.kind === 'blob' && only.blob.encoding === 'base64-binary' ? only.blob : null;
-};
-
-type ResolvedTranscodeKey =
-  | { readonly key: string; readonly bytes: Uint8Array<ArrayBuffer> }
-  | { readonly key: string; readonly lazyBase64: LazyText };
-
-const prepareEditSources = async (
-  sources: readonly ImageSource[],
-  imageProcessor: ImageProcessor,
-  fileStore: LazyTextBlobStore,
-): Promise<readonly PreparedImageSource[]> => {
-  const sniffedByLazyKey = new Map<string, Promise<string | null>>();
-  const keyBySource = new Map<ImageSource, Promise<ResolvedTranscodeKey>>();
-  const preparedByContent = new Map<string, Promise<PreparedImageSource>>();
-
-  const sniffLazy = (lazy: LazyText): Promise<string | null> => {
-    const id = lazySourceKey(lazy);
-    let pending = sniffedByLazyKey.get(id);
-    if (pending === undefined) {
-      pending = readLazyBase64PrefixBytes(lazy, IMAGE_HEADER_SNIFF_BYTES, fileStore)
-        .then(prefix => sniffImageMimeFromPrefix(prefix));
-      sniffedByLazyKey.set(id, pending);
-    }
-    return pending;
-  };
-
-  return await Promise.all(sources.map(async source => {
-    const sniffedMime = source.kind === 'lazy'
-      ? await sniffLazy(source.lazyBase64)
-      : sniffImageMimeFromPrefix(source.bytes);
-    const effectiveMime = sniffedMime ?? source.mimeType;
-    const supportedMime = editSupportedMime(effectiveMime);
-    if (supportedMime !== null) {
-      return source.kind === 'lazy'
-        ? {
-            kind: 'lazy' as const,
-            lazyBase64: source.lazyBase64,
-            byteLength: source.byteLength,
-            mimeType: supportedMime,
-          }
-        : {
-            kind: 'eager' as const,
-            bytes: source.bytes,
-            mimeType: supportedMime,
-          };
-    }
-
-    let keyPromise = keyBySource.get(source);
-    if (keyPromise === undefined) {
-      const singleBlob = source.kind === 'lazy' ? singleBinaryBlob(source.lazyBase64) : null;
-      if (singleBlob !== null && source.kind === 'lazy') {
-        if (singleBlob.textHash === undefined) {
-          throw new Error(`External lazy-text image blob missing textHash: ${singleBlob.fileKey}`);
-        }
-        keyPromise = Promise.resolve({
-          key: `${effectiveMime}\u0000blob:${singleBlob.textHash}`,
-          lazyBase64: source.lazyBase64,
-        });
-      } else {
-        keyPromise = (async () => {
-          const bytes = source.kind === 'eager'
-            ? source.bytes
-            : toOwnedBytes(await readLazyBase64Bytes(source.lazyBase64, fileStore));
-          const digest = encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
-          return { key: `${effectiveMime}\u0000${digest}`, bytes };
-        })();
-      }
-      keyBySource.set(source, keyPromise);
-    }
-    const resolved = await keyPromise;
-
-    let prepared = preparedByContent.get(resolved.key);
-    if (prepared === undefined) {
-      // https://github.com/openai/openai-node/blob/ec2f57fd0d66e94782656b986d7b3eb03225369c/src/resources/images.ts#L560-L572
-      prepared = (async () => {
-        const bytes = 'bytes' in resolved
-          ? resolved.bytes
-          : await readLazyBase64Bytes(resolved.lazyBase64, fileStore);
-        const encoded = await imageProcessor.compressToWebp(bytes, null);
-        return {
-          kind: 'eager' as const,
-          bytes: toOwnedBytes(encoded),
-          mimeType: 'image/webp' as const,
-        };
-      })();
-      preparedByContent.set(resolved.key, prepared);
-    }
-    return await prepared;
-  }));
-};
-
-const tryLazyImageSource = (lazyBase64: LazyText, mimeType: string): LazyImageSource | null => {
-  const byteLength = strictBinaryLazyBase64DecodedByteLength(lazyBase64);
-  return byteLength === null
-    ? null
-    : {
-        kind: 'lazy',
-        lazyBase64,
-        byteLength,
-        mimeType,
-      };
-};
-
-type LazyInputImageParse =
-  | { readonly kind: 'lazy'; readonly source: LazyImageSource }
-  | { readonly kind: 'error'; readonly failure: Exclude<InputImageDecodeResult, { readonly ok: true }> }
-  | { readonly kind: 'unspill' };
-
-const inspectLazyInputImageUrl = (imageUrl: LazyText): LazyInputImageParse => {
-  const first = imageUrl.chunks[0];
-  if (first === undefined) return { kind: 'error', failure: { ok: false, reason: 'invalid_format' } };
-  if (first.kind === 'blob') {
-    return first.blob.encoding === 'base64-binary'
-      ? { kind: 'error', failure: { ok: false, reason: 'invalid_format' } }
-      : { kind: 'unspill' };
-  }
-
-  if (/^https?:\/\//i.test(first.text)) return { kind: 'unspill' };
-  const comma = first.text.indexOf(',');
-  if (comma === -1) {
-    const second = imageUrl.chunks[1];
-    if (second?.kind === 'blob' && second.blob.encoding === 'utf8') {
-      return { kind: 'unspill' };
-    }
-    return { kind: 'error', failure: { ok: false, reason: 'invalid_format' } };
-  }
-
-  const header = first.text.slice(0, comma + 1);
-  const parsedHeader = parseDataUrlHeader(header);
-  if (parsedHeader === null) {
-    return { kind: 'error', failure: { ok: false, reason: 'invalid_format' } };
-  }
-
-  const { suppliedMimeType, isBase64 } = parsedHeader;
-  const mimeType = mediaTypeEssence(suppliedMimeType);
-  if (!isImageMediaType(mimeType) || mimeType === null) {
-    return { kind: 'error', failure: { ok: false, reason: 'unsupported_mime', mimeType: suppliedMimeType } };
-  }
-  if (!isBase64) {
-    return { kind: 'error', failure: { ok: false, reason: 'missing_base64_separator' } };
-  }
-
-  const rest = splitLazyDataUrlTail(imageUrl, first.text, comma);
-  const lazySource = tryLazyImageSource(rest, mimeType);
-  return lazySource === null ? { kind: 'unspill' } : { kind: 'lazy', source: lazySource };
-};
-
-type LazyInlineImageParse =
-  | { readonly kind: 'lazy'; readonly source: LazyImageSource }
-  | { readonly kind: 'invalid' }
-  | { readonly kind: 'unspill' };
-
-const inspectLazyInlineImage = (value: LazyText, fallbackMime: string): LazyInlineImageParse => {
-  const first = value.chunks[0];
-  if (first === undefined) return { kind: 'invalid' };
-  if (first.kind === 'inline') {
-    if (/^https?:\/\//i.test(first.text)) return { kind: 'unspill' };
-    if (/^data:/i.test(first.text)) {
-      const comma = first.text.indexOf(',');
-      if (comma === -1) {
-        const second = value.chunks[1];
-        return second?.kind === 'blob' && second.blob.encoding === 'utf8'
-          ? { kind: 'unspill' }
-          : { kind: 'invalid' };
-      }
-      const header = first.text.slice(0, comma + 1);
-      const parsedHeader = parseDataUrlHeader(header);
-      if (!parsedHeader?.isBase64) return { kind: 'invalid' };
-      const mimeType = mediaTypeEssence(parsedHeader.suppliedMimeType) ?? fallbackMime;
-      const rest = splitLazyDataUrlTail(value, first.text, comma);
-      const lazySource = tryLazyImageSource(rest, mimeType);
-      return lazySource === null ? { kind: 'unspill' } : { kind: 'lazy', source: lazySource };
-    }
-  }
-  const lazySource = tryLazyImageSource(value, fallbackMime);
-  return lazySource === null ? { kind: 'unspill' } : { kind: 'lazy', source: lazySource };
-};
-
-const decodeInlineImage = (
-  imageUrl: string,
-  fallbackMime = 'image/png',
-  cache?: Map<string, ImageSource | null>,
-): ImageSource | null => {
-  const comma = imageUrl.slice(0, 5).toLowerCase() === 'data:' ? imageUrl.indexOf(',') : -1;
-  const parsedHeader = comma === -1 ? null : parseDataUrlHeader(imageUrl.slice(0, comma + 1));
-  let payload: string;
-  let mimeType: string;
-  if (parsedHeader === null) {
-    if (/^https?:\/\//i.test(imageUrl)) return null;
-    payload = imageUrl;
-    mimeType = fallbackMime;
-  } else {
-    if (!parsedHeader.isBase64) return null;
-    payload = imageUrl.slice(comma + 1);
-    mimeType = mediaTypeEssence(parsedHeader.suppliedMimeType) ?? fallbackMime;
-  }
-
-  const cacheKey = `${mimeType}\u0000${payload}`;
-  if (cache?.has(cacheKey)) return cache.get(cacheKey) ?? null;
-
-  let decoded: ImageSource | null;
-  try {
-    decoded = { kind: 'eager', bytes: toOwnedBytes(decodeForgivingBase64(payload)), mimeType };
-  } catch {
-    decoded = null;
-  }
-  cache?.set(cacheKey, decoded);
-  return decoded;
-};
-
-type InputImageDecodeResult =
-  | { readonly ok: true; readonly source: ImageSource }
-  | {
-    readonly ok: false;
-    readonly reason: 'invalid_format' | 'missing_base64_separator' | 'unsupported_mime' | 'invalid_base64';
-    readonly mimeType?: string;
-  };
-
-const decodeInputImageDataUrl = (
-  imageUrl: string,
-  decodedSources: Map<string, ImageSource | null>,
-): InputImageDecodeResult => {
-  if (imageUrl.slice(0, 5).toLowerCase() !== 'data:') return { ok: false, reason: 'invalid_format' };
-  const comma = imageUrl.indexOf(',');
-  const parsedHeader = comma === -1 ? null : parseDataUrlHeader(imageUrl.slice(0, comma + 1));
-  if (parsedHeader === null) return { ok: false, reason: 'invalid_format' };
-
-  const { suppliedMimeType, isBase64 } = parsedHeader;
-  const mimeType = mediaTypeEssence(suppliedMimeType);
-  if (!isImageMediaType(mimeType) || mimeType === null) {
-    return { ok: false, reason: 'unsupported_mime', mimeType: suppliedMimeType };
-  }
-  if (!isBase64) return { ok: false, reason: 'missing_base64_separator' };
-
-  const payload = imageUrl.slice(comma + 1);
-  const cacheKey = `${mimeType}\u0000${payload}`;
-  if (decodedSources.has(cacheKey)) {
-    const source = decodedSources.get(cacheKey);
-    return source === null || source === undefined
-      ? { ok: false, reason: 'invalid_base64' }
-      : { ok: true, source };
-  }
-
-  try {
-    const source: ImageSource = { kind: 'eager', bytes: toOwnedBytes(decodeForgivingBase64(payload)), mimeType };
-    decodedSources.set(cacheKey, source);
-    return { ok: true, source };
-  } catch {
-    decodedSources.set(cacheKey, null);
-    return { ok: false, reason: 'invalid_base64' };
-  }
-};
-
 interface ImageGenerationConfig extends Partial<ImageOptions> {
   readonly model: string;
   readonly output_compression?: number;
@@ -448,663 +74,113 @@ interface ImageGenerationConfig extends Partial<ImageOptions> {
   readonly mask?: ImageSourceReference;
   readonly action: ImageOptions['action'];
 }
+type RemoteImageFailure = Exclude<ExternalImageFetchResult, { readonly type: 'success' }> | { readonly type: 'invalid-image' | 'aggregate-too-large' };
+interface ImageError { readonly type: string; readonly code: string | null; readonly message: string; readonly retryable: boolean }
+interface EchoFields { output_format?: 'png' | 'jpeg'; quality?: 'low' | 'medium' | 'high'; background?: 'transparent' | 'opaque'; size?: string }
+type ImageOutcome = { readonly ok: true; readonly b64: string; readonly echo: EchoFields } | { readonly ok: false; readonly error: ImageError };
 
-type MaterializedImageGenerationConfig = Omit<ImageGenerationConfig, 'mask'> & {
-  readonly mask?: ImageSource;
-};
-
-const prepareEditRequest = async (
-  sources: readonly ImageSource[],
-  config: MaterializedImageGenerationConfig,
-  imageProcessor: ImageProcessor,
-  fileStore: LazyTextBlobStore,
-): Promise<{ readonly sources: readonly PreparedImageSource[]; readonly mask?: PreparedImageSource }> => {
-  const originals = [...sources];
-  if (config.mask !== undefined && !originals.includes(config.mask)) originals.push(config.mask);
-  const prepared = await prepareEditSources(originals, imageProcessor, fileStore);
-  const bySource = new Map<ImageSource, PreparedImageSource>();
-  for (const [index, source] of originals.entries()) {
-    const wireSource = prepared[index];
-    if (wireSource === undefined) throw new Error('Missing prepared image edit source');
-    bySource.set(source, wireSource);
-  }
-  const wireSources = sources.map(source => {
-    const wireSource = bySource.get(source);
-    if (wireSource === undefined) throw new Error('Missing prepared image edit source');
-    return wireSource;
-  });
-  if (config.mask === undefined) return { sources: wireSources };
-  const mask = bySource.get(config.mask);
-  if (mask === undefined) throw new Error('Missing prepared image edit mask');
-  return { sources: wireSources, mask };
-};
-
-interface PrepareConfigError {
-  readonly message: string;
-  readonly param: string;
-  readonly code: 'unknown_parameter' | 'invalid_value' | 'integer_below_min_value' | 'integer_above_max_value' | 'unsupported_image_source';
-}
-
-type PrepareConfigResult =
-  | { readonly ok: true; readonly config: ImageGenerationConfig }
-  | { readonly ok: false; readonly error: PrepareConfigError };
-
-const invalidValue = (param: string, value: unknown, allowed: Iterable<string>): PrepareConfigError => ({
-  message: `Invalid value: ${JSON.stringify(value)}. Supported values are: ${[...allowed].map(v => `'${v}'`).join(', ')}.`,
-  param,
-  code: 'invalid_value',
+const invalidRequest = (message: string, param: string | null, code: string | null, errorType?: string): InvalidRequest => ({
+  type: 'invalid-request', message, param, code, ...(errorType === undefined ? {} : { errorType }),
 });
+const isInvalidRequest = (value: unknown): value is InvalidRequest => isJsonObject(value) && value.type === 'invalid-request';
+const REMOTE_MASK_ERROR = invalidRequest('There was an issue with your request. Please check your inputs and try again', null, null, 'invalid_request_error');
+const invalidRemoteUrlError = (param: string): InvalidRequest =>
+  invalidRequest(`Invalid '${param}'. Expected a valid URL, but got a value with an invalid format.`, param, 'invalid_value');
+const invalidValueError = (param: string, value: unknown, allowed: Iterable<string>): InvalidRequest =>
+  invalidRequest(`Invalid value: ${JSON.stringify(value)}. Supported values are: ${[...allowed].map(v => `'${v}'`).join(', ')}.`, param, 'invalid_value');
+const outputFormatMime = (fmt: string | null | undefined): string => (fmt === 'jpeg' ? 'image/jpeg' : fmt === 'webp' ? 'image/webp' : 'image/png');
+const isHostedImageGenerationTool = (tool: OpenAIResponsesTool<TextValue>): tool is OpenAIResponsesImageGenerationTool<TextValue> =>
+  tool.type === 'image_generation';
+const isRemoteImageSource = (source: ImageSourceReference): source is RemoteImageSource => 'wireUrl' in source;
+const abortedSlot = (reason?: unknown): HostedToolSlotReturn => ({ aborted: true, ...(reason === undefined ? {} : { reason }) });
 
-type IntegerInRangeResult =
-  | { readonly ok: true; readonly value: number | undefined }
-  | { readonly ok: false; readonly error: PrepareConfigError };
-
-const integerInRange = (value: unknown, param: string, min: number, max: number): IntegerInRangeResult => {
-  if (value === undefined || value === null) return { ok: true, value: undefined };
-  const parsed = readSafeJsonInteger(value);
-  if (parsed === undefined) {
-    return {
-      ok: false,
-      error: { message: `Invalid value: ${JSON.stringify(value)}. Expected an integer in [${min}, ${max}].`, param, code: 'invalid_value' },
-    };
-  }
-  if (parsed < min) {
-    return {
-      ok: false,
-      error: { message: `Invalid value: ${parsed}. Expected an integer >= ${min}.`, param, code: 'integer_below_min_value' },
-    };
-  }
-  if (parsed > max) {
-    return {
-      ok: false,
-      error: { message: `Invalid value: ${parsed}. Expected an integer <= ${max}.`, param, code: 'integer_above_max_value' },
-    };
-  }
-  return { ok: true, value: parsed };
+const parseDataUrlHeader = (header: string): { readonly suppliedMimeType: string; readonly isBase64: boolean } | null => {
+  if (header.length < 6 || header.slice(0, 5).toLowerCase() !== 'data:' || !header.endsWith(',')) return null;
+  const meta = header.slice(5, -1);
+  const semi = meta.indexOf(';');
+  return semi === -1
+    ? { suppliedMimeType: meta, isBase64: false }
+    : { suppliedMimeType: meta.slice(0, semi), isBase64: meta.slice(meta.lastIndexOf(';') + 1).toLowerCase() === 'base64' };
 };
 
-// https://developers.openai.com/api/docs/guides/tools-image-generation
-const validateHostedImageGenerationEntry = (
-  tool: OpenAIResponsesImageGenerationTool<TextValue>,
-  toolPath: string,
-): PrepareConfigResult => {
-  const path = (field: string): string => `${toolPath}.${field}`;
-
-  for (const key of Object.keys(tool)) {
-    if (!KNOWN_TOOL_FIELDS.has(key) && (tool as Record<string, unknown>)[key] !== undefined) {
-      return {
-        ok: false,
-        error: { message: `Unknown parameter: '${path(key)}'.`, param: path(key), code: 'unknown_parameter' },
-      };
-    }
+const splitDataUrl = (value: TextValue):
+  | { readonly kind: 'data'; readonly suppliedMimeType: string; readonly isBase64: boolean; readonly body: TextValue }
+  | { readonly kind: 'not-data' | 'malformed' | 'unspill' } => {
+  if (typeof value === 'string') {
+    if (value.slice(0, 5).toLowerCase() !== 'data:') return { kind: 'not-data' };
+    const comma = value.indexOf(',');
+    const parsed = comma === -1 ? null : parseDataUrlHeader(value.slice(0, comma + 1));
+    return parsed === null ? { kind: 'malformed' } : { kind: 'data', ...parsed, body: value.slice(comma + 1) };
   }
-
-  const modelRaw = tool.model;
-  if (modelRaw !== undefined && modelRaw !== null && (typeof modelRaw !== 'string' || modelRaw.length === 0)) {
-    return {
-      ok: false,
-      error: { message: `Invalid value: ${JSON.stringify(modelRaw)}. Expected a non-empty model id.`, param: path('model'), code: 'invalid_value' },
-    };
+  const first = value.chunks[0];
+  if (first === undefined) return { kind: 'malformed' };
+  if (first.kind === 'blob') return first.blob.encoding === 'utf8' ? { kind: 'unspill' } : { kind: 'not-data' };
+  if (/^https?:\/\//i.test(first.text)) return { kind: 'unspill' };
+  const secondIsUtf8Blob = value.chunks[1]?.kind === 'blob' && value.chunks[1].blob.encoding === 'utf8';
+  if (first.text.slice(0, 5).toLowerCase() !== 'data:') {
+    const lower = first.text.toLowerCase();
+    return secondIsUtf8Blob && ('data:'.startsWith(lower) || 'http://'.startsWith(lower) || 'https://'.startsWith(lower))
+      ? { kind: 'unspill' }
+      : { kind: 'not-data' };
   }
-  for (const key of choiceKeys) {
-    const value = tool[key];
-    const allowed: readonly string[] = imageChoices[key];
-    if (value != null && !allowed.includes(value)) {
-      return { ok: false, error: invalidValue(path(key), value, allowed) };
-    }
-  }
-  const { size, quality, output_format, background, moderation, action, input_fidelity } = tool as Partial<ImageOptions>;
-  const compression = integerInRange(tool.output_compression, path('output_compression'), 0, 100);
-  if (!compression.ok) return compression;
-  const partialImages = integerInRange(tool.partial_images, path('partial_images'), 0, 3);
-  if (!partialImages.ok) return partialImages;
-
-  // https://github.com/openai/openai-openapi/blob/5162af98d3147432c14680df789e8e12d4891e6b/openapi.yaml#L51524-L51539
-  const maskField = tool.input_image_mask;
-  let mask: ImageSourceReference | undefined;
-  if (maskField !== undefined && maskField !== null) {
-    if (typeof maskField !== 'object' || Array.isArray(maskField)) {
-      return { ok: false, error: invalidValue(path('input_image_mask'), maskField, ['{ image_url }']) };
-    }
-    const maskInput = maskField as { image_url?: unknown; file_id?: unknown };
-    const fileIdError: PrepareConfigError | null = typeof maskInput.file_id === 'string' && maskInput.file_id.length > 0
-      ? {
-          message: 'Floway cannot resolve input_image_mask.file_id; remove file_id and provide image_url alone.',
-          param: path('input_image_mask.file_id'),
-          code: 'unsupported_image_source',
-        }
-      : null;
-    const rawMaskUrl = maskInput.image_url;
-    if (!isTextValue(rawMaskUrl) || !isTextValueNonEmpty(rawMaskUrl)) {
-      if (fileIdError !== null) return { ok: false, error: fileIdError };
-      return { ok: false, error: invalidValue(path('input_image_mask'), maskField, ['{ image_url }']) };
-    }
-    const invalidMaskBase64Error = (): PrepareConfigError => ({
-      message: 'image_generation input_image_mask.image_url must contain valid base64 image data.',
-      param: path('input_image_mask.image_url'),
-      code: 'invalid_value',
-    });
-    if (isLazyText(rawMaskUrl)) {
-      const lazyMask = inspectLazyInlineImage(rawMaskUrl, 'image/png');
-      if (lazyMask.kind === 'lazy') {
-        if (fileIdError !== null) return { ok: false, error: fileIdError };
-        mask = lazyMask.source;
-      } else if (lazyMask.kind === 'invalid') {
-        return { ok: false, error: invalidMaskBase64Error() };
-      } else {
-        throw new Error('Unspilled LazyText required in image_generation input_image_mask.image_url');
-      }
-    } else if (/^https?:\/\//i.test(rawMaskUrl)) {
-      mask = {
-        wireUrl: rawMaskUrl,
-        invalidUrlParam: path('input_image_mask.image_url'),
-        ...(fileIdError === null ? {} : { afterMaterializationError: fileIdError }),
-      };
-    } else {
-      const decodedMask = decodeInlineImage(rawMaskUrl);
-      if (decodedMask === null) {
-        return { ok: false, error: invalidMaskBase64Error() };
-      }
-      if (fileIdError !== null) return { ok: false, error: fileIdError };
-      mask = decodedMask;
-    }
-  }
-
+  const comma = first.text.indexOf(',');
+  if (comma === -1) return secondIsUtf8Blob ? { kind: 'unspill' } : { kind: 'malformed' };
+  const parsed = parseDataUrlHeader(first.text.slice(0, comma + 1));
+  if (parsed === null) return { kind: 'malformed' };
+  const tail = first.text.slice(comma + 1);
   return {
-    ok: true,
-    config: {
-      model: modelRaw ?? DEFAULT_IMAGE_MODEL,
-      ...(size != null ? { size } : {}),
-      ...(quality != null ? { quality } : {}),
-      ...(output_format != null ? { output_format } : {}),
-      ...(background != null ? { background } : {}),
-      ...(moderation != null ? { moderation } : {}),
-      ...(compression.value !== undefined ? { output_compression: compression.value } : {}),
-      ...(partialImages.value !== undefined ? { partial_images: partialImages.value } : {}),
-      ...(input_fidelity != null ? { input_fidelity } : {}),
-      ...(mask !== undefined ? { mask } : {}),
-      action: action ?? 'auto',
-    },
+    kind: 'data',
+    ...parsed,
+    body: createLazyText([...(tail.length > 0 ? [{ kind: 'inline' as const, text: tail }] : []), ...value.chunks.slice(1)]),
   };
 };
 
-const prepareImageGenerationConfig = (
-  declarations: readonly { tool: OpenAIResponsesTool<TextValue>; path: string }[],
-): PrepareConfigResult => {
-  let config: ImageGenerationConfig | undefined;
-  for (const { tool, path } of declarations) {
-    if (!isHostedImageGenerationTool(tool)) continue;
-    const validated = validateHostedImageGenerationEntry(tool, path);
-    if (!validated.ok) return validated;
-    config = validated.config;
+const decodeBase64Payload = (body: TextValue, mimeType: string, cache?: Map<string, ImageSource | null>): ImageSource | null | 'unspill' => {
+  if (isLazyText(body)) {
+    const byteLength = strictBinaryLazyBase64DecodedByteLength(body);
+    return byteLength === null ? 'unspill' : { kind: 'lazy', lazyBase64: body, byteLength, mimeType };
   }
-  if (config === undefined) {
-    return { ok: false, error: { message: 'No image_generation tool present.', param: 'tools', code: 'unknown_parameter' } };
+  const cacheKey = `${mimeType}\u0000${body}`;
+  if (cache?.has(cacheKey)) return cache.get(cacheKey) ?? null;
+  try {
+    const decoded: ImageSource = { kind: 'eager', bytes: toOwnedBytes(decodeForgivingBase64(body)), mimeType };
+    cache?.set(cacheKey, decoded);
+    return decoded;
+  } catch {
+    cache?.set(cacheKey, null);
+    return null;
   }
-  return { ok: true, config };
 };
 
-const buildImageGenerationFunctionTool = (
-  _canonical: OpenAIResponsesImageGenerationTool<TextValue>,
-  name: string,
-): OpenAIResponsesFunctionTool => ({
-  type: 'function',
-  name,
-  description:
-    'Generate an image from a text description, or edit an attached image per instructions. '
-    + 'Use it whenever the user asks for a picture, drawing, illustration, photo, diagram, or any visual, '
-    + 'or wants to modify an attached image. Generate directly without asking for confirmation, '
-    + 'and do not describe or comment on the image after generating it.',
-  parameters: {
-    type: 'object',
-    properties: {
-      prompt: { type: 'string', description: 'Detailed description of the image to generate or the edit to perform.' },
-    },
-    required: [],
-    additionalProperties: false,
-  },
-  strict: false,
-});
-
-const synthesizeImageGenerationCallId = (): string =>
-  createRandomOpenAIResponsesItemId('image_generation_call');
-
-interface InputImageEntry {
-  readonly image: OpenAIResponsesInputImage<TextValue>;
-  readonly path: string;
-}
-
-const inputImagesOf = (item: CanonicalOpenAIResponsesInputItem<TextValue>, inputIndex: number): InputImageEntry[] => {
-  const content = item.type === 'message'
-    ? item.content
-    : item.type === 'function_call_output' || item.type === 'custom_tool_call_output'
-      ? item.output
-      : undefined;
-  if (!Array.isArray(content)) return [];
-  const field = item.type === 'message' ? 'content' : 'output';
-  return content.flatMap((block, contentIndex) => (block.type === 'input_image'
-    ? [{ image: block, path: `input[${inputIndex}].${field}[${contentIndex}]` }]
-    : []));
+type InputImageParseFailure = {
+  readonly ok: false;
+  readonly reason: 'invalid_format' | 'missing_base64_separator' | 'unsupported_mime' | 'invalid_base64';
+  readonly mimeType?: string;
 };
 
-interface ImageOperationError {
-  readonly message: string;
-  readonly errorType: string;
-  readonly param: string | null;
-  readonly code: string | null;
-}
-
-type RemoteImageFailure =
-  | Exclude<ExternalImageFetchResult, { readonly type: 'success' }>
-  | { readonly type: 'invalid-image' }
-  | { readonly type: 'aggregate-too-large' };
-
-const INVALID_REMOTE_IMAGE_MESSAGE = "The image data you provided does not represent a valid image. Please check your input and try again with one of the supported image formats: ['image/jpeg', 'image/png', 'image/gif', 'image/webp'].";
-const REMOTE_IMAGE_TIMEOUT_MESSAGE = 'Unable to download content from the provided URL before the timeout. Check that the URL is publicly accessible and responds promptly, or upload the file and provide a file_id instead.';
-const REMOTE_MASK_ERROR: ImageOperationError = {
-  message: 'There was an issue with your request. Please check your inputs and try again',
-  errorType: 'invalid_request_error',
-  param: null,
-  code: null,
+const parseInputImageDataUrl = (
+  value: TextValue,
+  cache?: Map<string, ImageSource | null>,
+): { readonly ok: true; readonly source: ImageSource } | InputImageParseFailure | 'unspill' => {
+  const split = splitDataUrl(value);
+  if (split.kind === 'unspill') return 'unspill';
+  if (split.kind !== 'data') return { ok: false, reason: 'invalid_format' };
+  const mimeType = mediaTypeEssence(split.suppliedMimeType);
+  if (!isImageMediaType(mimeType) || mimeType === null) return { ok: false, reason: 'unsupported_mime', mimeType: split.suppliedMimeType };
+  if (!split.isBase64) return { ok: false, reason: 'missing_base64_separator' };
+  const source = decodeBase64Payload(split.body, mimeType, cache);
+  return source === 'unspill' ? 'unspill' : source === null ? { ok: false, reason: 'invalid_base64' } : { ok: true, source };
 };
 
-const invalidRemoteUrlError = (param: string): ImageOperationError => ({
-  message: `Invalid '${param}'. Expected a valid URL, but got a value with an invalid format.`,
-  errorType: 'invalid_request_error',
-  param,
-  code: 'invalid_value',
-});
-
-const remoteInputError = (source: RemoteImageSource, failure: RemoteImageFailure): ImageOperationError => {
-  if (failure.type === 'invalid-url') return invalidRemoteUrlError(source.invalidUrlParam);
-  if (failure.type === 'invalid-image' || failure.type === 'empty-body') {
-    return {
-      message: INVALID_REMOTE_IMAGE_MESSAGE,
-      errorType: 'invalid_request_error',
-      param: 'input',
-      code: 'invalid_value',
-    };
+const parseInlineImage = (value: TextValue, fallbackMime = 'image/png', cache?: Map<string, ImageSource | null>): ImageSource | null | 'unspill' => {
+  if (typeof value === 'string' && /^https?:\/\//i.test(value)) return null;
+  const split = splitDataUrl(value);
+  if (split.kind === 'unspill') return 'unspill';
+  if (split.kind === 'malformed') return null;
+  if (split.kind === 'data') {
+    return split.isBase64 ? decodeBase64Payload(split.body, mediaTypeEssence(split.suppliedMimeType) ?? fallbackMime, cache) : null;
   }
-  if (failure.type === 'timeout') {
-    return {
-      message: REMOTE_IMAGE_TIMEOUT_MESSAGE,
-      errorType: 'invalid_request_error',
-      param: 'url',
-      code: 'invalid_value',
-    };
-  }
-  const status = failure.type === 'http-error' || failure.type === 'invalid-redirect'
-    ? failure.status
-    : undefined;
-  return {
-    message: status === undefined
-      ? 'Error while downloading file.'
-      : `Error while downloading file. Upstream status code: ${status}.`,
-    errorType: 'invalid_request_error',
-    param: 'url',
-    code: 'invalid_value',
-  };
-};
-
-const supportedImageMimeFromBytes = (bytes: Uint8Array): string | null => {
-  if (dimensionsFromBytes(bytes) === null) return null;
-  return sniffImageMimeFromPrefix(bytes);
-};
-
-const createRemoteImageMaterializer = (
-  fetchExternalImage: ExternalImageFetcher,
-  requestSignal: AbortSignal,
-) => {
-  const materialized = new Map<string, ImageSource>();
-  const materializedByData = new Map<Uint8Array, ImageSource>();
-  let materializedBytes = 0;
-
-  const materialize = async (
-    source: RemoteImageSource,
-  ): Promise<{ readonly ok: true; readonly source: ImageSource } | { readonly ok: false; readonly failure: RemoteImageFailure }> => {
-    const fetched = await fetchExternalImage(source.wireUrl, requestSignal);
-    if (fetched.type !== 'success') return { ok: false, failure: fetched };
-
-    const cached = materializedByData.get(fetched.data);
-    if (cached !== undefined) return { ok: true, source: cached };
-
-    const mimeType = supportedImageMimeFromBytes(fetched.data);
-    if (mimeType === null) return { ok: false, failure: { type: 'invalid-image' } };
-    if (materializedBytes + fetched.data.byteLength > MAX_REMOTE_IMAGE_TOTAL_BYTES) {
-      return { ok: false, failure: { type: 'aggregate-too-large' } };
-    }
-
-    materializedBytes += fetched.data.byteLength;
-    const result: ImageSource = { kind: 'eager', bytes: toOwnedBytes(fetched.data), mimeType };
-    materializedByData.set(fetched.data, result);
-    return { ok: true, source: result };
-  };
-
-  return {
-    async inputs(sources: readonly RemoteImageSource[]): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: ImageOperationError }> {
-      for (const source of sources) {
-        const result = await materialize(source);
-        if (!result.ok) return { ok: false, error: remoteInputError(source, result.failure) };
-        materialized.set(source.wireUrl, result.source);
-      }
-      return { ok: true };
-    },
-    async mask(source: RemoteImageSource): Promise<{ readonly ok: true; readonly source: ImageSource } | { readonly ok: false; readonly error: ImageOperationError }> {
-      const result = await materialize(source);
-      if (!result.ok) {
-        return {
-          ok: false,
-          error: result.failure.type === 'invalid-url'
-            ? invalidRemoteUrlError(source.invalidUrlParam)
-            : REMOTE_MASK_ERROR,
-        };
-      }
-      materialized.set(source.wireUrl, result.source);
-      return { ok: true, source: result.source };
-    },
-    cached(source: RemoteImageSource): ImageSource {
-      const result = materialized.get(source.wireUrl);
-      if (result === undefined) {
-        throw new Error('image_generation live source invariant violated after request validation: remote image URL was not materialized');
-      }
-      return result;
-    },
-  };
-};
-
-type ImageSourceIssue =
-  | { readonly kind: 'native'; readonly error: ImageOperationError }
-  | { readonly kind: 'gateway'; readonly error: ImageOperationError }
-  | { readonly kind: 'invariant'; readonly message: string };
-
-const inputImageDecodeError = (
-  path: string,
-  failure: Exclude<InputImageDecodeResult, { readonly ok: true }>,
-): ImageOperationError => {
-  if (failure.reason === 'invalid_format') return invalidRemoteUrlError(path);
-  const expected = `Invalid '${path}'. Expected a base64-encoded data URL with an image MIME type (e.g. 'data:image/png;base64,aW1nIGJ5dGVzIGhlcmU=')`;
-  const detail = failure.reason === 'missing_base64_separator'
-    ? "a value without the ';base64' separator."
-    : failure.reason === 'unsupported_mime'
-      ? `unsupported MIME type '${failure.mimeType ?? ''}'.`
-      : 'an invalid base64-encoded value.';
-  return {
-    message: `${expected}, but got ${detail}`,
-    errorType: 'invalid_request_error',
-    param: path,
-    code: 'invalid_value',
-  };
-};
-
-interface ImageSourceInspection {
-  readonly sources: ImageSourceReference[];
-  readonly issue?: ImageSourceIssue;
-}
-
-const inspectImageSourcesWithCache = (
-  input: readonly CanonicalOpenAIResponsesInputItem<TextValue>[],
-  decodedSources: Map<string, ImageSource | null>,
-): ImageSourceInspection => {
-  const sources: ImageSourceReference[] = [];
-  let issue: ImageSourceIssue | undefined;
-  for (const [inputIndex, item] of input.entries()) {
-    for (const { image, path } of inputImagesOf(item, inputIndex)) {
-      const rawImageUrl = image.image_url;
-      const hasImageUrl = isTextValue(rawImageUrl) && isTextValueNonEmpty(rawImageUrl);
-      const fileId = typeof image.file_id === 'string' && image.file_id.length > 0 ? image.file_id : null;
-      if (hasImageUrl && fileId !== null) {
-        return {
-          sources,
-          issue: {
-            kind: 'native',
-            error: {
-              message: `Mutually exclusive parameters: '${path}'. Ensure you are only providing one of: 'file_id' or 'image_url'.`,
-              errorType: 'invalid_request_error',
-              param: path,
-              code: 'mutually_exclusive_parameters',
-            },
-          },
-        };
-      }
-      if (hasImageUrl) {
-        if (isLazyText(rawImageUrl)) {
-          const lazyParsed = inspectLazyInputImageUrl(rawImageUrl);
-          if (lazyParsed.kind === 'lazy') {
-            sources.push(lazyParsed.source);
-            continue;
-          }
-          if (lazyParsed.kind === 'error') {
-            return {
-              sources,
-              issue: { kind: 'native', error: inputImageDecodeError(`${path}.image_url`, lazyParsed.failure) },
-            };
-          }
-          throw new Error(`Unspilled LazyText required in image_generation ${path}.image_url`);
-        }
-        if (/^https?:\/\//i.test(rawImageUrl)) {
-          sources.push({ wireUrl: rawImageUrl, invalidUrlParam: `${path}.image_url` });
-          continue;
-        }
-        const decoded = decodeInputImageDataUrl(rawImageUrl, decodedSources);
-        if (!decoded.ok) {
-          return {
-            sources,
-            issue: { kind: 'native', error: inputImageDecodeError(`${path}.image_url`, decoded) },
-          };
-        }
-        sources.push(decoded.source);
-        continue;
-      }
-      if (fileId !== null) {
-        issue ??= {
-          kind: 'gateway',
-          error: {
-            message: "Floway cannot use file IDs as edit sources; provide an inline image data URL or set image_generation.action to 'generate'.",
-            errorType: 'invalid_request_error',
-            param: `${path}.file_id`,
-            code: 'unsupported_image_source',
-          },
-        };
-      } else {
-        return {
-          sources,
-          issue: {
-            kind: 'native',
-            error: {
-              message: `Missing mutually exclusive parameters: '${path}'. Ensure you are providing exactly one of: 'file_id' or 'image_url'.`,
-              errorType: 'invalid_request_error',
-              param: path,
-              code: 'missing_mutually_exclusive_parameters',
-            },
-          },
-        };
-      }
-    }
-    if (item.type === 'image_generation_call') {
-      const rawResult = item.result;
-      if (isTextValue(rawResult) && isTextValueNonEmpty(rawResult)) {
-        const fallbackMime = outputFormatMime(item.output_format);
-        if (isLazyText(rawResult)) {
-          const lazyParsed = inspectLazyInlineImage(rawResult, fallbackMime);
-          if (lazyParsed.kind === 'lazy') {
-            sources.push(lazyParsed.source);
-            continue;
-          }
-          if (lazyParsed.kind === 'invalid') {
-            return {
-              sources,
-              issue: {
-                kind: 'invariant',
-                message: `Stored image_generation_call at input[${inputIndex}] contains invalid result bytes.`,
-              },
-            };
-          }
-          throw new Error(`Unspilled LazyText required in image_generation input[${inputIndex}].result`);
-        }
-        const decoded = decodeInlineImage(rawResult, fallbackMime, decodedSources);
-        if (decoded === null) {
-          return {
-            sources,
-            issue: {
-              kind: 'invariant',
-              message: `Stored image_generation_call at input[${inputIndex}] contains invalid result bytes.`,
-            },
-          };
-        }
-        sources.push(decoded);
-      }
-    }
-  }
-  return { sources, ...(issue === undefined ? {} : { issue }) };
-};
-
-const createImageSourceInspector = (): ((input: readonly CanonicalOpenAIResponsesInputItem<TextValue>[]) => ImageSourceInspection) => {
-  const decodedSources = new Map<string, ImageSource | null>();
-  return input => inspectImageSourcesWithCache(input, decodedSources);
-};
-
-const resolveImageOperation = (
-  config: ImageGenerationConfig,
-  inspection: ImageSourceInspection,
-):
-  | { readonly ok: true; readonly action: 'generate' | 'edit'; readonly sources: readonly ImageSourceReference[] }
-  | { readonly ok: false; readonly error: ImageOperationError } => {
-  const { sources, issue } = inspection;
-  if (issue?.kind === 'native') return { ok: false, error: issue.error };
-  if (issue?.kind === 'invariant') throw new Error(issue.message);
-  if (issue?.kind === 'gateway' && config.action !== 'generate') return { ok: false, error: issue.error };
-
-  const hasEditContext = sources.length > 0 || config.mask !== undefined;
-  const action = config.action === 'edit' || (config.action === 'auto' && hasEditContext)
-    ? 'edit'
-    : 'generate';
-
-  if (config.action === 'edit' && !hasEditContext) {
-    return {
-      ok: false,
-      error: {
-        message: "ImageGenTool action 'edit' requires an image, mask, or previous context",
-        errorType: 'image_generation_user_error',
-        param: 'input',
-        code: null,
-      },
-    };
-  }
-
-  const editSources = action === 'edit' && sources.length === 0 && config.mask !== undefined
-    ? [config.mask]
-    : sources;
-  return { ok: true, action, sources: action === 'edit' ? editSources : [] };
-};
-
-interface ImageError {
-  readonly type: string;
-  readonly code: string | null;
-  readonly message: string;
-  readonly retryable: boolean;
-}
-
-interface EchoFields {
-  output_format?: 'png' | 'jpeg';
-  quality?: 'low' | 'medium' | 'high';
-  background?: 'transparent' | 'opaque';
-  size?: string;
-}
-
-type ImageOutcome =
-  | { readonly ok: true; readonly b64: string; readonly echo: EchoFields }
-  | { readonly ok: false; readonly error: ImageError };
-
-type ImageStreamOutcome =
-  | ImageOutcome
-  | { readonly ok: false; readonly aborted: true; readonly reason?: unknown };
-
-const extractEcho = (source: unknown): EchoFields => {
-  if (source === null || typeof source !== 'object') return {};
-  const s = source as Record<string, unknown>;
-  const echo: EchoFields = {};
-  if (s.output_format === 'png' || s.output_format === 'jpeg') echo.output_format = s.output_format;
-  if (s.quality === 'low' || s.quality === 'medium' || s.quality === 'high') echo.quality = s.quality;
-  if (s.background === 'transparent' || s.background === 'opaque') echo.background = s.background;
-  if (typeof s.size === 'string') echo.size = s.size;
-  return echo;
-};
-
-const RETRYABLE_IMAGE_ERROR_CODES = new Set([
-  'EngineOverloaded',
-  'server_error',
-  'image_generation_server_error',
-  'image_generation_failed',
-]);
-
-const isRetryableImageError = (code: string | null, type?: string): boolean =>
-  (code !== null && RETRYABLE_IMAGE_ERROR_CODES.has(code))
-  || (type !== undefined && RETRYABLE_IMAGE_ERROR_CODES.has(type));
-
-const imageOutcomeFromOperationError = (
-  error: Extract<OperationError<OpenAIErrorBodyEx>, { readonly kind: 'protocol' | 'raw' }>,
-): ImageOutcome => {
-  const { status } = error.head;
-  let parsedType: string | undefined;
-  let parsedCode: string | null | undefined;
-  let parsedMessage: string | undefined;
-  const errObj = error.kind === 'protocol'
-    ? error.error.error
-    : error.body.kind === 'json' && isJsonObject(error.body.value) && isJsonObject(error.body.value.error)
-      ? error.body.value.error
-      : undefined;
-  if (errObj !== undefined) {
-    if (typeof errObj.type === 'string') parsedType = errObj.type;
-    if (typeof errObj.code === 'string' || errObj.code === null) parsedCode = errObj.code;
-    if (typeof errObj.message === 'string') parsedMessage = errObj.message;
-  }
-  const code: string | null = parsedCode ?? (status >= 500 ? 'server_error' : null);
-  const type = parsedType ?? 'image_generation_error';
-  const message = parsedMessage ?? `Image backend returned HTTP ${status}`;
-  return {
-    ok: false,
-    error: { type, code, message, retryable: isRetryableImageError(code, type) },
-  };
-};
-
-const extractImageOutcomeFromResult = (parsed: OpenAIImagesResultEx): ImageOutcome => {
-  const first = Array.isArray(parsed.data) && parsed.data.length > 0
-    ? parsed.data[0]
-    : undefined;
-  const b64 = typeof first?.b64_json === 'string' ? first.b64_json : null;
-  if (b64 === null) {
-    return {
-      ok: false,
-      error: {
-        type: 'image_generation_error',
-        message: 'Image backend response did not contain image bytes.',
-        code: 'server_error',
-        retryable: true,
-      },
-    };
-  }
-  return { ok: true, b64, echo: extractEcho(parsed) };
-};
-
-// https://github.com/openai/openai-python/blob/d76d8c11c1da9f97aa8a0aaee8ccd44d2bc8f5e7/src/openai/_base_client.py#L789
-const parseRetryAfterMs = (headers: HttpHeaders): number | null => {
-  for (const name of ['retry-after-ms', 'x-ms-retry-after-ms']) {
-    const raw = getHeader(headers, name);
-    if (raw === undefined) continue;
-    const ms = Number(raw);
-    if (Number.isFinite(ms) && ms > 0) return ms;
-  }
-  const ra = getHeader(headers, 'retry-after');
-  if (ra !== undefined) {
-    const seconds = Number(ra);
-    if (Number.isFinite(seconds) && seconds > 0) return seconds * 1000;
-    const httpDateMs = Date.parse(ra);
-    if (!Number.isNaN(httpDateMs)) {
-      const delta = httpDateMs - Date.now();
-      if (delta > 0) return delta;
-    }
-  }
-  return null;
+  return decodeBase64Payload(value, fallbackMime, cache);
 };
 
 const imageParameters = (prompt: string, config: ImageGenerationConfig) => ({
@@ -1118,473 +194,513 @@ const imageParameters = (prompt: string, config: ImageGenerationConfig) => ({
   ...(config.output_compression !== undefined ? { output_compression: config.output_compression } : {}),
 });
 
-const buildGenerationsPayload = (
+const buildPreparedEditsRequest = async (
   prompt: string,
-  config: ImageGenerationConfig,
+  config: Omit<ImageGenerationConfig, 'mask'> & { readonly mask?: ImageSource },
+  sources: readonly ImageSource[],
   stream: boolean,
-): OpenAIImagesGenerationsPayload => ({
-  ...imageParameters(prompt, config),
-  ...(stream ? { stream: true, partial_images: config.partial_images } : {}),
-});
+  imageProcessor: ImageProcessor,
+  fileStore: LazyTextBlobStore,
+): Promise<OpenAIImagesEditsRequest> => {
+  const sniffedByLazyKey = new Map<string, Promise<string | null>>();
+  const transcodedByKey = new Map<string, Promise<Uint8Array<ArrayBuffer>>>();
+  const bySource = new Map<ImageSource, Promise<(stem: string) => UploadedFile>>();
 
-const preparedToUploadedFile = (source: PreparedImageSource, name: string): UploadedFile =>
-  (source.kind === 'lazy'
-    ? {
-        name,
-        mediaType: source.mimeType,
-        lazyBase64: source.lazyBase64,
-        byteLength: source.byteLength,
+  const prepareSource = (source: ImageSource): Promise<(stem: string) => UploadedFile> => {
+    const cached = bySource.get(source);
+    if (cached !== undefined) return cached;
+    const pending = (async (): Promise<(stem: string) => UploadedFile> => {
+      const lazyKey = source.kind === 'lazy'
+        ? source.lazyBase64.chunks.map(c => (c.kind === 'inline' ? `i:${c.text}` : `b:${c.blob.fileKey}\0${c.blob.encoding}\0${c.blob.rawByteLength}`)).join('\u0001')
+        : undefined;
+      let sniff = lazyKey === undefined ? undefined : sniffedByLazyKey.get(lazyKey);
+      if (source.kind === 'lazy' && sniff === undefined) {
+        sniff = readLazyBase64PrefixBytes(source.lazyBase64, IMAGE_HEADER_SNIFF_BYTES, fileStore).then(sniffImageMimeFromPrefix);
+        sniffedByLazyKey.set(lazyKey!, sniff);
       }
-    : {
-        name,
-        mediaType: source.mimeType,
-        bytes: source.bytes,
-      });
+      const sniffedMime = source.kind === 'lazy' ? await sniff! : sniffImageMimeFromPrefix(source.bytes);
 
-const buildEditsRequest = (
-  prompt: string,
-  config: ImageGenerationConfig,
-  sources: readonly PreparedImageSource[],
-  mask: PreparedImageSource | undefined,
-  stream: boolean,
-): OpenAIImagesEditsRequest => {
-  const parameters: Record<string, string | number | boolean> = {
-    ...imageParameters(prompt, config),
-    ...(config.input_fidelity === undefined ? {} : { input_fidelity: config.input_fidelity }),
-    ...(stream && config.partial_images !== undefined ? { stream: true, partial_images: config.partial_images } : {}),
+      const effectiveMime = sniffedMime ?? source.mimeType;
+      const supportedMime = editSupportedMime(effectiveMime);
+      if (supportedMime !== null) {
+        const ext = editFileExt(supportedMime);
+        return source.kind === 'lazy'
+          ? stem => ({ name: `${stem}.${ext}`, mediaType: supportedMime, lazyBase64: source.lazyBase64, byteLength: source.byteLength })
+          : stem => ({ name: `${stem}.${ext}`, mediaType: supportedMime, bytes: source.bytes });
+      }
+
+      const onlyChunk = source.kind === 'lazy' && source.lazyBase64.chunks.length === 1 ? source.lazyBase64.chunks[0] : undefined;
+      const singleBlob: ExternalBlobRef | null = onlyChunk?.kind === 'blob' && onlyChunk.blob.encoding === 'base64-binary' ? onlyChunk.blob : null;
+      let contentKey: string;
+      let preloadedBytes: Uint8Array<ArrayBuffer> | undefined;
+      if (singleBlob !== null) {
+        if (singleBlob.textHash === undefined) throw new Error(`External lazy-text image blob missing textHash: ${singleBlob.fileKey}`);
+        contentKey = `${effectiveMime}\u0000blob:${singleBlob.textHash}`;
+      } else {
+        preloadedBytes = source.kind === 'eager' ? source.bytes : toOwnedBytes(await readLazyBase64Bytes(source.lazyBase64, fileStore));
+        contentKey = `${effectiveMime}\u0000${encodeHex(new Uint8Array(await crypto.subtle.digest('SHA-256', preloadedBytes)))}`;
+      }
+
+      // https://github.com/openai/openai-node/blob/ec2f57fd0d66e94782656b986d7b3eb03225369c/src/resources/images.ts#L560-L572
+      let transcoded = transcodedByKey.get(contentKey);
+      if (transcoded === undefined) {
+        const rawPromise = preloadedBytes !== undefined ? Promise.resolve(preloadedBytes) : (source.kind === 'eager' ? Promise.resolve(source.bytes) : readLazyBase64Bytes(source.lazyBase64, fileStore));
+        transcoded = rawPromise.then(raw => imageProcessor.compressToWebp(raw, null)).then(toOwnedBytes);
+        transcodedByKey.set(contentKey, transcoded);
+      }
+      const webpBytes = await transcoded;
+      const webpMime: EditMime = 'image/webp';
+      return stem => ({ name: `${stem}.webp`, mediaType: webpMime, bytes: webpBytes });
+    })();
+    bySource.set(source, pending);
+    return pending;
   };
-  const images = sources.map((source, index) => ({
-    type: 'upload' as const,
-    file: preparedToUploadedFile(source, `image_${index}.${editFileExt(source.mimeType)}`),
-  }));
-  const maskSource = mask === undefined
-    ? undefined
-    : {
-        type: 'upload' as const,
-        file: preparedToUploadedFile(mask, `mask.${editFileExt(mask.mimeType)}`),
-      };
+
+  const [preparedSources, preparedMask] = await Promise.all([
+    Promise.all(sources.map(prepareSource)),
+    config.mask === undefined ? Promise.resolve(undefined) : prepareSource(config.mask),
+  ]);
   return {
-    images,
-    ...(maskSource === undefined ? {} : { mask: maskSource }),
-    parameters,
+    images: preparedSources.map((makeFile, index) => ({ type: 'upload' as const, file: makeFile(`image_${index}`) })),
+    ...(preparedMask === undefined ? {} : { mask: { type: 'upload' as const, file: preparedMask('mask') } }),
+    parameters: {
+      ...imageParameters(prompt, config),
+      ...(config.input_fidelity === undefined ? {} : { input_fidelity: config.input_fidelity }),
+      ...(stream && config.partial_images !== undefined ? { stream: true, partial_images: config.partial_images } : {}),
+    },
   };
 };
 
-const imageReplayInputs = (
-  item: Pick<
-    OpenAIResponsesInputImageGenerationCall<TextValue>,
-    'action' | 'revised_prompt' | 'size' | 'quality' | 'output_format' | 'background'
-  >,
-) => ({
-  action: item.action,
-  revised_prompt: item.revised_prompt,
-  size: item.size,
-  quality: item.quality,
-  output_format: item.output_format,
-  background: item.background,
-});
+const integerInRange = (value: unknown, param: string, min: number, max: number): number | undefined | InvalidRequest => {
+  if (value === undefined || value === null) return undefined;
+  const parsed = readSafeJsonInteger(value);
+  if (parsed === undefined) return invalidRequest(`Invalid value: ${JSON.stringify(value)}. Expected an integer in [${min}, ${max}].`, param, 'invalid_value');
+  if (parsed < min) return invalidRequest(`Invalid value: ${parsed}. Expected an integer >= ${min}.`, param, 'integer_below_min_value');
+  if (parsed > max) return invalidRequest(`Invalid value: ${parsed}. Expected an integer <= ${max}.`, param, 'integer_above_max_value');
+  return parsed;
+};
 
-const imageTerminal = (
-  prompt: string,
-  action: 'generate' | 'edit',
-  outcome: ImageOutcome,
-): HostedToolSlotResult => {
-  if (!outcome.ok) {
-    const item: HostedToolOutputItem & Omit<OpenAIResponsesOutputImageGenerationCall, 'id'> = {
-      type: 'image_generation_call',
-      status: 'failed',
-      result: null,
-      revised_prompt: prompt,
-      error: {
-        message: outcome.error.message,
-        code: outcome.error.code,
-        type: outcome.error.type,
-        param: null,
-      },
-    };
-    return { item, endEvents: [], replayData: imageReplayInputs(item) };
+// https://developers.openai.com/api/docs/guides/tools-image-generation
+const validateHostedImageGenerationEntry = (tool: OpenAIResponsesImageGenerationTool<TextValue>, toolPath: string): ImageGenerationConfig | InvalidRequest => {
+  const path = (field: string): string => `${toolPath}.${field}`;
+  for (const key of Object.keys(tool)) {
+    if (!KNOWN_TOOL_FIELDS.has(key) && (tool as Record<string, unknown>)[key] !== undefined) {
+      return invalidRequest(`Unknown parameter: '${path(key)}'.`, path(key), 'unknown_parameter');
+    }
+  }
+  const modelRaw = tool.model;
+  if (modelRaw !== undefined && modelRaw !== null && (typeof modelRaw !== 'string' || modelRaw.length === 0)) {
+    return invalidRequest(`Invalid value: ${JSON.stringify(modelRaw)}. Expected a non-empty model id.`, path('model'), 'invalid_value');
+  }
+  const choices: Record<string, string> = {};
+  for (const key of choiceKeys) {
+    const value = tool[key];
+    const allowed: readonly string[] = imageChoices[key];
+    if (value == null) continue;
+    if (typeof value !== 'string' || !allowed.includes(value)) return invalidValueError(path(key), value, allowed);
+    choices[key] = value;
+  }
+  const compression = integerInRange(tool.output_compression, path('output_compression'), 0, 100);
+  if (isInvalidRequest(compression)) return compression;
+  const partialImages = integerInRange(tool.partial_images, path('partial_images'), 0, 3);
+  if (isInvalidRequest(partialImages)) return partialImages;
+
+  // https://github.com/openai/openai-openapi/blob/5162af98d3147432c14680df789e8e12d4891e6b/openapi.yaml#L51524-L51539
+  const maskField = tool.input_image_mask;
+  let mask: ImageSourceReference | undefined;
+  if (maskField !== undefined && maskField !== null) {
+    if (!isJsonObject(maskField)) return invalidValueError(path('input_image_mask'), maskField, ['{ image_url }']);
+    const fileIdError = typeof maskField.file_id === 'string' && maskField.file_id.length > 0
+      ? invalidRequest('Floway cannot resolve input_image_mask.file_id; remove file_id and provide image_url alone.', path('input_image_mask.file_id'), 'unsupported_image_source')
+      : undefined;
+    const rawMaskUrl = maskField.image_url;
+    if (!isTextValue(rawMaskUrl) || !isTextValueNonEmpty(rawMaskUrl)) {
+      return fileIdError ?? invalidValueError(path('input_image_mask'), maskField, ['{ image_url }']);
+    }
+    if (typeof rawMaskUrl === 'string' && /^https?:\/\//i.test(rawMaskUrl)) {
+      mask = { wireUrl: rawMaskUrl, invalidUrlParam: path('input_image_mask.image_url'), ...(fileIdError === undefined ? {} : { afterMaterializationError: fileIdError }) };
+    } else {
+      const parsedMask = parseInlineImage(rawMaskUrl, 'image/png');
+      if (parsedMask === 'unspill') throw new Error('Unspilled LazyText required in image_generation input_image_mask.image_url');
+      if (parsedMask === null) {
+        return invalidRequest('image_generation input_image_mask.image_url must contain valid base64 image data.', path('input_image_mask.image_url'), 'invalid_value');
+      }
+      if (fileIdError !== undefined) return fileIdError;
+      mask = parsedMask;
+    }
   }
 
-  const item: HostedToolOutputItem & Omit<OpenAIResponsesOutputImageGenerationCall, 'id'> = {
-    type: 'image_generation_call',
-    status: 'completed',
-    action,
-    result: outcome.b64,
-    revised_prompt: prompt,
-    ...outcome.echo,
-  };
+  const typedChoices = choices as Partial<ImageOptions>;
   return {
-    item,
-    endEvents: [{ type: 'response.image_generation_call.completed' }],
-    replayData: imageReplayInputs(item),
+    ...typedChoices,
+    model: modelRaw ?? DEFAULT_IMAGE_MODEL,
+    ...(compression !== undefined ? { output_compression: compression } : {}),
+    ...(partialImages !== undefined ? { partial_images: partialImages } : {}),
+    ...(mask !== undefined ? { mask } : {}),
+    action: typedChoices.action ?? 'auto',
   };
 };
 
-const imageErrorFromStreamEvent = (event: Record<string, unknown>): ImageError => {
-  const errObj = event.error as { message?: unknown; code?: unknown; type?: unknown } | undefined;
-  const code = typeof errObj?.code === 'string' ? errObj.code : 'server_error';
-  const type = typeof errObj?.type === 'string' ? errObj.type : 'image_generation_error';
-  const message = typeof errObj?.message === 'string' ? errObj.message : 'Image backend stream reported an error.';
-  return { type, code, message, retryable: isRetryableImageError(code, type) };
+const buildImageGenerationFunctionTool = (_canonical: OpenAIResponsesImageGenerationTool<TextValue>, name: string): OpenAIResponsesFunctionTool => ({
+  type: 'function',
+  name,
+  description:
+    'Generate an image from a text description, or edit an attached image per instructions. Use it whenever the user asks for a picture, drawing, illustration, photo, diagram, or any visual, or wants to modify an attached image. Generate directly without asking for confirmation, and do not describe or comment on the image after generating it.',
+  parameters: {
+    type: 'object',
+    properties: { prompt: { type: 'string', description: 'Detailed description of the image to generate or the edit to perform.' } },
+    required: [],
+    additionalProperties: false,
+  },
+  strict: false,
+});
+
+const remoteInputError = (source: RemoteImageSource, failure: RemoteImageFailure): InvalidRequest => {
+  if (failure.type === 'invalid-url') return invalidRemoteUrlError(source.invalidUrlParam);
+  if (failure.type === 'invalid-image' || failure.type === 'empty-body') return invalidRequest(INVALID_REMOTE_IMAGE_MESSAGE, 'input', 'invalid_value');
+  if (failure.type === 'timeout') return invalidRequest(REMOTE_IMAGE_TIMEOUT_MESSAGE, 'url', 'invalid_value');
+  const status = failure.type === 'http-error' || failure.type === 'invalid-redirect' ? failure.status : undefined;
+  return invalidRequest(status === undefined ? 'Error while downloading file.' : `Error while downloading file. Upstream status code: ${status}.`, 'url', 'invalid_value');
 };
 
-const consumeImageStream = async function* (
-  reader: StreamReader<OpenAIImagesStreamItem, OperationStreamError>,
-  signal: AbortSignal,
-): AsyncGenerator<HostedToolLifecycleEvent, ImageStreamOutcome> {
-  let finalB64: string | undefined;
-  let finalEcho: EchoFields = {};
-  let terminalError: ImageError | null = null;
+const createImageOperationResolver = (config: ImageGenerationConfig) => {
+  const decodedSources = new Map<string, ImageSource | null>();
+  return (input: readonly CanonicalOpenAIResponsesInputItem<TextValue>[]): {
+    readonly action: 'generate' | 'edit';
+    readonly sources: readonly ImageSourceReference[];
+    readonly allSources: readonly ImageSourceReference[];
+  } | InvalidRequest => {
+    const sources: ImageSourceReference[] = [];
+    let gatewayFileIdError: InvalidRequest | undefined;
 
-  try {
-    for await (const item of reader) {
-      if (!item.ok) {
-        if (isAbortedOperationStreamError(item.error) || signal.aborted) {
-          const reason = item.error.kind === 'aborted'
-            ? item.error.reason
-            : item.error.kind === 'transport' && item.error.error.kind === 'aborted'
-              ? item.error.error.reason
-              : signal.aborted ? signal.reason : undefined;
-          return { ok: false, aborted: true, ...(reason === undefined ? {} : { reason }) };
+    for (const [inputIndex, item] of input.entries()) {
+      const content = item.type === 'message' ? item.content : item.type === 'function_call_output' || item.type === 'custom_tool_call_output' ? item.output : undefined;
+      if (Array.isArray(content)) {
+        const field = item.type === 'message' ? 'content' : 'output';
+        for (const [contentIndex, block] of content.entries()) {
+          if (block.type !== 'input_image') continue;
+          const path = `input[${inputIndex}].${field}[${contentIndex}]`;
+          const rawImageUrl = block.image_url;
+          const hasImageUrl = isTextValue(rawImageUrl) && isTextValueNonEmpty(rawImageUrl);
+          const fileId = typeof block.file_id === 'string' && block.file_id.length > 0 ? block.file_id : null;
+          if (hasImageUrl && fileId !== null) {
+            return invalidRequest(`Mutually exclusive parameters: '${path}'. Ensure you are only providing one of: 'file_id' or 'image_url'.`, path, 'mutually_exclusive_parameters');
+          }
+          if (hasImageUrl) {
+            if (typeof rawImageUrl === 'string' && /^https?:\/\//i.test(rawImageUrl)) {
+              sources.push({ wireUrl: rawImageUrl, invalidUrlParam: `${path}.image_url` });
+              continue;
+            }
+            const parsed = parseInputImageDataUrl(rawImageUrl, decodedSources);
+            if (parsed === 'unspill') throw new Error(`Unspilled LazyText required in image_generation ${path}.image_url`);
+            if (!parsed.ok) {
+              const imagePath = `${path}.image_url`;
+              if (parsed.reason === 'invalid_format') return invalidRemoteUrlError(imagePath);
+              const detail = parsed.reason === 'missing_base64_separator'
+                ? "a value without the ';base64' separator."
+                : parsed.reason === 'unsupported_mime' ? `unsupported MIME type '${parsed.mimeType ?? ''}'.` : 'an invalid base64-encoded value.';
+              return invalidRequest(`Invalid '${imagePath}'. Expected a base64-encoded data URL with an image MIME type (e.g. 'data:image/png;base64,aW1nIGJ5dGVzIGhlcmU='), but got ${detail}`, imagePath, 'invalid_value');
+            }
+            sources.push(parsed.source);
+            continue;
+          }
+          if (fileId !== null) {
+            gatewayFileIdError ??= invalidRequest(
+              "Floway cannot use file IDs as edit sources; provide an inline image data URL or set image_generation.action to 'generate'.",
+              `${path}.file_id`, 'unsupported_image_source',
+            );
+          } else {
+            return invalidRequest(`Missing mutually exclusive parameters: '${path}'. Ensure you are providing exactly one of: 'file_id' or 'image_url'.`, path, 'missing_mutually_exclusive_parameters');
+          }
         }
-        return {
-          ok: false,
-          error: {
-            type: 'image_generation_error',
-            message: openaiResponsesStreamErrorMessage(item.error),
-            code: 'server_error',
-            retryable: true,
-          },
-        };
       }
-      if (terminalError !== null) continue;
-      const { event } = item.value;
-      if (isOpenAIImagesPartialImageEvent(event)) {
-        yield {
-          type: 'response.image_generation_call.partial_image',
-          partial_image_index: readSafeJsonInteger(event.partial_image_index) ?? 0,
-          partial_image_b64: typeof event.b64_json === 'string' ? event.b64_json : '',
-          ...extractEcho(event),
-        };
-      } else if (isOpenAIImagesCompletedEvent(event)) {
-        finalB64 = typeof event.b64_json === 'string' ? event.b64_json : undefined;
-        finalEcho = extractEcho(event);
-      } else if (isOpenAIImagesErrorEvent(event)) {
-        terminalError = imageErrorFromStreamEvent(event);
+      if (item.type === 'image_generation_call' && isTextValue(item.result) && isTextValueNonEmpty(item.result)) {
+        const parsed = parseInlineImage(item.result, outputFormatMime(item.output_format), decodedSources);
+        if (parsed === 'unspill') throw new Error(`Unspilled LazyText required in image_generation input[${inputIndex}].result`);
+        if (parsed === null) throw new Error(`Stored image_generation_call at input[${inputIndex}] contains invalid result bytes.`);
+        sources.push(parsed);
       }
     }
-  } finally {
-    reader.discard();
-  }
 
-  if (signal.aborted) {
+    if (gatewayFileIdError !== undefined && config.action !== 'generate') return gatewayFileIdError;
+    const hasEditContext = sources.length > 0 || config.mask !== undefined;
+    if (config.action === 'edit' && !hasEditContext) {
+      return invalidRequest("ImageGenTool action 'edit' requires an image, mask, or previous context", 'input', null, 'image_generation_user_error');
+    }
+    const action = config.action === 'edit' || (config.action === 'auto' && hasEditContext) ? 'edit' : 'generate';
     return {
-      ok: false,
-      aborted: true,
-      ...(signal.aborted && signal.reason !== undefined ? { reason: signal.reason } : {}),
+      action,
+      sources: action === 'edit' ? (sources.length === 0 && config.mask !== undefined ? [config.mask] : sources) : [],
+      allSources: sources,
     };
-  }
-  if (terminalError !== null) {
-    return { ok: false, error: terminalError };
-  }
-  if (finalB64 === undefined) {
-    return {
-      ok: false,
-      error: {
-        type: 'image_generation_error',
-        message: 'Image backend stream ended without a completed image.',
-        code: 'server_error',
-        retryable: true,
-      },
-    };
-  }
-  return { ok: true, b64: finalB64, echo: finalEcho };
+  };
 };
 
-const abortedSlotReturn = (signal: AbortSignal): HostedToolSlotReturn => ({
-  aborted: true,
-  ...(signal.reason === undefined ? {} : { reason: signal.reason }),
+const isRetryableImageError = (code: string | null, type?: string): boolean =>
+  (code !== null && RETRYABLE_IMAGE_ERROR_CODES.has(code)) || (type !== undefined && RETRYABLE_IMAGE_ERROR_CODES.has(type));
+const makeImageError = (message: string, code: string | null = 'server_error', type = 'image_generation_error'): ImageError => ({
+  type, code, message, retryable: isRetryableImageError(code, type),
 });
 
-const imageServerErrorTerminal = (
-  prompt: string,
-  action: 'generate' | 'edit',
-  error: unknown,
-): HostedToolSlotResult => imageTerminal(prompt, action, {
-  ok: false,
-  error: {
-    type: 'server_error',
-    code: 'server_error',
-    message: error instanceof Error ? error.message : String(error),
-    retryable: true,
-  },
+const extractEcho = (source: unknown): EchoFields => {
+  if (!isJsonObject(source)) return {};
+  const echo: EchoFields = {};
+  if (source.output_format === 'png' || source.output_format === 'jpeg') echo.output_format = source.output_format;
+  if (source.quality === 'low' || source.quality === 'medium' || source.quality === 'high') echo.quality = source.quality;
+  if (source.background === 'transparent' || source.background === 'opaque') echo.background = source.background;
+  if (typeof source.size === 'string') echo.size = source.size;
+  return echo;
+};
+
+const imageOutcomeFromOperationError = (error: Extract<OperationError<OpenAIErrorBodyEx>, { readonly kind: 'protocol' | 'raw' }>): ImageOutcome => {
+  const { status } = error.head;
+  const errObj = error.kind === 'protocol'
+    ? error.error.error
+    : error.body.kind === 'json' && isJsonObject(error.body.value) && isJsonObject(error.body.value.error) ? error.body.value.error : undefined;
+  const type = typeof errObj?.type === 'string' ? errObj.type : 'image_generation_error';
+  const code = typeof errObj?.code === 'string' || errObj?.code === null ? errObj.code : (status >= 500 ? 'server_error' : null);
+  const message = typeof errObj?.message === 'string' ? errObj.message : `Image backend returned HTTP ${status}`;
+  return { ok: false, error: makeImageError(message, code, type) };
+};
+
+// https://github.com/openai/openai-python/blob/d76d8c11c1da9f97aa8a0aaee8ccd44d2bc8f5e7/src/openai/_base_client.py#L789
+const parseRetryAfterMs = (headers: HttpHeaders): number | null => {
+  for (const name of ['retry-after-ms', 'x-ms-retry-after-ms']) {
+    const raw = getHeader(headers, name);
+    const ms = raw === undefined ? NaN : Number(raw);
+    if (Number.isFinite(ms) && ms > 0) return ms;
+  }
+  const ra = getHeader(headers, 'retry-after');
+  if (ra !== undefined) {
+    const seconds = Number(ra);
+    if (Number.isFinite(seconds) && seconds > 0) return seconds * 1000;
+    const delta = Date.parse(ra) - Date.now();
+    if (delta > 0) return delta;
+  }
+  return null;
+};
+
+const imageReplayInputs = (item: Pick<OpenAIResponsesInputImageGenerationCall<TextValue>, 'action' | 'revised_prompt' | 'size' | 'quality' | 'output_format' | 'background'>) => ({
+  action: item.action, revised_prompt: item.revised_prompt, size: item.size, quality: item.quality, output_format: item.output_format, background: item.background,
 });
+
+const imageTerminal = (id: string, prompt: string, action: 'generate' | 'edit', outcome: ImageOutcome): Extract<HostedToolSlotReturn, { readonly item: unknown }> => {
+  const item: OpenAIResponsesOutputImageGenerationCall = outcome.ok
+    ? { type: 'image_generation_call', id, status: 'completed', action, result: outcome.b64, revised_prompt: prompt, ...outcome.echo }
+    : { type: 'image_generation_call', id, status: 'failed', result: null, revised_prompt: prompt, error: { message: outcome.error.message, code: outcome.error.code, type: outcome.error.type, param: null } };
+  return { item, replayData: imageReplayInputs(item) };
+};
 
 const runImageSubRequestWithRetries = async function* (args: {
+  readonly id: string;
   readonly prompt: string;
   readonly action: 'generate' | 'edit';
-  readonly isEdit: boolean;
   readonly sources: readonly ImageSource[];
-  readonly config: MaterializedImageGenerationConfig;
+  readonly config: Omit<ImageGenerationConfig, 'mask'> & { readonly mask?: ImageSource };
   readonly producerCtx: HostedToolProducerContext;
-}): AsyncGenerator<HostedToolLifecycleEvent, HostedToolSlotReturn> {
-  const { prompt, action, isEdit, sources, config, producerCtx } = args;
-  const { signal } = producerCtx.producer;
+}): AsyncGenerator<HostedToolProgressEvent, HostedToolSlotReturn> {
+  const { id, prompt, action, sources, config, producerCtx } = args;
+  const { signal, services } = producerCtx.producer;
   const wantsPartials = (config.partial_images ?? 0) > 0;
-  let editRequest: OpenAIImagesEditsRequest | undefined;
-  let generationsPayload: OpenAIImagesGenerationsPayload | undefined;
+  const serverFailure = (error: unknown) =>
+    imageTerminal(id, prompt, action, { ok: false, error: makeImageError(error instanceof Error ? error.message : String(error), 'server_error', 'server_error') });
 
   try {
-    if (signal.aborted) return abortedSlotReturn(signal);
-
-    if (isEdit) {
-      const prepared = await prepareEditRequest(
-        sources,
-        config,
-        producerCtx.producer.services.imageProcessor,
-        producerCtx.producer.services.fileStore,
-      );
-      editRequest = buildEditsRequest(prompt, config, prepared.sources, prepared.mask, wantsPartials);
-    } else {
-      generationsPayload = buildGenerationsPayload(prompt, config, wantsPartials);
-    }
+    if (signal.aborted) return abortedSlot(signal.reason);
+    const editRequest = action === 'edit'
+      ? await buildPreparedEditsRequest(prompt, config, sources, wantsPartials, services.imageProcessor, services.fileStore)
+      : undefined;
+    const generationsPayload: OpenAIImagesGenerationsPayload | undefined = action === 'edit'
+      ? undefined
+      : { ...imageParameters(prompt, config), ...(wantsPartials ? { stream: true, partial_images: config.partial_images } : {}) };
 
     for (let retry = 0; ; retry += 1) {
-      if (signal.aborted) return abortedSlotReturn(signal);
-
-      const dynamicUpstreamDispatch = producerCtx.producer.services.withUpstreamKind !== undefined;
-      const sub = isEdit
-        ? await producerCtx.openSubRequest(
-            getCompiledSubRequest('openaiImagesEdits', { dynamicUpstreamDispatch }),
-            {
-              'inbound.http.headers': [],
-              modelId: config.model,
-              payload: editRequest!,
-            },
-          )
-        : await producerCtx.openSubRequest(
-            getCompiledSubRequest('openaiImagesGenerations', { dynamicUpstreamDispatch }),
-            {
-              'inbound.http.headers': [],
-              modelId: config.model,
-              payload: generationsPayload!,
-            },
-          );
+      if (signal.aborted) return abortedSlot(signal.reason);
+      const sub = editRequest !== undefined
+        ? await producerCtx.openSubRequest('openaiImagesEdits', { modelId: config.model, payload: editRequest })
+        : await producerCtx.openSubRequest('openaiImagesGenerations', { modelId: config.model, payload: generationsPayload! });
 
       let retryDelayMs: number | null = null;
       try {
-        const { response: res } = sub;
-        if (res.response.ok) {
-          const { body } = res.response.value;
+        const { response } = sub.response;
+        if (response.ok) {
+          const { body } = response.value;
           if (isStream(body)) {
-            const outcome = yield* consumeImageStream(
-              producerCtx.producer.open(body),
-              signal,
-            );
-            if ('aborted' in outcome) {
-              return { aborted: true, ...(outcome.reason === undefined ? {} : { reason: outcome.reason }) };
+            const reader = producerCtx.producer.open(body);
+            let finalB64: string | undefined;
+            let finalEcho: EchoFields = {};
+            let terminalError: ImageError | null = null;
+            try {
+              for await (const item of reader) {
+                if (!item.ok) {
+                  if (isAbortedOperationStreamError(item.error) || signal.aborted) {
+                    return abortedSlot(abortedOperationStreamReason(item.error) ?? (signal.aborted ? signal.reason : undefined));
+                  }
+                  return imageTerminal(id, prompt, action, { ok: false, error: makeImageError(openaiResponsesStreamErrorMessage(item.error)) });
+                }
+                if (terminalError !== null) continue;
+                const { event } = item.value;
+                if (isOpenAIImagesPartialImageEvent(event)) {
+                  yield {
+                    type: 'response.image_generation_call.partial_image',
+                    partial_image_index: readSafeJsonInteger(event.partial_image_index) ?? 0,
+                    partial_image_b64: typeof event.b64_json === 'string' ? event.b64_json : '',
+                    ...extractEcho(event),
+                  };
+                } else if (isOpenAIImagesCompletedEvent(event)) {
+                  finalB64 = typeof event.b64_json === 'string' ? event.b64_json : undefined;
+                  finalEcho = extractEcho(event);
+                } else if (isOpenAIImagesErrorEvent(event)) {
+                  const errObj = isJsonObject(event.error) ? event.error : undefined;
+                  terminalError = makeImageError(
+                    typeof errObj?.message === 'string' ? errObj.message : 'Image backend stream reported an error.',
+                    typeof errObj?.code === 'string' ? errObj.code : 'server_error',
+                    typeof errObj?.type === 'string' ? errObj.type : 'image_generation_error',
+                  );
+                }
+              }
+            } finally {
+              reader.discard();
             }
-            return imageTerminal(prompt, action, outcome);
+            if (signal.aborted) return abortedSlot(signal.reason);
+            return imageTerminal(id, prompt, action, terminalError !== null
+              ? { ok: false, error: terminalError }
+              : finalB64 === undefined
+                ? { ok: false, error: makeImageError('Image backend stream ended without a completed image.') }
+                : { ok: true, b64: finalB64, echo: finalEcho });
           }
-          if (signal.aborted) return abortedSlotReturn(signal);
-          return imageTerminal(prompt, action, extractImageOutcomeFromResult(body));
+          if (signal.aborted) return abortedSlot(signal.reason);
+          const b64 = Array.isArray(body.data) && typeof body.data[0]?.b64_json === 'string' ? body.data[0].b64_json : null;
+          return imageTerminal(id, prompt, action, b64 === null
+            ? { ok: false, error: makeImageError('Image backend response did not contain image bytes.') }
+            : { ok: true, b64, echo: extractEcho(body) });
         }
 
-        const error = res.response.error;
-        if (error.kind === 'aborted') {
-          return { aborted: true, ...(error.reason === undefined ? {} : { reason: error.reason }) };
-        }
-        if (signal.aborted) return abortedSlotReturn(signal);
-        if (error.kind === 'transport') {
-          return imageServerErrorTerminal(prompt, action, error.error);
-        }
-        const { status, headers } = error.head;
-        if (status !== 429 || retry >= MAX_RATE_LIMIT_RETRIES) {
-          return imageTerminal(prompt, action, imageOutcomeFromOperationError(error));
+        const { error } = response;
+        if (error.kind === 'aborted') return abortedSlot(error.reason);
+        if (signal.aborted) return abortedSlot(signal.reason);
+        if (error.kind === 'transport') return serverFailure(error.error);
+        if (error.head.status !== 429 || retry >= MAX_RATE_LIMIT_RETRIES) {
+          return imageTerminal(id, prompt, action, imageOutcomeFromOperationError(error));
         }
 
         const base = 1000 * 2 ** retry;
-        const backoffMs = base + Math.random() * base * 0.25;
-        retryDelayMs = Math.min(parseRetryAfterMs(headers) ?? backoffMs, RETRY_CAP_MS);
+        retryDelayMs = Math.min(parseRetryAfterMs(error.head.headers) ?? (base + Math.random() * base * 0.25), RETRY_CAP_MS);
       } finally {
         sub.release();
       }
-
       await sleep(retryDelayMs, signal);
     }
   } catch (error) {
-    if (signal.aborted) return abortedSlotReturn(signal);
-    return imageServerErrorTerminal(prompt, action, error);
+    return signal.aborted ? abortedSlot(signal.reason) : serverFailure(error);
   }
 };
 
-const expandImageGenerationCall = (
-  item: OpenAIResponsesInputImageGenerationCall<TextValue>,
-  replay?: { readonly data: unknown },
-): HostedToolHistoryExpansion => {
-  if (replay !== undefined && !isJsonObject(replay.data)) {
-    throw new TypeError('Invalid image generation replay data');
-  }
-  const id = item.id !== undefined && item.id.length > 0 ? item.id : synthesizeImageGenerationCallId();
+const expandImageGenerationCall = (item: OpenAIResponsesInputImageGenerationCall<TextValue>, replay?: { readonly data: unknown }): HostedToolHistoryExpansion => {
+  if (replay !== undefined && !isJsonObject(replay.data)) throw new TypeError('Invalid image generation replay data');
+  const id = item.id !== undefined && item.id.length > 0 ? item.id : createRandomOpenAIResponsesItemId('image_generation_call');
   const revisedPrompt = typeof item.revised_prompt === 'string' ? item.revised_prompt : undefined;
   const output = item.status === 'failed'
     ? JSON.stringify({
         ok: false,
-        error: {
-          type: item.error?.type ?? 'image_generation_error',
-          code: item.error?.code !== undefined ? item.error.code : 'server_error',
-          message: item.error?.message ?? 'Image generation failed.',
-          retryable: isRetryableImageError(item.error?.code ?? null, item.error?.type),
-        },
+        error: makeImageError(
+          item.error?.message ?? 'Image generation failed.',
+          item.error?.code !== undefined ? item.error.code : 'server_error',
+          item.error?.type ?? 'image_generation_error',
+        ),
       })
     : JSON.stringify({ ok: true, status: 'completed', id });
   const feedback: HostedToolHistoryExpansion['feedback'] = [];
-
   if (item.status !== 'failed' && isTextValue(item.result) && isTextValueNonEmpty(item.result)) {
     const mime = outputFormatMime(item.output_format);
-    const imageUrl = matchInlineDataUrlPrefix(item.result) !== null
-      ? item.result
-      : lazy`data:${mime};base64,${item.result}`;
-    feedback.push({
-      type: 'message',
-      role: 'user',
-      content: [
-        { type: 'input_text', text: 'Generated image:' },
-        { type: 'input_image', image_url: imageUrl, detail: 'auto' },
-      ],
-    });
+    const imageUrl = matchInlineDataUrlPrefix(item.result) !== null ? item.result : lazy`data:${mime};base64,${item.result}`;
+    feedback.push({ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Generated image:' }, { type: 'input_image', image_url: imageUrl, detail: 'auto' }] });
   }
-  if (replay !== undefined && isEqual(replay.data, imageReplayInputs(item))) {
-    return { callSource: 'replay', output, feedback };
-  }
-  return {
-    callSource: 'synthesized',
-    synthesizedCall: { callId: `cc_from_${id}`, arguments: JSON.stringify({ prompt: revisedPrompt ?? '' }) },
-    output,
-    feedback,
-  };
+  return replay !== undefined && isEqual(replay.data, imageReplayInputs(item))
+    ? { callSource: 'replay', output, feedback }
+    : { callSource: 'synthesized', synthesizedCall: { callId: `cc_from_${id}`, arguments: JSON.stringify({ prompt: revisedPrompt ?? '' }) }, output, feedback };
 };
 
 export const imageGenerationHostedTool: HostedToolRegistration = async ({ payload, model, scope, targetApi }) => {
-  if (targetApi === 'openaiResponses' && model.options.openaiResponsesImageGeneration !== 'shim') {
-    return { type: 'inactive' };
-  }
+  if (targetApi === 'openaiResponses' && model.options.openaiResponsesImageGeneration !== 'shim') return { type: 'inactive' };
 
   const initialDeclarations = collectOpenAIResponsesToolEntries(payload);
   const hasHostedTool = initialDeclarations.some(entry => isHostedImageGenerationTool(entry.tool));
   const hasReplayInput = payload.input.some(item => item.type === 'image_generation_call');
   if (!hasHostedTool && !hasReplayInput) return { type: 'inactive' };
 
-  const unspilledPayload = await unspillLazyFields(
-    payload,
-    scope.services.fileStore,
-    (parent, key) => {
-      if (parent.type === 'image_generation_call' && key === 'revised_prompt') return true;
-      if (!hasHostedTool) return false;
-      if (parent.type === 'input_image' && key === 'image_url') {
-        return isLazyText(parent[key]) && inspectLazyInputImageUrl(parent[key]).kind === 'unspill';
-      }
-      if (parent.type === 'image_generation_call' && key === 'result') {
-        const outputFormat = typeof parent.output_format === 'string' ? parent.output_format : undefined;
-        return isLazyText(parent[key]) && inspectLazyInlineImage(parent[key], outputFormatMime(outputFormat)).kind === 'unspill';
-      }
-      if (parent.type === 'image_generation' && key === 'input_image_mask') {
-        const maskField = parent[key];
-        if (typeof maskField !== 'object' || maskField === null || Array.isArray(maskField)) return false;
-        const maskUrl = (maskField as { image_url?: unknown }).image_url;
-        return isLazyText(maskUrl) && inspectLazyInlineImage(maskUrl, 'image/png').kind === 'unspill';
-      }
-      return false;
-    },
-  );
+  const unspilledPayload = await unspillLazyFields(payload, scope.services.fileStore, (parent, key) => {
+    if (parent.type === 'image_generation_call' && key === 'revised_prompt') return true;
+    if (!hasHostedTool) return false;
+    if (parent.type === 'input_image' && key === 'image_url') return isLazyText(parent[key]) && parseInputImageDataUrl(parent[key]) === 'unspill';
+    if (parent.type === 'image_generation_call' && key === 'result') {
+      return isLazyText(parent[key]) && parseInlineImage(parent[key], outputFormatMime(typeof parent.output_format === 'string' ? parent.output_format : undefined)) === 'unspill';
+    }
+    if (parent.type === 'image_generation' && key === 'input_image_mask') {
+      return isJsonObject(parent[key]) && isLazyText(parent[key].image_url) && parseInlineImage(parent[key].image_url, 'image/png') === 'unspill';
+    }
+    return false;
+  });
   const unspilledPayloadField = unspilledPayload === payload ? {} : { payload: unspilledPayload };
   const expandHistoryItem = (item: CanonicalOpenAIResponsesInputItem<TextValue>, replay?: { readonly data: unknown }) =>
     (item.type === 'image_generation_call' ? expandImageGenerationCall(item, replay) : undefined);
 
-  if (!hasHostedTool) {
-    return {
-      type: 'active',
-      baseToolName: SHIM_TOOL_NAME,
-      ...unspilledPayloadField,
-      expandHistoryItem,
-    };
-  }
+  if (!hasHostedTool) return { type: 'active', baseToolName: SHIM_TOOL_NAME, ...unspilledPayloadField, expandHistoryItem };
 
-  const prepared = prepareImageGenerationConfig(
-    unspilledPayload === payload ? initialDeclarations : collectOpenAIResponsesToolEntries(unspilledPayload),
-  );
-  if (!prepared.ok) {
-    return {
-      type: 'invalid-request',
-      message: prepared.error.message,
-      param: prepared.error.param,
-      code: prepared.error.code,
-    };
+  const declarations = unspilledPayload === payload ? initialDeclarations : collectOpenAIResponsesToolEntries(unspilledPayload);
+  let config: ImageGenerationConfig | undefined;
+  for (const { tool, path } of declarations) {
+    if (!isHostedImageGenerationTool(tool)) continue;
+    const validated = validateHostedImageGenerationEntry(tool, path);
+    if (isInvalidRequest(validated)) return validated;
+    config = validated;
   }
-  const config = prepared.config;
-  const inspectSources = createImageSourceInspector();
-  const initialInspection = inspectSources(unspilledPayload.input);
-  const initialOperation = resolveImageOperation(config, initialInspection);
-  if (!initialOperation.ok) {
-    return {
-      type: 'invalid-request',
-      message: initialOperation.error.message,
-      param: initialOperation.error.param,
-      errorType: initialOperation.error.errorType,
-      code: initialOperation.error.code,
-    };
-  }
+  if (config === undefined) return invalidRequest('No image_generation tool present.', 'tools', 'unknown_parameter');
 
-  const materializer = createRemoteImageMaterializer(
-    createExternalImageFetcher(scope.services.externalResourceFetcher),
-    scope.signal,
-  );
-  const remoteInputs = initialInspection.sources.filter(isRemoteImageSource);
-  const materializedInputs = await materializer.inputs(remoteInputs);
-  if (!materializedInputs.ok) {
-    return {
-      type: 'invalid-request',
-      message: materializedInputs.error.message,
-      param: materializedInputs.error.param,
-      errorType: materializedInputs.error.errorType,
-      code: materializedInputs.error.code,
-    };
-  }
+  const initialOperation = createImageOperationResolver(config)(unspilledPayload.input);
+  if (isInvalidRequest(initialOperation)) return initialOperation;
 
-  let mask: ImageSource | undefined;
-  if (config.mask !== undefined) {
-    if (isRemoteImageSource(config.mask)) {
-      const remoteMask = config.mask;
-      const materializedMask = await materializer.mask(remoteMask);
-      if (!materializedMask.ok) {
-        return {
-          type: 'invalid-request',
-          message: materializedMask.error.message,
-          param: materializedMask.error.param,
-          errorType: materializedMask.error.errorType,
-          code: materializedMask.error.code,
-        };
-      }
-      if (remoteMask.afterMaterializationError !== undefined) {
-        return {
-          type: 'invalid-request',
-          message: remoteMask.afterMaterializationError.message,
-          param: remoteMask.afterMaterializationError.param,
-          code: remoteMask.afterMaterializationError.code,
-        };
-      }
-      mask = materializedMask.source;
-    } else {
-      mask = config.mask;
+  const fetchExternalImage = createExternalImageFetcher(scope.services.externalResourceFetcher);
+  const remoteCache = new Map<string, ImageSource>();
+  const remoteByData = new Map<Uint8Array, ImageSource>();
+  let remoteTotalBytes = 0;
+
+  const materializeRemote = async (source: RemoteImageSource): Promise<ImageSource | RemoteImageFailure> => {
+    const fetched = await fetchExternalImage(source.wireUrl, scope.signal);
+    if (fetched.type !== 'success') return fetched;
+    const existing = remoteByData.get(fetched.data);
+    if (existing !== undefined) {
+      remoteCache.set(source.wireUrl, existing);
+      return existing;
     }
+    const mimeType = dimensionsFromBytes(fetched.data) === null ? null : sniffImageMimeFromPrefix(fetched.data);
+    if (mimeType === null) return { type: 'invalid-image' };
+    if (remoteTotalBytes + fetched.data.byteLength > MAX_REMOTE_IMAGE_TOTAL_BYTES) return { type: 'aggregate-too-large' };
+    remoteTotalBytes += fetched.data.byteLength;
+    const resolved: ImageSource = { kind: 'eager', bytes: toOwnedBytes(fetched.data), mimeType };
+    remoteByData.set(fetched.data, resolved);
+    remoteCache.set(source.wireUrl, resolved);
+    return resolved;
+  };
+
+  for (const source of initialOperation.allSources.filter(isRemoteImageSource)) {
+    const resolved = await materializeRemote(source);
+    if ('type' in resolved) return remoteInputError(source, resolved);
+  }
+
+  let mask = config.mask !== undefined && !isRemoteImageSource(config.mask) ? config.mask : undefined;
+  if (config.mask !== undefined && isRemoteImageSource(config.mask)) {
+    const resolvedMask = await materializeRemote(config.mask);
+    if ('type' in resolvedMask) {
+      return resolvedMask.type === 'invalid-url' ? invalidRemoteUrlError(config.mask.invalidUrlParam) : REMOTE_MASK_ERROR;
+    }
+    if (config.mask.afterMaterializationError !== undefined) return config.mask.afterMaterializationError;
+    mask = resolvedMask;
   }
 
   const { mask: _unmaterializedMask, ...configWithoutMask } = config;
-  const materializedConfig: MaterializedImageGenerationConfig = {
-    ...configWithoutMask,
-    ...(mask === undefined ? {} : { mask }),
-  };
-
+  const materializedConfig = { ...configWithoutMask, ...(mask === undefined ? {} : { mask }) };
+  const resolveOperation = createImageOperationResolver(materializedConfig);
   let imageDispatchCount = 0;
 
   return {
@@ -1594,52 +710,35 @@ export const imageGenerationHostedTool: HostedToolRegistration = async ({ payloa
     expandHistoryItem,
     hosted: {
       hostedTypes: ['image_generation'],
-      recognizeHostedTool: recognizeImageGenerationTool,
+      recognizeHostedTool: raw => (isHostedImageGenerationTool(raw) ? raw : undefined),
       buildFunctionTool: buildImageGenerationFunctionTool,
       dispatcher: ({ intercepted, currentInput, producerCtx }) => {
-        const promptArg = intercepted.parsedArguments !== null && typeof intercepted.parsedArguments.prompt === 'string'
-          ? intercepted.parsedArguments.prompt
-          : '';
-        const id = synthesizeImageGenerationCallId();
-        const operation = resolveImageOperation(materializedConfig, inspectSources(currentInput));
-        if (!operation.ok) {
-          throw new Error(`image_generation live source invariant violated after request validation: ${operation.error.message}`);
-        }
-        const sources = operation.sources.map(source =>
-          (isRemoteImageSource(source) ? materializer.cached(source) : source));
-
+        const promptArg = typeof intercepted.parsedArguments?.prompt === 'string' ? intercepted.parsedArguments.prompt : '';
+        const id = createRandomOpenAIResponsesItemId('image_generation_call');
+        const operation = resolveOperation(currentInput);
+        if (isInvalidRequest(operation)) throw new Error(`image_generation live source invariant violated after request validation: ${operation.message}`);
+        const sources = operation.sources.map(source => {
+          if (!isRemoteImageSource(source)) return source;
+          const cached = remoteCache.get(source.wireUrl);
+          if (cached === undefined) throw new Error('image_generation live source invariant violated after request validation: remote image URL was not materialized');
+          return cached;
+        });
         const budgetExhausted = imageDispatchCount >= IMAGE_ITERATION_CAP;
         if (!budgetExhausted) imageDispatchCount += 1;
 
-        return [{
+        return {
           id,
-          startItem: { type: 'image_generation_call', status: 'in_progress' },
-          startEvents: [
-            { type: 'response.image_generation_call.in_progress' },
-            { type: 'response.image_generation_call.generating' },
-          ],
-          async *run(): AsyncGenerator<HostedToolLifecycleEvent, HostedToolSlotReturn> {
+          itemType: 'image_generation_call',
+          async *run(): AsyncGenerator<HostedToolProgressEvent, HostedToolSlotReturn> {
             if (budgetExhausted) {
-              return imageTerminal(promptArg, 'generate', {
+              return imageTerminal(id, promptArg, 'generate', {
                 ok: false,
-                error: {
-                  type: 'image_generation_error',
-                  code: 'tool_call_budget_exhausted',
-                  message: `Image generation budget (${IMAGE_ITERATION_CAP} attempts) reached for this response. Summarize and finish without another image.`,
-                  retryable: false,
-                },
+                error: makeImageError(`Image generation budget (${IMAGE_ITERATION_CAP} attempts) reached for this response. Summarize and finish without another image.`, 'tool_call_budget_exhausted'),
               });
             }
-            return yield* runImageSubRequestWithRetries({
-              prompt: promptArg,
-              action: operation.action,
-              isEdit: operation.action === 'edit',
-              sources,
-              config: materializedConfig,
-              producerCtx,
-            });
+            return yield* runImageSubRequestWithRetries({ id, prompt: promptArg, action: operation.action, sources, config: materializedConfig, producerCtx });
           },
-        }];
+        };
       },
     },
   };
