@@ -1,71 +1,54 @@
 import {
   DEFAULT_DIAL_DEADLINE_MS,
   type ProxyConfig,
+  type Ss2022Method,
+  type SsMethod,
   formatProxyUri,
   parseProxyUri,
 } from '@floway-dev/proxy-shared';
 import { errorMessage } from '@floway-dev/web-lib';
 
-export type FormKind =
-  | 'http' | 'https'
-  | 'socks5'
-  | 'ss' | 'ss2022'
-  | 'trojan'
-  | 'vless-tcp' | 'vless-ws'
-  | 'reality';
-
 export const DEFAULT_DIAL_TIMEOUT_SECONDS = Math.floor(DEFAULT_DIAL_DEADLINE_MS / 1000);
 
-export const FORM_KINDS: FormKind[] = [
+export const FORM_KINDS = [
   'http', 'https',
   'socks5',
   'ss', 'ss2022',
   'trojan',
   'vless-tcp', 'vless-ws',
   'reality',
-];
+] as const satisfies readonly (ProxyConfig['kind'] | 'https')[];
+
+export type FormKind = typeof FORM_KINDS[number];
 
 export const formKindLabelKey = <K extends FormKind>(kind: K): `proxies.form.protocolOptions.${K}` =>
   `proxies.form.protocolOptions.${kind}`;
 
-export const SS_METHOD_OPTIONS = [
-  { value: 'aes-128-gcm' as const, label: 'aes-128-gcm' },
-  { value: 'aes-256-gcm' as const, label: 'aes-256-gcm' },
-  { value: 'chacha20-ietf-poly1305' as const, label: 'chacha20-ietf-poly1305' },
-];
-
-export const SS2022_METHOD_OPTIONS = [
-  { value: '2022-blake3-aes-128-gcm' as const, label: '2022-blake3-aes-128-gcm' },
-  { value: '2022-blake3-aes-256-gcm' as const, label: '2022-blake3-aes-256-gcm' },
-  { value: '2022-blake3-chacha20-poly1305' as const, label: '2022-blake3-chacha20-poly1305' },
+export const SS_METHOD_OPTIONS: readonly SsMethod[] = ['aes-128-gcm', 'aes-256-gcm', 'chacha20-ietf-poly1305'];
+export const SS2022_METHOD_OPTIONS: readonly Ss2022Method[] = [
+  '2022-blake3-aes-128-gcm',
+  '2022-blake3-aes-256-gcm',
+  '2022-blake3-chacha20-poly1305',
 ];
 
 export const defaultsFor = (
   kind: FormKind,
   ctx: { host: string; port: number; name: string },
 ): ProxyConfig => {
-  const port =
-    ctx.port > 0
-      ? ctx.port
-      : ((k: FormKind) => {
-          switch (k) {
-          case 'http': return 8080;
-          case 'https': case 'trojan': case 'vless-tcp': case 'vless-ws': case 'reality': return 443;
-          case 'socks5': return 1080;
-          case 'ss': case 'ss2022': return 8388;
-          }
-        })(kind);
-  const base = { host: ctx.host, port, name: ctx.name };
+  const base = (defaultPort: number) => ({
+    host: ctx.host,
+    port: ctx.port > 0 ? ctx.port : defaultPort,
+    name: ctx.name,
+  });
   switch (kind) {
-  case 'http': return { kind: 'http', tls: false, ...base };
-  case 'https': return { kind: 'http', tls: true, ...base };
-  case 'socks5': return { kind: 'socks5', ...base };
-  case 'ss': return { kind: 'ss', method: 'aes-256-gcm' as const, password: '', ...base };
-  case 'ss2022': return { kind: 'ss2022', method: '2022-blake3-aes-128-gcm' as const, passwordBase64: '', ...base };
-  case 'trojan': return { kind: 'trojan', password: '', ...base };
-  case 'vless-tcp': return { kind: 'vless-tcp', uuid: '', ...base };
-  case 'vless-ws': return { kind: 'vless-ws', uuid: '', path: '/', ...base };
-  case 'reality': return { kind: 'reality', uuid: '', publicKey: '', serverName: '', ...base };
+  case 'http': case 'https': return { kind: 'http', tls: kind === 'https', ...base(kind === 'https' ? 443 : 8080) };
+  case 'socks5': return { kind: 'socks5', ...base(1080) };
+  case 'ss': return { kind: 'ss', method: 'aes-256-gcm', password: '', ...base(8388) };
+  case 'ss2022': return { kind: 'ss2022', method: '2022-blake3-aes-128-gcm', passwordBase64: '', ...base(8388) };
+  case 'trojan': return { kind: 'trojan', password: '', ...base(443) };
+  case 'vless-tcp': return { kind: 'vless-tcp', uuid: '', ...base(443) };
+  case 'vless-ws': return { kind: 'vless-ws', uuid: '', path: '/', ...base(443) };
+  case 'reality': return { kind: 'reality', uuid: '', publicKey: '', serverName: '', ...base(443) };
   }
 };
 
@@ -82,8 +65,6 @@ const isValidUuid = (s: string): boolean => {
   return hex.length === 32 && /^[0-9a-fA-F]+$/.test(hex);
 };
 
-export const orUndef = (v: string): string | undefined => (v === '' ? undefined : v);
-
 export interface ProxyFormValues {
   config: ProxyConfig;
   dialTimeout: string;
@@ -95,18 +76,12 @@ export interface ProxyFormValues {
 
 // The structured inputs and the URI field are two views of one proxy, so the URI
 // the form validates and submits is whichever of them the operator last touched.
-export const proxyDraftUrl = (values: ProxyFormValues): string =>
+const proxyDraftUrl = (values: ProxyFormValues): string =>
   values.url ?? (values.config.host.trim()
     ? formatProxyUri({ ...values.config, name: values.name.trim() })
     : '');
 
-// Every issue sits at the path its value occupies in the form, so a scoped
-// react-hook-form revalidation reaches it.
-export const PROXY_CONFIG_ISSUE_FIELDS = [
-  'host', 'port', 'uuid', 'password', 'passwordBase64', 'path', 'serverName', 'publicKey',
-] as const;
-
-export type ProxyConfigIssueField = typeof PROXY_CONFIG_ISSUE_FIELDS[number];
+type ProxyConfigIssueField = 'host' | 'port' | 'uuid' | 'password' | 'passwordBase64' | 'path' | 'serverName' | 'publicKey';
 
 export interface ProxyDraftIssues {
   config: Partial<Record<ProxyConfigIssueField, string>>;
@@ -115,11 +90,12 @@ export interface ProxyDraftIssues {
   url?: string;
 }
 
-export const proxyDraftIssues = (values: ProxyFormValues): ProxyDraftIssues => {
+export const evaluateProxyDraft = (values: ProxyFormValues) => {
   const { config } = values;
   const required = 'proxies.validation.required';
   const issues: ProxyDraftIssues = { config: {} };
-  const url = proxyDraftUrl(values).trim();
+  const urlInput = proxyDraftUrl(values);
+  const url = urlInput.trim();
   if (!values.name.trim()) issues.name = 'proxies.validation.nameRequired';
   // A parse failure outranks the draft's "still empty": there is text in the
   // field, and what is wrong is the text.
@@ -130,27 +106,27 @@ export const proxyDraftIssues = (values: ProxyFormValues): ProxyDraftIssues => {
   }
   if (!config.host.trim()) issues.config.host = 'proxies.validation.hostRequired';
   if (!isValidPort(config.port)) issues.config.port = 'proxies.validation.portInvalid';
-  switch (config.kind) {
-  case 'http': case 'socks5': break;
-  case 'ss': if (config.password === '') issues.config.password = required; break;
-  case 'ss2022': if (config.passwordBase64 === '') issues.config.passwordBase64 = required; break;
-  case 'trojan': if (config.password === '') issues.config.password = required; break;
-  case 'vless-tcp':
-    if (!isValidUuid(config.uuid)) issues.config.uuid = 'proxies.validation.uuidInvalid';
-    break;
-  case 'vless-ws':
-    if (!isValidUuid(config.uuid)) issues.config.uuid = 'proxies.validation.uuidInvalid';
-    if (config.path === '') issues.config.path = required;
-    break;
-  case 'reality':
-    if (!isValidUuid(config.uuid)) issues.config.uuid = 'proxies.validation.uuidInvalid';
+  if ('uuid' in config && !isValidUuid(config.uuid)) issues.config.uuid = 'proxies.validation.uuidInvalid';
+  if ((config.kind === 'ss' || config.kind === 'trojan') && config.password === '') issues.config.password = required;
+  if (config.kind === 'ss2022' && config.passwordBase64 === '') issues.config.passwordBase64 = required;
+  if (config.kind === 'vless-ws' && config.path === '') issues.config.path = required;
+  if (config.kind === 'reality') {
     if (config.serverName === '') issues.config.serverName = required;
     if (config.publicKey === '') issues.config.publicKey = required;
-    break;
   }
   const timeout = parseDialTimeoutInput(values.dialTimeout);
   if (timeout.error) issues.dialTimeout = `proxies.validation.timeout.${timeout.error}`;
-  return issues;
+  // A connection test only needs the address and timeout. Saving also
+  // validates the display name and every protocol-specific input.
+  const canTest = !issues.url && !issues.dialTimeout && !issues.config.host && !issues.config.port;
+  return {
+    issues,
+    urlInput,
+    url,
+    timeout: timeout.value,
+    canTest,
+    canSave: canTest && !issues.name && Object.keys(issues.config).length === 0,
+  };
 };
 
 export type ProxyUrlParseResult =

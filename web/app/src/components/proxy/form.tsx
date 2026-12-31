@@ -1,453 +1,164 @@
-import type { FieldErrors } from 'react-hook-form';
-
 import { useTranslation } from '../../i18n/translation';
-import { DEFAULT_DIAL_TIMEOUT_SECONDS, FORM_KINDS, PROXY_CONFIG_ISSUE_FIELDS, SS2022_METHOD_OPTIONS, SS_METHOD_OPTIONS, formKindFromConfig, formKindLabelKey, orUndef, proxyUrlPlaceholder, type ProxyConfigIssueField, type ProxyFormValues } from './config';
-import type {
-  HttpProxyConfig,
-  ProxyConfig,
-  RealityProxyConfig,
-  Shadowsocks2022ProxyConfig,
-  ShadowsocksProxyConfig,
-  Socks5ProxyConfig,
-  TrojanProxyConfig,
-  VlessTcpTlsProxyConfig,
-  VlessWsTlsProxyConfig,
-} from '@floway-dev/proxy-shared';
+import {
+  DEFAULT_DIAL_TIMEOUT_SECONDS,
+  defaultsFor,
+  FORM_KINDS,
+  formKindFromConfig,
+  formKindLabelKey,
+  parseProxyInput,
+  proxyUrlPlaceholder,
+  SS2022_METHOD_OPTIONS,
+  SS_METHOD_OPTIONS,
+  type ProxyDraftIssues,
+  type ProxyFormValues,
+} from './config';
+import type { ProxyConfig } from '@floway-dev/proxy-shared';
 import { useIssueText } from '@floway-dev/web-i18n';
-import { issuesFromErrors } from '@floway-dev/web-lib';
-import { Dropdown, Input, Switch, SecretInput } from '@floway-dev/web-ui';
+import { applyFieldPatch, type FieldPatch } from '@floway-dev/web-lib';
+import { Dropdown, Input, SecretInput, Switch } from '@floway-dev/web-ui';
 import { Field, Option } from '@floway-dev/web-winui';
 
-export type ProxyTestResult =
-  | { ok: true; egress_ip: string }
-  | { ok: false; error: string };
-
-export interface ProxyFormProps {
-  config: ProxyConfig;
-  dialTimeoutInput: string;
-  errors: FieldErrors<ProxyFormValues>;
-  formName: string;
-  onConfigChange: (update: (previous: ProxyConfig) => ProxyConfig) => void;
-  onDialTimeoutChange: (value: string) => void;
-  onKindChange: (_: unknown, data: { optionValue?: string | undefined }) => void;
-  onNameChange: (value: string) => void;
-  onPortChange: (value: string) => void;
-  onUrlChange: (value: string) => void;
-  urlInput: string;
-}
-
-export function ProxyForm({
-  config,
-  dialTimeoutInput,
-  errors,
-  formName,
-  onConfigChange: setConfig,
-  onDialTimeoutChange,
-  onKindChange,
-  onNameChange,
-  onPortChange,
-  onUrlChange,
-  urlInput,
-}: ProxyFormProps) {
+export function ProxyForm({ values, url, issues, submitted, onChange }: {
+  values: ProxyFormValues;
+  url: string;
+  issues: ProxyDraftIssues;
+  submitted: boolean;
+  onChange: (patch: Partial<ProxyFormValues>) => void;
+}) {
   const { t } = useTranslation();
   const issueText = useIssueText();
-  const formKind = formKindFromConfig(config);
-  const configIssues = issuesFromErrors(errors.config, PROXY_CONFIG_ISSUE_FIELDS);
-  const message = (field: ProxyConfigIssueField) => issueText(configIssues[field]);
-  const state = (field: ProxyConfigIssueField) => configIssues[field] === undefined ? 'none' as const : 'error' as const;
-  const nameMessage = issueText(errors.name?.message);
-  const urlMessage = issueText(errors.url?.message);
-  const dialTimeoutMessage = issueText(errors.dialTimeout?.message);
-  return (
-    <div className="grid gap-4 min-w-0">
-      <Field label={t('proxies.form.name')} validationMessage={nameMessage} validationState={nameMessage ? 'error' : 'none'}>
-        <Input
-          onChange={(_, d) => onNameChange(d.value)}
-          placeholder={t('proxies.form.namePlaceholder')}
-          value={formName}
-        />
-      </Field>
+  const { config } = values;
+  const kind = formKindFromConfig(config);
+  const errors = submitted ? issues.config : {};
+  const validation = (issue: string | undefined) => ({
+    validationMessage: issueText(issue),
+    validationState: issue === undefined ? 'none' as const : 'error' as const,
+  });
 
-      <Field
-        label={t('proxies.form.url')}
-        validationMessage={urlMessage}
-        validationState={urlMessage ? 'error' : 'none'}
-      >
-        <Input
-          className="font-mono"
-          onChange={(_, data) => onUrlChange(data.value)}
-          placeholder={proxyUrlPlaceholder(config)}
-          value={urlInput}
-        />
-      </Field>
+  const structured = (next: ProxyConfig) => onChange({ config: next, url: null });
+  const patch = (update: FieldPatch<ProxyConfig>) => structured(applyFieldPatch(config, update));
+  const changeUrl = (raw: string) => {
+    const text = raw.trim();
+    const parsed = text ? parseProxyInput(text).config : null;
+    onChange(parsed ? { url: raw, config: parsed } : { url: raw });
+  };
 
-      <Field label={t('proxies.form.protocol')}>
-        <Dropdown
-          onOptionSelect={onKindChange}
-          selectedOptions={[formKind]}
-          value={t(formKindLabelKey(formKind))}
-        >
-          {FORM_KINDS.map(kind => (
-            <Option key={kind} value={kind}>
-              {t(formKindLabelKey(kind))}
-            </Option>
-          ))}
-        </Dropdown>
-      </Field>
+  const textField = (
+    label: string,
+    value: string,
+    change: (value: string) => void,
+    placeholder?: string,
+    issue?: string,
+  ) => (
+    <Field label={label} {...validation(issue)}>
+      <Input value={value} placeholder={placeholder} onChange={(_, data) => change(data.value)} />
+    </Field>
+  );
 
-      <div className="grid grid-cols-1 items-start gap-[12px] sm:grid-cols-[1fr_8rem]">
+  const protocolFields = () => {
+    switch (config.kind) {
+    case 'http': case 'socks5':
+      return <>
+        {textField(t('proxies.form.username'), config.username ?? '', username => patch({ username: username || undefined }))}
+        <Field label={t('proxies.form.password')}>
+          <SecretInput value={config.password ?? ''} onChange={(_, data) => patch({ password: data.value || undefined })} />
+        </Field>
+      </>;
+    case 'ss': case 'ss2022': case 'trojan': {
+      const methods = config.kind === 'ss' ? SS_METHOD_OPTIONS : SS2022_METHOD_OPTIONS;
+      const psk = config.kind === 'ss2022';
+      return <>
+        {config.kind !== 'trojan' && <Field label={t('proxies.form.method')}>
+          <Dropdown
+            selectedOptions={[config.method]}
+            value={config.method}
+            onOptionSelect={(_, data) => {
+              const method = methods.find(value => value === data.optionValue);
+              if (method !== undefined) patch({ method });
+            }}
+          >
+            {methods.map(method => <Option key={method} value={method}>{method}</Option>)}
+          </Dropdown>
+        </Field>}
         <Field
-          label={t('proxies.form.host')}
-          validationMessage={message('host')}
-          validationState={state('host')}
+          label={psk ? t('proxies.form.psk') : t('proxies.form.passwordLabel')}
+          {...validation(psk ? errors.passwordBase64 : errors.password)}
         >
-          <Input
-            onChange={(_, d) => setConfig(prev => ({ ...prev, host: d.value } as ProxyConfig))}
-            placeholder={t('proxies.form.hostPlaceholder')}
-            value={config.host}
+          <SecretInput
+            value={psk ? config.passwordBase64 : config.password}
+            onChange={(_, data) => patch(psk ? { passwordBase64: data.value } : { password: data.value })}
           />
         </Field>
-        <Field
-          label={t('proxies.form.port')}
-          validationMessage={message('port')}
-          validationState={state('port')}
+        {config.kind === 'trojan' && <>
+          {textField(t('proxies.form.sni'), config.sni ?? '', sni => patch({ sni: sni || undefined }), t('proxies.form.sniPlaceholder'))}
+          <Switch
+            checked={config.allowInsecure ?? false}
+            label={t('proxies.form.allowInsecure')}
+            onChange={(_, data) => patch({ allowInsecure: data.checked || undefined })}
+          />
+        </>}
+      </>;
+    }
+    case 'vless-tcp': case 'vless-ws': case 'reality':
+      return <>
+        {textField(t('proxies.form.uuid'), config.uuid, uuid => patch({ uuid }), t('proxies.form.uuidPlaceholder'), errors.uuid)}
+        {config.kind === 'vless-ws' && <>
+          {textField(t('proxies.form.wsPath'), config.path, path => patch({ path }), t('proxies.form.wsPathPlaceholder'), errors.path)}
+          {textField(t('proxies.form.wsHost'), config.wsHost ?? '', wsHost => patch({ wsHost: wsHost || undefined }), t('proxies.form.wsHostPlaceholder'))}
+        </>}
+        {config.kind === 'reality' && <>
+          {textField(t('proxies.form.serverName'), config.serverName, serverName => patch({ serverName }), t('proxies.form.serverNamePlaceholder'), errors.serverName)}
+          {textField(t('proxies.form.publicKey'), config.publicKey, publicKey => patch({ publicKey }), t('proxies.form.publicKeyPlaceholder'), errors.publicKey)}
+          {textField(t('proxies.form.shortId'), config.shortId ?? '', shortId => patch({ shortId: shortId || undefined }), t('proxies.form.shortIdPlaceholder'))}
+        </>}
+      </>;
+    }
+  };
+
+  return (
+    <div className="grid gap-4 min-w-0">
+      {textField(t('proxies.form.name'), values.name, name => onChange({ name }), t('proxies.form.namePlaceholder'), submitted ? issues.name : undefined)}
+      <Field label={t('proxies.form.url')} {...validation(submitted || values.url?.trim() ? issues.url : undefined)}>
+        <Input className="font-mono" value={url} placeholder={proxyUrlPlaceholder(config)} onChange={(_, data) => changeUrl(data.value)} />
+      </Field>
+      <Field label={t('proxies.form.protocol')}>
+        <Dropdown
+          selectedOptions={[kind]}
+          value={t(formKindLabelKey(kind))}
+          onOptionSelect={(_, data) => {
+            const next = FORM_KINDS.find(value => value === data.optionValue);
+            if (next) structured(defaultsFor(next, config));
+          }}
         >
+          {FORM_KINDS.map(value => <Option key={value} value={value}>{t(formKindLabelKey(value))}</Option>)}
+        </Dropdown>
+      </Field>
+      <div className="grid grid-cols-1 items-start gap-[12px] sm:grid-cols-[1fr_8rem]">
+        {textField(t('proxies.form.host'), config.host, host => patch({ host }), t('proxies.form.hostPlaceholder'), errors.host)}
+        <Field label={t('proxies.form.port')} {...validation(errors.port)}>
           <Input
             inputMode="numeric"
             min={1}
-            onChange={(_, d) => onPortChange(d.value)}
             type="number"
             value={String(config.port)}
+            onChange={(_, data) => {
+              const port = Number(data.value);
+              patch({ port: Number.isFinite(port) ? port : 0 });
+            }}
           />
         </Field>
       </div>
-
-      {config.kind === 'http' && (
-        <div className="grid grid-cols-1 gap-[12px]">
-          <Field label={t('proxies.form.username')}>
-            <Input
-              onChange={(_, d) =>
-                setConfig(prev => ({
-                  ...prev,
-                  username: orUndef(d.value),
-                } as HttpProxyConfig))
-              }
-              value={(config as HttpProxyConfig).username ?? ''}
-            />
-          </Field>
-          <Field label={t('proxies.form.password')}>
-            <SecretInput
-              onChange={(_, d) =>
-                setConfig(prev => ({
-                  ...prev,
-                  password: orUndef(d.value),
-                } as HttpProxyConfig))
-              }
-              value={(config as HttpProxyConfig).password ?? ''}
-            />
-          </Field>
-        </div>
-      )}
-
-      {config.kind === 'socks5' && (
-        <div className="grid grid-cols-1 gap-[12px]">
-          <Field label={t('proxies.form.username')}>
-            <Input
-              onChange={(_, d) =>
-                setConfig(prev => ({
-                  ...prev,
-                  username: orUndef(d.value),
-                } as Socks5ProxyConfig))
-              }
-              value={(config as Socks5ProxyConfig).username ?? ''}
-            />
-          </Field>
-          <Field label={t('proxies.form.password')}>
-            <SecretInput
-              onChange={(_, d) =>
-                setConfig(prev => ({
-                  ...prev,
-                  password: orUndef(d.value),
-                } as Socks5ProxyConfig))
-              }
-              value={(config as Socks5ProxyConfig).password ?? ''}
-            />
-          </Field>
-        </div>
-      )}
-
-      {config.kind === 'ss' && (
-        <div className="grid grid-cols-1 gap-[12px]">
-          <Field label={t('proxies.form.method')}>
-            <Dropdown
-              onOptionSelect={(_, d) =>
-                d.optionValue !== undefined && setConfig(prev => ({
-                  ...prev,
-                  method: d.optionValue,
-                } as ShadowsocksProxyConfig))
-              }
-              selectedOptions={[(config as ShadowsocksProxyConfig).method]}
-              value={(config as ShadowsocksProxyConfig).method}
-            >
-              {SS_METHOD_OPTIONS.map(opt => (
-                <Option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </Option>
-              ))}
-            </Dropdown>
-          </Field>
-          <Field
-            label={t('proxies.form.passwordLabel')}
-            validationMessage={message('password')}
-            validationState={state('password')}
-          >
-            <SecretInput
-              onChange={(_, d) =>
-                setConfig(prev => ({
-                  ...prev,
-                  password: d.value,
-                } as ShadowsocksProxyConfig))
-              }
-              value={(config as ShadowsocksProxyConfig).password}
-            />
-          </Field>
-        </div>
-      )}
-
-      {config.kind === 'ss2022' && (
-        <div className="grid grid-cols-1 gap-[12px]">
-          <Field label={t('proxies.form.method')}>
-            <Dropdown
-              onOptionSelect={(_, d) =>
-                d.optionValue !== undefined && setConfig(prev => ({
-                  ...prev,
-                  method: d.optionValue,
-                } as Shadowsocks2022ProxyConfig))
-              }
-              selectedOptions={[
-                (config as Shadowsocks2022ProxyConfig).method,
-              ]}
-              value={(config as Shadowsocks2022ProxyConfig).method}
-            >
-              {SS2022_METHOD_OPTIONS.map(opt => (
-                <Option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </Option>
-              ))}
-            </Dropdown>
-          </Field>
-          <Field
-            label={t('proxies.form.psk')}
-            validationMessage={message('passwordBase64')}
-            validationState={state('passwordBase64')}
-          >
-            <SecretInput
-              onChange={(_, d) =>
-                setConfig(prev => ({
-                  ...prev,
-                  passwordBase64: d.value,
-                } as Shadowsocks2022ProxyConfig))
-              }
-              value={
-                (config as Shadowsocks2022ProxyConfig).passwordBase64
-              }
-            />
-          </Field>
-        </div>
-      )}
-
-      {config.kind === 'trojan' && (
-        <div className="grid grid-cols-1 gap-[12px]">
-          <Field
-            label={t('proxies.form.passwordLabel')}
-            validationMessage={message('password')}
-            validationState={state('password')}
-          >
-            <SecretInput
-              onChange={(_, d) =>
-                setConfig(prev => ({
-                  ...prev,
-                  password: d.value,
-                } as TrojanProxyConfig))
-              }
-              value={(config as TrojanProxyConfig).password}
-            />
-          </Field>
-          <Field label={t('proxies.form.sni')}>
-            <Input
-              onChange={(_, d) =>
-                setConfig(prev => ({
-                  ...prev,
-                  sni: orUndef(d.value),
-                } as TrojanProxyConfig))
-              }
-              placeholder={t('proxies.form.sniPlaceholder')}
-              value={(config as TrojanProxyConfig).sni ?? ''}
-            />
-          </Field>
-          <Switch
-            checked={
-              (config as TrojanProxyConfig).allowInsecure ?? false
-            }
-            label={t('proxies.form.allowInsecure')}
-            onChange={(_, d) =>
-              setConfig(prev => ({
-                ...prev,
-                allowInsecure: d.checked ? true : undefined,
-              } as TrojanProxyConfig))
-            }
-          />
-        </div>
-      )}
-
-      {config.kind === 'vless-tcp' && (
-        <Field
-          label={t('proxies.form.uuid')}
-          validationMessage={message('uuid')}
-          validationState={state('uuid')}
-        >
-          <Input
-            onChange={(_, d) =>
-              setConfig(prev => ({
-                ...prev,
-                uuid: d.value,
-              } as VlessTcpTlsProxyConfig))
-            }
-            placeholder={t('proxies.form.uuidPlaceholder')}
-            value={(config as VlessTcpTlsProxyConfig).uuid}
-          />
-        </Field>
-      )}
-
-      {config.kind === 'vless-ws' && (
-        <div className="grid grid-cols-1 gap-[12px]">
-          <Field
-            label={t('proxies.form.uuid')}
-            validationMessage={message('uuid')}
-            validationState={state('uuid')}
-          >
-            <Input
-              onChange={(_, d) =>
-                setConfig(prev => ({
-                  ...prev,
-                  uuid: d.value,
-                } as VlessWsTlsProxyConfig))
-              }
-              placeholder={t('proxies.form.uuidPlaceholder')}
-              value={(config as VlessWsTlsProxyConfig).uuid}
-            />
-          </Field>
-          <Field
-            label={t('proxies.form.wsPath')}
-            validationMessage={message('path')}
-            validationState={state('path')}
-          >
-            <Input
-              onChange={(_, d) =>
-                setConfig(prev => ({
-                  ...prev,
-                  path: d.value,
-                } as VlessWsTlsProxyConfig))
-              }
-              placeholder={t('proxies.form.wsPathPlaceholder')}
-              value={(config as VlessWsTlsProxyConfig).path}
-            />
-          </Field>
-          <Field label={t('proxies.form.wsHost')}>
-            <Input
-              onChange={(_, d) =>
-                setConfig(prev => ({
-                  ...prev,
-                  wsHost: orUndef(d.value),
-                } as VlessWsTlsProxyConfig))
-              }
-              placeholder={t('proxies.form.wsHostPlaceholder')}
-              value={(config as VlessWsTlsProxyConfig).wsHost ?? ''}
-            />
-          </Field>
-        </div>
-      )}
-
-      {config.kind === 'reality' && (
-        <div className="grid grid-cols-1 gap-[12px]">
-          <Field
-            label={t('proxies.form.uuid')}
-            validationMessage={message('uuid')}
-            validationState={state('uuid')}
-          >
-            <Input
-              onChange={(_, d) =>
-                setConfig(prev => ({
-                  ...prev,
-                  uuid: d.value,
-                } as RealityProxyConfig))
-              }
-              placeholder={t('proxies.form.uuidPlaceholder')}
-              value={(config as RealityProxyConfig).uuid}
-            />
-          </Field>
-          <Field
-            label={t('proxies.form.serverName')}
-            validationMessage={message('serverName')}
-            validationState={state('serverName')}
-          >
-            <Input
-              onChange={(_, d) =>
-                setConfig(prev => ({
-                  ...prev,
-                  serverName: d.value,
-                } as RealityProxyConfig))
-              }
-              placeholder={t('proxies.form.serverNamePlaceholder')}
-              value={(config as RealityProxyConfig).serverName}
-            />
-          </Field>
-          <Field
-            label={t('proxies.form.publicKey')}
-            validationMessage={message('publicKey')}
-            validationState={state('publicKey')}
-          >
-            <Input
-              onChange={(_, d) =>
-                setConfig(prev => ({
-                  ...prev,
-                  publicKey: d.value,
-                } as RealityProxyConfig))
-              }
-              placeholder={t('proxies.form.publicKeyPlaceholder')}
-              value={(config as RealityProxyConfig).publicKey}
-            />
-          </Field>
-          <Field label={t('proxies.form.shortId')}>
-            <Input
-              onChange={(_, d) =>
-                setConfig(prev => ({
-                  ...prev,
-                  shortId: orUndef(d.value),
-                } as RealityProxyConfig))
-              }
-              placeholder={t('proxies.form.shortIdPlaceholder')}
-              value={(config as RealityProxyConfig).shortId ?? ''}
-            />
-          </Field>
-        </div>
-      )}
-
-      <Field
-        label={t('proxies.form.timeout')}
-        validationMessage={dialTimeoutMessage}
-        validationState={dialTimeoutMessage ? 'error' : 'none'}
-      >
+      <div className="grid grid-cols-1 gap-[12px]" key={config.kind}>{protocolFields()}</div>
+      <Field label={t('proxies.form.timeout')} {...validation(issues.dialTimeout)}>
         <Input
           inputMode="numeric"
           min={1}
-          onChange={(_, d) => onDialTimeoutChange(d.value)}
-          placeholder={t('proxies.form.timeoutPlaceholder', { seconds: DEFAULT_DIAL_TIMEOUT_SECONDS })}
           type="number"
-          value={dialTimeoutInput}
+          value={values.dialTimeout}
+          placeholder={t('proxies.form.timeoutPlaceholder', { seconds: DEFAULT_DIAL_TIMEOUT_SECONDS })}
+          onChange={(_, data) => onChange({ dialTimeout: data.value })}
         />
       </Field>
-
     </div>
   );
 }
