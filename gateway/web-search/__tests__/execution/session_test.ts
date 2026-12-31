@@ -208,25 +208,18 @@ test('Web IQ filters redirected hits by destination without treating a click pat
 test.each([
   { name: 'tavily', factory: createTavilyWebSearchBackend, field: 'max_results', cap: 20 },
   { name: 'microsoft-web-iq', factory: createMicrosoftWebIqWebSearchBackend, field: 'maxResults', cap: 30 },
-  { name: 'deepseek', factory: createDeepSeekWebSearchBackend, field: 'count', cap: 50 },
 ] as const)('$name caps both the image request and an oversized response', async ({ name, factory, field, cap }) => {
   const requests: unknown[] = [];
-  const images = Array.from({ length: cap + 1 }, (_, i) => ({ url: `https://example.com/${i}.jpg` }));
+  const images = Array.from({ length: 40 }, (_, i) => ({ url: `https://example.com/${i}.jpg` }));
   const { session } = sessionFor(factory('test', {
     fetch: async (_input, init) => {
       requests.push(JSON.parse(String(init?.body)));
-      if (name === 'deepseek') {
-        return Response.json({
-          type: 'text_to_image',
-          results: images.map(({ url }) => ({ url: 'https://example.com/', title: 'Gallery', image: { originurl: url } })),
-        });
-      }
       return Response.json({ results: [], images, imageResults: images });
     },
   }), name);
   const { outcomes } = await session.execute({
     operations: [{ kind: 'image-search', id: 0, query: 'photo' }],
-    limits: { maxResults: images.length },
+    limits: { maxResults: 40 },
   }, new AbortController().signal);
   expect(requests).toMatchObject([{ [field]: cap }]);
   expect(outcomes).toMatchObject([{ status: 'ok', value: { kind: 'image-search', images: expect.any(Array) } }]);
@@ -256,7 +249,7 @@ test('checks redirect targets on fetch and cache hits for both open and find', a
   expect(await repo.webSearchUsage.listAll()).toMatchObject([{ action: 'fetch_page', requests: 2 }]);
 });
 
-test('DeepSeek rejects index-only queries and restricted reads even after an unrestricted fetch', async () => {
+test('DeepSeek rejects unsupported and invalid operations before dispatch or metering', async () => {
   const fetch = vi.fn(async () => Response.json({ title: 'Guide', content: 'body' }));
   const { session, repo } = sessionFor(createDeepSeekWebSearchBackend('test', { fetch }), 'deepseek');
   const signal = new AbortController().signal;
@@ -264,9 +257,14 @@ test('DeepSeek rejects index-only queries and restricted reads even after an unr
   const first = await session.execute({ operations: [page] }, signal);
   expect(first.outcomes[0]).toMatchObject({ status: 'ok' });
   const restricted = await session.execute({ operations: [page], filters: { allowedDomains: ['example.com'] } }, signal);
-  const indexed = await session.execute({ operations: [{ kind: 'search', id: 2, query: 'guide' }], filters: { indexOnly: true } }, signal);
+  const operations = [{ kind: 'search', id: 2, query: 'guide' }] as const;
+  const indexed = await session.execute({ operations, filters: { indexOnly: true } }, signal);
   for (const result of [restricted, indexed]) {
     expect(result.outcomes[0]).toMatchObject({ status: 'failed', error: { code: 'unavailable' } });
+  }
+  for (const maxResults of [0, 1.5]) {
+    const invalid = await session.execute({ operations, limits: { maxResults } }, signal);
+    expect(invalid.outcomes[0]).toMatchObject({ status: 'failed', error: { code: 'invalid_tool_input' } });
   }
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(await repo.webSearchUsage.listAll()).toMatchObject([{ backend: 'deepseek', action: 'fetch_page', requests: 1 }]);

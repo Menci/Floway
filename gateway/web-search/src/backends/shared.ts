@@ -45,7 +45,7 @@ export const httpFailure = (status: number, message: string): WebSearchBackendFa
 
 export type ValidatedWebSearchQuery = { type: 'ok'; query: string } | { type: 'error'; result: WebSearchBackendErrorResult };
 
-export const validateWebSearchQuery = (query: string): ValidatedWebSearchQuery => {
+export const validateWebSearchQuery = (query: string, maxResults?: number): ValidatedWebSearchQuery => {
   const normalized = query.trim();
   if (normalized.length === 0) {
     return {
@@ -73,6 +73,12 @@ export const validateWebSearchQuery = (query: string): ValidatedWebSearchQuery =
     };
   }
 
+  if (maxResults !== undefined && (!Number.isSafeInteger(maxResults) || maxResults < 1)) {
+    return {
+      type: 'error',
+      result: { type: 'error', error: { code: 'invalid_tool_input', message: 'maxResults must be a positive integer.' } },
+    };
+  }
   return { type: 'ok', query: normalized };
 };
 

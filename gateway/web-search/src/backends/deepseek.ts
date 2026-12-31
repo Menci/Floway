@@ -103,15 +103,11 @@ export const createDeepSeekWebSearchBackend = (apiKey: string, deps?: { fetch?: 
   };
 
   const runSearch = async (request: WebSearchBackendRequest, type: 'text' | 'text_to_image') => {
-    const validated = validateWebSearchQuery(request.query);
+    const validated = validateWebSearchQuery(request.query, request.maxResults);
     if (validated.type === 'error') return validated.result;
-    const limit = request.maxResults ?? DEFAULT_WEB_SEARCH_RESULT_COUNT;
-    if (!Number.isSafeInteger(limit) || limit < 1) {
-      return { type: 'error', error: { code: 'invalid_tool_input', message: 'maxResults must be a positive integer.' } } as const;
-    }
     const dates = searchDates(request);
     const query = type === 'text' ? textQuery(validated.query, request, dates) : validated.query;
-    const count = Math.min(limit, MAX_COUNT);
+    const count = Math.min(request.maxResults ?? DEFAULT_WEB_SEARCH_RESULT_COUNT, MAX_COUNT);
     const response = await post(SEARCH_URL, { type, query, count }, request.signal);
     if (response.type === 'error') return { type: 'error', error: response.error } as const;
     const { results } = response.payload;

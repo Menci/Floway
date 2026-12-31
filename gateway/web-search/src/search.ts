@@ -22,7 +22,7 @@ const runAndRecordSearchUsage = async <TResult>(
   execute: () => Promise<TResult>,
 ) => {
   // A provider's HTTP 400 can carry the same error code as a local rejection.
-  const validated = validateWebSearchQuery(opts.request.query);
+  const validated = validateWebSearchQuery(opts.request.query, opts.request.maxResults);
   if (validated.type === 'error') return validated.result;
 
   try {
