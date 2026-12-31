@@ -89,28 +89,22 @@ const RETRY_CAP_MS = 60_000;
 const MAX_RATE_LIMIT_RETRIES = 2;
 const MAX_REMOTE_IMAGE_TOTAL_BYTES = 50 * 1024 * 1024;
 
-const ALLOWED_SIZES = new Set(['1024x1024', '1024x1536', '1536x1024', 'auto']);
-const ALLOWED_QUALITIES = new Set(['low', 'medium', 'high', 'auto']);
-const ALLOWED_BACKGROUNDS = new Set(['transparent', 'opaque', 'auto']);
-const ALLOWED_OUTPUT_FORMATS = new Set(['png', 'jpeg']);
-const ALLOWED_MODERATIONS = new Set(['auto', 'low']);
-const ALLOWED_ACTIONS = new Set(['generate', 'edit', 'auto']);
-const ALLOWED_INPUT_FIDELITY = new Set(['high', 'low']);
+// The declaration order is also the diagnostic order for an invalid tool.
+// https://developers.openai.com/api/docs/guides/tools-image-generation
+const imageChoices = {
+  size: ['1024x1024', '1024x1536', '1536x1024', 'auto'],
+  quality: ['low', 'medium', 'high', 'auto'],
+  background: ['transparent', 'opaque', 'auto'],
+  output_format: ['png', 'jpeg'],
+  moderation: ['auto', 'low'],
+  action: ['generate', 'edit', 'auto'],
+  input_fidelity: ['high', 'low'],
+} as const satisfies Partial<Record<keyof OpenAIResponsesImageGenerationTool, readonly string[]>>;
 
-const KNOWN_TOOL_FIELDS = new Set([
-  'type',
-  'model',
-  'size',
-  'quality',
-  'background',
-  'output_format',
-  'output_compression',
-  'moderation',
-  'partial_images',
-  'input_fidelity',
-  'input_image_mask',
-  'action',
-]);
+type ImageChoice = keyof typeof imageChoices;
+type ImageOptions = { readonly [K in ImageChoice]: (typeof imageChoices)[K][number] };
+const choiceKeys = Object.keys(imageChoices) as ImageChoice[];
+const KNOWN_TOOL_FIELDS = new Set(['type', 'model', ...choiceKeys, 'output_compression', 'partial_images', 'input_image_mask']);
 
 const outputFormatMime = (outputFormat: string | null | undefined): string =>
   (outputFormat === 'jpeg' ? 'image/jpeg' : outputFormat === 'webp' ? 'image/webp' : 'image/png');
@@ -447,18 +441,12 @@ const decodeInputImageDataUrl = (
   }
 };
 
-interface ImageGenerationConfig {
+interface ImageGenerationConfig extends Partial<ImageOptions> {
   readonly model: string;
-  readonly size?: string;
-  readonly quality?: string;
-  readonly output_format?: 'png' | 'jpeg';
-  readonly background?: 'transparent' | 'opaque' | 'auto';
-  readonly moderation?: 'auto' | 'low';
   readonly output_compression?: number;
   readonly partial_images?: number;
-  readonly input_fidelity?: 'high' | 'low';
   readonly mask?: ImageSourceReference;
-  readonly action: 'generate' | 'edit' | 'auto';
+  readonly action: ImageOptions['action'];
 }
 
 type MaterializedImageGenerationConfig = Omit<ImageGenerationConfig, 'mask'> & {
@@ -558,34 +546,14 @@ const validateHostedImageGenerationEntry = (
       error: { message: `Invalid value: ${JSON.stringify(modelRaw)}. Expected a non-empty model id.`, param: path('model'), code: 'invalid_value' },
     };
   }
-  const size = tool.size;
-  if (size !== undefined && size !== null && (typeof size !== 'string' || !ALLOWED_SIZES.has(size))) {
-    return { ok: false, error: invalidValue(path('size'), size, ALLOWED_SIZES) };
+  for (const key of choiceKeys) {
+    const value = tool[key];
+    const allowed: readonly string[] = imageChoices[key];
+    if (value != null && !allowed.includes(value)) {
+      return { ok: false, error: invalidValue(path(key), value, allowed) };
+    }
   }
-  const quality = tool.quality;
-  if (quality !== undefined && quality !== null && (typeof quality !== 'string' || !ALLOWED_QUALITIES.has(quality))) {
-    return { ok: false, error: invalidValue(path('quality'), quality, ALLOWED_QUALITIES) };
-  }
-  const background = tool.background;
-  if (background !== undefined && background !== null && (typeof background !== 'string' || !ALLOWED_BACKGROUNDS.has(background))) {
-    return { ok: false, error: invalidValue(path('background'), background, ALLOWED_BACKGROUNDS) };
-  }
-  const outputFormat = tool.output_format;
-  if (outputFormat !== undefined && outputFormat !== null && (typeof outputFormat !== 'string' || !ALLOWED_OUTPUT_FORMATS.has(outputFormat))) {
-    return { ok: false, error: invalidValue(path('output_format'), outputFormat, ALLOWED_OUTPUT_FORMATS) };
-  }
-  const moderation = tool.moderation;
-  if (moderation !== undefined && moderation !== null && (typeof moderation !== 'string' || !ALLOWED_MODERATIONS.has(moderation))) {
-    return { ok: false, error: invalidValue(path('moderation'), moderation, ALLOWED_MODERATIONS) };
-  }
-  const action = tool.action;
-  if (action !== undefined && action !== null && (typeof action !== 'string' || !ALLOWED_ACTIONS.has(action))) {
-    return { ok: false, error: invalidValue(path('action'), action, ALLOWED_ACTIONS) };
-  }
-  const inputFidelity = tool.input_fidelity;
-  if (inputFidelity !== undefined && inputFidelity !== null && (typeof inputFidelity !== 'string' || !ALLOWED_INPUT_FIDELITY.has(inputFidelity))) {
-    return { ok: false, error: invalidValue(path('input_fidelity'), inputFidelity, ALLOWED_INPUT_FIDELITY) };
-  }
+  const { size, quality, output_format, background, moderation, action, input_fidelity } = tool as Partial<ImageOptions>;
   const compression = integerInRange(tool.output_compression, path('output_compression'), 0, 100);
   if (!compression.ok) return compression;
   const partialImages = integerInRange(tool.partial_images, path('partial_images'), 0, 3);
@@ -645,29 +613,28 @@ const validateHostedImageGenerationEntry = (
   return {
     ok: true,
     config: {
-      model: typeof modelRaw === 'string' && modelRaw.length > 0 ? modelRaw : DEFAULT_IMAGE_MODEL,
-      ...(typeof size === 'string' ? { size } : {}),
-      ...(typeof quality === 'string' ? { quality } : {}),
-      ...(typeof outputFormat === 'string' ? { output_format: outputFormat as 'png' | 'jpeg' } : {}),
-      ...(typeof background === 'string' ? { background: background as NonNullable<ImageGenerationConfig['background']> } : {}),
-      ...(typeof moderation === 'string' ? { moderation: moderation as 'auto' | 'low' } : {}),
+      model: modelRaw ?? DEFAULT_IMAGE_MODEL,
+      ...(size != null ? { size } : {}),
+      ...(quality != null ? { quality } : {}),
+      ...(output_format != null ? { output_format } : {}),
+      ...(background != null ? { background } : {}),
+      ...(moderation != null ? { moderation } : {}),
       ...(compression.value !== undefined ? { output_compression: compression.value } : {}),
       ...(partialImages.value !== undefined ? { partial_images: partialImages.value } : {}),
-      ...(typeof inputFidelity === 'string' ? { input_fidelity: inputFidelity as 'high' | 'low' } : {}),
+      ...(input_fidelity != null ? { input_fidelity } : {}),
       ...(mask !== undefined ? { mask } : {}),
-      action: (typeof action === 'string' ? action : 'auto') as ImageGenerationConfig['action'],
+      action: action ?? 'auto',
     },
   };
 };
 
 const prepareImageGenerationConfig = (
-  tools: readonly OpenAIResponsesTool<TextValue>[],
-  paths: readonly string[] = tools.map((_, index) => `tools[${index}]`),
+  declarations: readonly { tool: OpenAIResponsesTool<TextValue>; path: string }[],
 ): PrepareConfigResult => {
   let config: ImageGenerationConfig | undefined;
-  for (const [i, tool] of tools.entries()) {
+  for (const { tool, path } of declarations) {
     if (!isHostedImageGenerationTool(tool)) continue;
-    const validated = validateHostedImageGenerationEntry(tool, paths[i]!);
+    const validated = validateHostedImageGenerationEntry(tool, path);
     if (!validated.ok) return validated;
     config = validated.config;
   }
@@ -1140,11 +1107,7 @@ const parseRetryAfterMs = (headers: HttpHeaders): number | null => {
   return null;
 };
 
-const buildGenerationsPayload = (
-  prompt: string,
-  config: ImageGenerationConfig,
-  stream: boolean,
-): OpenAIImagesGenerationsPayload => ({
+const imageParameters = (prompt: string, config: ImageGenerationConfig) => ({
   prompt,
   n: 1,
   ...(config.size !== undefined ? { size: config.size } : {}),
@@ -1153,6 +1116,14 @@ const buildGenerationsPayload = (
   ...(config.background !== undefined ? { background: config.background } : {}),
   ...(config.moderation !== undefined ? { moderation: config.moderation } : {}),
   ...(config.output_compression !== undefined ? { output_compression: config.output_compression } : {}),
+});
+
+const buildGenerationsPayload = (
+  prompt: string,
+  config: ImageGenerationConfig,
+  stream: boolean,
+): OpenAIImagesGenerationsPayload => ({
+  ...imageParameters(prompt, config),
   ...(stream ? { stream: true, partial_images: config.partial_images } : {}),
 });
 
@@ -1178,14 +1149,7 @@ const buildEditsRequest = (
   stream: boolean,
 ): OpenAIImagesEditsRequest => {
   const parameters: Record<string, string | number | boolean> = {
-    prompt,
-    n: 1,
-    ...(config.size === undefined ? {} : { size: config.size }),
-    ...(config.quality === undefined ? {} : { quality: config.quality }),
-    ...(config.output_format === undefined ? {} : { output_format: config.output_format }),
-    ...(config.background === undefined ? {} : { background: config.background }),
-    ...(config.moderation === undefined ? {} : { moderation: config.moderation }),
-    ...(config.output_compression === undefined ? {} : { output_compression: config.output_compression }),
+    ...imageParameters(prompt, config),
     ...(config.input_fidelity === undefined ? {} : { input_fidelity: config.input_fidelity }),
     ...(stream && config.partial_images !== undefined ? { stream: true, partial_images: config.partial_images } : {}),
   };
@@ -1546,9 +1510,9 @@ export const imageGenerationHostedTool: HostedToolRegistration = async ({ payloa
     };
   }
 
-  const declarations = collectOpenAIResponsesToolEntries(unspilledPayload);
-  const tools = declarations.map(entry => entry.tool);
-  const prepared = prepareImageGenerationConfig(tools, declarations.map(entry => entry.path));
+  const prepared = prepareImageGenerationConfig(
+    unspilledPayload === payload ? initialDeclarations : collectOpenAIResponsesToolEntries(unspilledPayload),
+  );
   if (!prepared.ok) {
     return {
       type: 'invalid-request',
