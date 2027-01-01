@@ -274,8 +274,22 @@ describe('UpstreamOptionsEditor', () => {
     const trigger = screen.getByRole('button', { name: 'Apply preset' });
     fireEvent.click(trigger);
 
+    expect(screen.getByRole('menuitemradio', { name: 'Standard OpenAI' }).getAttribute('aria-checked')).toBe('false');
+    expect(screen.queryByRole('menuitem', { name: 'Clear these 7 overrides' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Standard OpenAI' }));
+    expect(onChangeSpy).toHaveBeenLastCalledWith({
+      openaiChatCompletionsMaxTokensParam: 'max_completion_tokens',
+      openaiChatCompletionsDisableThinkingStyle: 'effort-none',
+      openaiChatCompletionsContinuousUsageStats: false,
+      openaiChatCompletionsJsonSchemaFallback: 'native',
+      openaiChatCompletionsStrictFieldWhitelist: 'none',
+      openaiChatCompletionsToolResultMedia: 'hoist-to-user',
+      openaiChatCompletionsCustomTools: 'native',
+    });
+
+    fireEvent.click(trigger);
     expect(screen.getByRole('menuitemradio', { name: 'Standard OpenAI' }).getAttribute('aria-checked')).toBe('true');
-    expect(screen.queryByRole('menuitem', { name: 'Clear these 5 overrides' })).toBeNull();
 
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'DeepSeek' }));
     expect(onChangeSpy).toHaveBeenLastCalledWith({
@@ -284,11 +298,27 @@ describe('UpstreamOptionsEditor', () => {
       openaiChatCompletionsContinuousUsageStats: false,
       openaiChatCompletionsJsonSchemaFallback: 'downgrade-json-object',
       openaiChatCompletionsStrictFieldWhitelist: 'none',
+      openaiChatCompletionsToolResultMedia: 'inline',
+      openaiChatCompletionsCustomTools: 'shim',
     });
 
     fireEvent.click(trigger);
     expect(screen.getByRole('menuitemradio', { name: 'DeepSeek' }).getAttribute('aria-checked')).toBe('true');
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Clear these 5 overrides' }));
+
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'vLLM / SGLang' }));
+    expect(onChangeSpy).toHaveBeenLastCalledWith({
+      openaiChatCompletionsMaxTokensParam: 'max_completion_tokens',
+      openaiChatCompletionsDisableThinkingStyle: 'effort-none',
+      openaiChatCompletionsContinuousUsageStats: true,
+      openaiChatCompletionsJsonSchemaFallback: 'native',
+      openaiChatCompletionsStrictFieldWhitelist: 'none',
+      openaiChatCompletionsToolResultMedia: 'hoist-to-user',
+      openaiChatCompletionsCustomTools: 'shim',
+    });
+
+    fireEvent.click(trigger);
+    expect(screen.getByRole('menuitemradio', { name: 'vLLM / SGLang' }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Clear these 7 overrides' }));
     expect(onChangeSpy).toHaveBeenLastCalledWith({});
   });
 

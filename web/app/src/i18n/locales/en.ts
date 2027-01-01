@@ -232,8 +232,8 @@ const en = {
           clearFilters: 'Clear filters',
           presets: {
             trigger: 'Apply preset',
-            clear: 'Clear these 5 overrides',
-            applied: 'Filled 5 compatibility options from “{{preset}}”',
+            clear: 'Clear these {{count, number}} overrides',
+            applied: 'Filled {{count, number}} compatibility options from “{{preset}}”',
             restoredDefault: 'Restored defaults',
             restoredInherited: 'Restored inherited values',
             items: {
@@ -374,7 +374,7 @@ const en = {
             openaiChatCompletionsMaxTokensParam: {
               label: 'Output limit field name',
               description: 'Parameter name used for the output token limit when forwarding upstream',
-              details: 'Standard OpenAI models use `max_completion_tokens`; DeepSeek, Alibaba Cloud Model Studio, Mistral, and older vLLM deployments often accept only `max_tokens`.',
+              details: 'Standard OpenAI, vLLM (0.6.4+), and SGLang (0.4.6.post2+) use `max_completion_tokens`; DeepSeek, Alibaba Cloud Model Studio, Mistral, and older vLLM or SGLang deployments often accept only `max_tokens`.',
               values: {
                 max_completion_tokens: 'max_completion_tokens',
                 max_tokens: 'max_tokens',

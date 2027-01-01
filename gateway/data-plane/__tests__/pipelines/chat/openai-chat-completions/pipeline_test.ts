@@ -392,14 +392,16 @@ describe('chat/openai-chat-completions pipeline', () => {
       {
         messages: [{ role: 'user', content: 'hi' }],
         max_tokens: 512,
+        watermarking: true,
         metadata: { user_id: 'secret' },
         stream_options: { include_usage: true, continuous_usage_stats: true },
-      },
+      } as OpenAIChatCompletionsPayloadEx,
       stubUpstreamOptions({ openaiChatCompletionsStrictFieldWhitelist: 'mistral' }),
     ) as unknown as Record<string, unknown>;
     expect(mistralOut.max_tokens).toBe(512);
+    expect(mistralOut.watermarking).toBe(true);
     expect(mistralOut.metadata).toBeUndefined();
-    expect(mistralOut.stream_options).toEqual({ include_usage: true });
+    expect(mistralOut.stream_options).toBeUndefined();
 
     // Composed pipeline check: json_schema fallback before role compatibility, disable thinking, max_tokens, prompt_cache_key strip, and affinity round-trip
     const env = createTestPipelineEnv();

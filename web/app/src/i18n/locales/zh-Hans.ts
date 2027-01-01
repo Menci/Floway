@@ -228,8 +228,8 @@ const zhHansCN = {
           clearFilters: '清除筛选条件',
           presets: {
             trigger: '应用预设',
-            clear: '清除这 5 项覆盖',
-            applied: '已按“{{preset}}”填充 5 项兼容选项',
+            clear: '清除这 {{count, number}} 项覆盖',
+            applied: '已按“{{preset}}”填充 {{count, number}} 项兼容选项',
             restoredDefault: '已恢复默认值',
             restoredInherited: '已恢复继承值',
             items: {
@@ -370,7 +370,7 @@ const zhHansCN = {
             openaiChatCompletionsMaxTokensParam: {
               label: '输出上限字段名',
               description: '发往上游时使用的输出 Token 上限参数名',
-              details: '标准 OpenAI 新模型使用 `max_completion_tokens`；DeepSeek、阿里云百炼、Mistral 与旧版 vLLM 往往仅识别 `max_tokens`。',
+              details: '标准 OpenAI、vLLM（0.6.4+）与 SGLang（0.4.6.post2+）使用 `max_completion_tokens`；DeepSeek、阿里云百炼、Mistral 与旧版 vLLM / SGLang 往往仅识别 `max_tokens`。',
               values: {
                 max_completion_tokens: 'max_completion_tokens',
                 max_tokens: 'max_tokens',

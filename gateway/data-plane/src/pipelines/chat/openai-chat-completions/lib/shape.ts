@@ -333,15 +333,21 @@ export const applyOpenAIChatMaxTokensParam = <TText extends TextValue = string>(
 
 // Mistral strict field allowlist (pydantic `extra=forbid`):
 // https://docs.mistral.ai/api/#tag/chat/operation/chat_completion_v1_chat_completions_post
-// https://github.com/mistralai/client-python/blob/d3da3bd3c63d0502449e1e765bc2d3c16d0d2f1d/src/mistralai/client/models/chatcompletionrequest.py
+// https://github.com/mistralai/client-python/blob/5af31d9b22a108478afafe9c9347c725fb918c07/src/mistralai/client/models/chatcompletionrequest.py
+// Two fields are intentionally omitted from the allowlist:
+// - `metadata`: clients such as Claude Code put device and session identifiers
+//   in `metadata.user_id`, which must not be forwarded upstream.
+// - `stream_options`: absent from Mistral's request schema and rejected with
+//   `422 extra_forbidden` on strict/hosted Mistral endpoints (e.g. Azure AI
+//   Foundry, https://github.com/BerriAI/litellm/issues/11696); Mistral returns
+//   streaming `usage` in the final chunk by default without it.
 const MISTRAL_REQUEST_FIELDS = new Set([
   'model', 'messages', 'temperature', 'top_p', 'max_tokens', 'stream', 'stop', 'random_seed',
   'response_format', 'tools', 'tool_choice', 'presence_penalty', 'frequency_penalty', 'min_tokens',
   'repetition_penalty', 'top_k', 'logprobs', 'top_logprobs', 'prompt_logprobs', 'top_prompt_logprobs', 'n',
   'prediction', 'parallel_tool_calls', 'reasoning_effort', 'prompt_mode', 'guardrails', 'prompt_cache_key',
-  'service_tier', 'safe_prompt',
+  'service_tier', 'watermarking', 'safe_prompt',
 ]);
-const MISTRAL_STREAM_OPTIONS_FIELDS = new Set(['include_usage']);
 const MISTRAL_MESSAGE_FIELDS_BY_ROLE: Record<string, ReadonlySet<string>> = {
   system: new Set(['role', 'content']),
   user: new Set(['role', 'content']),
@@ -390,10 +396,6 @@ export const applyOpenAIChatStrictFieldWhitelist = <TText extends TextValue = st
   const narrowed = pickAllowed(payload, MISTRAL_REQUEST_FIELDS);
   const messages = payload.messages.map(narrowMistralMessage);
   if (Array.isArray(narrowed.tools)) narrowed.tools = narrowed.tools.map(narrowMistralTool);
-  if (isJsonObject(payload.stream_options)) {
-    const kept = pickAllowed(payload.stream_options, MISTRAL_STREAM_OPTIONS_FIELDS);
-    if (Object.keys(kept).length > 0) narrowed.stream_options = kept;
-  }
   return {
     ...narrowed,
     messages,
