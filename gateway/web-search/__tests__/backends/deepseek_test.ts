@@ -8,9 +8,11 @@ const page = { title: 'Guide', url: 'https://example.com/guide', date: '2026-04-
 test('DeepSeek keeps overlapping publication days and filters precise timestamps', async () => {
   const results = [
     { ...page, url: 'file:///tmp/x' },
+    { ...page, date: 'not-a-date' },
     { ...page, date: '2026-04-01T07:59:59+08:00' },
     { ...page, date: '2026-04-01T20:00:01+08:00' },
     { ...page, summary: 'Details', snippet: 'Preview' },
+    { ...page, date: null, snippet: 'Undated' },
   ];
   const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(jsonResponse({ type: 'text', results }));
   const backend = createDeepSeekWebSearchBackend('test', { fetch });
@@ -31,8 +33,10 @@ test('DeepSeek keeps overlapping publication days and filters precise timestamps
 
 test('DeepSeek caps usable images and marks temporary links with unknown destinations', async () => {
   const results = [
+    { ...page, date: '0', image: { originurl: 'https://example.com/bad.jpg' } },
+    { ...page, date: '2026-02-30T00:00:00+08:00', image: { originurl: 'https://example.com/bad.jpg' } },
     { ...page, image: { originurl: 'data:image/png,invalid' } },
-    { ...page, image: { originurl: '/a.jpg', url: 'https://images.example/temporary' } },
+    { ...page, date: null, image: { originurl: '/a.jpg', url: 'https://images.example/temporary' } },
     { ...page, image: { url: 'data:image/png,invalid', thumbnail_url: 'https://images.example/thumb' } },
     ...Array.from({ length: 50 }, (_, i) => ({ ...page, image: { originurl: `https://example.com/${i}.jpg`, image_alt: 'View' } })),
   ];
@@ -122,10 +126,12 @@ test('DeepSeek distinguishes missing image links from malformed results', async 
   const withImage = (image: object) => createDeepSeekWebSearchBackend('test', {
     fetch: async () => jsonResponse({ type: 'text_to_image', results: [{ ...page, image }] }),
   });
-  const empty = withImage({ image_alt: '', url: null, thumbnail_url: null });
+  const noLinks = { image_alt: '', url: null, thumbnail_url: null };
+  const empty = withImage(noLinks);
   const invalid = withImage({ url: 'file:///tmp/a' });
   const query = { query: 'test' };
   expect(await empty.searchImages(query)).toEqual({ type: 'ok', images: [] });
+  expect(await withImage({ ...noLinks, originurl: '/a.jpg' }).searchImages(query)).toEqual({ type: 'ok', images: [] });
   expect(await empty.search(query)).toMatchObject({ type: 'error', error: { code: 'unavailable' } });
   expect(await invalid.searchImages(query)).toMatchObject({ type: 'error', error: { code: 'unavailable' } });
 });

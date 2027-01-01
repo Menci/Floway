@@ -67,8 +67,18 @@ const isWebUrl = (value: unknown): value is string => {
   return url !== null && (url.protocol === 'https:' || url.protocol === 'http:') && !url.username && !url.password;
 };
 
-const isSearchResult = (item: unknown): item is JsonObject & { url: string; title: string } =>
-  isJsonObject(item) && isWebUrl(item.url) && typeof item.title === 'string';
+// DeepSeek uses null for unknown dates. Date.parse alone accepts bare numbers
+// and normalizes invalid days such as February 30.
+// https://api-docs.deepseek.com/zh-cn/api/search/
+const PUBLICATION_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+const isPublicationDate = (date: unknown): boolean => {
+  if (date === null) return true;
+  if (typeof date !== 'string' || !PUBLICATION_TIMESTAMP.test(date)) return false;
+  return Number.isFinite(Date.parse(date)) && new Date(date.slice(0, 10)).getUTCDate() === Number(date.slice(8, 10));
+};
+
+const isSearchResult = (item: unknown): item is JsonObject & { url: string; title: string; date: string | null } =>
+  isJsonObject(item) && isWebUrl(item.url) && typeof item.title === 'string' && isPublicationDate(item.date);
 
 const nonEmpty = (value: unknown): string | undefined => typeof value === 'string' && value.trim() !== '' ? value : undefined;
 
@@ -117,8 +127,8 @@ export const createDeepSeekWebSearchBackend = (apiKey: string, deps?: { fetch?: 
     const valid = results.filter(isSearchResult);
     if (results.length && !valid.length) return failure('DeepSeek returned no usable search results.');
     const matching = dates === undefined ? valid : valid.filter(item => {
-      const published = typeof item.date === 'string' ? Date.parse(item.date) : NaN;
-      if (!Number.isFinite(published)) return true;
+      if (item.date === null) return false;
+      const published = Date.parse(item.date);
       // DeepSeek often reports only a day, encoded as midnight in UTC+08:00.
       // Keep overlapping days while respecting more precise publication times.
       // https://api-docs.deepseek.com/zh-cn/api/search/
@@ -143,7 +153,7 @@ export const createDeepSeekWebSearchBackend = (apiKey: string, deps?: { fetch?: 
         url: item.url,
         title: item.title,
         content: toWebSearchTextBlocks(nonEmpty(item.summary) ?? item.snippet),
-        ...(typeof item.date === 'string' && item.date ? { pageAge: item.date } : {}),
+        ...(item.date === null ? {} : { pageAge: item.date }),
       }));
       return { type: 'ok', results };
     },
@@ -167,11 +177,12 @@ export const createDeepSeekWebSearchBackend = (apiKey: string, deps?: { fetch?: 
         }];
       });
       if (response.results.length && !images.length) {
-        // The original URL is optional and both temporary links can be null.
+        // The original reference may be relative and both temporary links can be null.
         // https://api-docs.deepseek.com/zh-cn/api/search/
-        const linksMissing = response.results.some(({ image }) => isJsonObject(image)
-          && (image.originurl == null || image.originurl === '') && image.url === null && image.thumbnail_url === null);
-        if (!linksMissing) return failure('DeepSeek returned no usable images.');
+        const allUnlinked = response.results.every(({ image }) => isJsonObject(image)
+          && (image.originurl == null || typeof image.originurl === 'string')
+          && image.url === null && image.thumbnail_url === null);
+        if (!allUnlinked) return failure('DeepSeek returned no usable images.');
       }
       return { type: 'ok', images: images.slice(0, response.count) };
     },
