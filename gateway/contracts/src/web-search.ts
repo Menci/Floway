@@ -1,4 +1,4 @@
-export const WEB_SEARCH_BACKEND_NAMES = ['tavily', 'microsoft-web-iq', 'jina'] as const;
+export const WEB_SEARCH_BACKEND_NAMES = ['tavily', 'microsoft-web-iq', 'jina', 'deepseek'] as const;
 
 export type WebSearchBackendName = (typeof WEB_SEARCH_BACKEND_NAMES)[number];
 
@@ -7,6 +7,7 @@ export interface WebSearchConfig {
   tavily: { apiKey: string };
   microsoftWebIq: { apiKey: string };
   jina: { apiKey: string };
+  deepseek: { apiKey: string };
   passthroughOpenAiSearch: {
     enabled: boolean;
     upstreamId: string;

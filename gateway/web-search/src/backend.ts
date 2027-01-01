@@ -1,3 +1,4 @@
+import { createDeepSeekWebSearchBackend } from './backends/deepseek.ts';
 import { createJinaWebSearchBackend } from './backends/jina.ts';
 import { createMicrosoftWebIqWebSearchBackend } from './backends/microsoft-web-iq.ts';
 import { createTavilyWebSearchBackend } from './backends/tavily.ts';
@@ -11,14 +12,11 @@ const toPreviewText = (content: readonly SearchTextBlock[]): string =>
     .join('\n')
     .slice(0, 280);
 
-// Per-backend lookup: pulls the credential out of the config slot for
-// that backend and constructs the impl. Keeps `resolveConfiguredWeb...`
-// data-driven so adding a fourth backend is one entry, not another
-// if-branch.
 const BACKEND_FACTORIES: { [N in WebSearchBackendName]: (config: WebSearchConfig) => { apiKey: string; build: (apiKey: string) => WebSearchBackend } } = {
   tavily: config => ({ apiKey: config.tavily.apiKey, build: createTavilyWebSearchBackend }),
   'microsoft-web-iq': config => ({ apiKey: config.microsoftWebIq.apiKey, build: createMicrosoftWebIqWebSearchBackend }),
   jina: config => ({ apiKey: config.jina.apiKey, build: createJinaWebSearchBackend }),
+  deepseek: config => ({ apiKey: config.deepseek.apiKey, build: createDeepSeekWebSearchBackend }),
 };
 
 export const resolveConfiguredWebSearchBackend = (config: WebSearchConfig): ConfiguredWebSearchBackend => {

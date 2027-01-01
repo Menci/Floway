@@ -9,6 +9,7 @@ export const DEFAULT_WEB_SEARCH_CONFIG: WebSearchConfig = {
   tavily: { apiKey: '' },
   microsoftWebIq: { apiKey: '' },
   jina: { apiKey: '' },
+  deepseek: { apiKey: '' },
   passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
 };
 
@@ -28,24 +29,12 @@ export const parseWebSearchConfigStrict = (input: unknown): WebSearchConfig => {
     const allowed = ['disabled', ...WEB_SEARCH_BACKEND_NAMES].map(name => `'${name}'`).join(', ');
     throw new Error(`search config backend must be one of ${allowed}, got ${JSON.stringify(input.backend)}`);
   }
-  if (!isJsonObject(input.tavily)) {
-    throw new Error('search config tavily must be an object');
-  }
-  if (typeof input.tavily.apiKey !== 'string') {
-    throw new Error('search config tavily.apiKey must be a string');
-  }
-  if (!isJsonObject(input.microsoftWebIq)) {
-    throw new Error('search config microsoftWebIq must be an object');
-  }
-  if (typeof input.microsoftWebIq.apiKey !== 'string') {
-    throw new Error('search config microsoftWebIq.apiKey must be a string');
-  }
-  if (!isJsonObject(input.jina)) {
-    throw new Error('search config jina must be an object');
-  }
-  if (typeof input.jina.apiKey !== 'string') {
-    throw new Error('search config jina.apiKey must be a string');
-  }
+  const credential = (name: string) => {
+    const slot = input[name];
+    if (!isJsonObject(slot)) throw new Error(`search config ${name} must be an object`);
+    if (typeof slot.apiKey !== 'string') throw new Error(`search config ${name}.apiKey must be a string`);
+    return { apiKey: slot.apiKey.trim() };
+  };
   if (!isJsonObject(input.passthroughOpenAiSearch)) {
     throw new Error('search config passthroughOpenAiSearch must be an object');
   }
@@ -60,9 +49,10 @@ export const parseWebSearchConfigStrict = (input: unknown): WebSearchConfig => {
   }
   return {
     backend: input.backend,
-    tavily: { apiKey: input.tavily.apiKey.trim() },
-    microsoftWebIq: { apiKey: input.microsoftWebIq.apiKey.trim() },
-    jina: { apiKey: input.jina.apiKey.trim() },
+    tavily: credential('tavily'),
+    microsoftWebIq: credential('microsoftWebIq'),
+    jina: credential('jina'),
+    deepseek: credential('deepseek'),
     passthroughOpenAiSearch: { enabled: passthrough.enabled, upstreamId, model },
   };
 };

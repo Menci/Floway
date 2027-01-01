@@ -38,6 +38,7 @@ const loaderData = {
     tavily: { apiKey: 'key' },
     microsoftWebIq: { apiKey: '' },
     jina: { apiKey: '' },
+    deepseek: { apiKey: '' },
     passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
   },
   upstreams: [],

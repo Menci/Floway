@@ -1,5 +1,6 @@
 import { expect, test, vi } from 'vitest';
 
+import { createDeepSeekWebSearchBackend } from '../../src/backends/deepseek.ts';
 import { createJinaWebSearchBackend } from '../../src/backends/jina.ts';
 import { createMicrosoftWebIqWebSearchBackend } from '../../src/backends/microsoft-web-iq.ts';
 import { createTavilyWebSearchBackend } from '../../src/backends/tavily.ts';
@@ -248,6 +249,27 @@ test('checks redirect targets on fetch and cache hits for both open and find', a
   expect(await repo.webSearchUsage.listAll()).toMatchObject([{ action: 'fetch_page', requests: 2 }]);
 });
 
+test('DeepSeek rejects unsupported and invalid operations before dispatch or metering', async () => {
+  const fetch = vi.fn(async () => Response.json({ title: 'Guide', content: 'body' }));
+  const { session, repo } = sessionFor(createDeepSeekWebSearchBackend('test', { fetch }), 'deepseek');
+  const signal = new AbortController().signal;
+  const page = { kind: 'open', id: 1, url: 'https://example.com/' } as const;
+  const first = await session.execute({ operations: [page] }, signal);
+  expect(first.outcomes[0]).toMatchObject({ status: 'ok' });
+  const restricted = await session.execute({ operations: [page], filters: { allowedDomains: ['example.com'] } }, signal);
+  const operations = [{ kind: 'search', id: 2, query: 'guide' }] as const;
+  const indexed = await session.execute({ operations, filters: { indexOnly: true } }, signal);
+  for (const result of [restricted, indexed]) {
+    expect(result.outcomes[0]).toMatchObject({ status: 'failed', error: { code: 'unavailable' } });
+  }
+  for (const maxResults of [0, 1.5]) {
+    const invalid = await session.execute({ operations, limits: { maxResults } }, signal);
+    expect(invalid.outcomes[0]).toMatchObject({ status: 'failed', error: { code: 'invalid_tool_input' } });
+  }
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(await repo.webSearchUsage.listAll()).toMatchObject([{ backend: 'deepseek', action: 'fetch_page', requests: 1 }]);
+});
+
 test('find scans the truncated UTF-8 prefix and refetches for a larger byte limit', async () => {
   const url = 'https://example.com/truncated';
   const fetch = async () => Response.json({ results: [{ url, raw_content: 'a🍏 NEEDLE' }] });
@@ -321,6 +343,7 @@ test('distinguishes a failed fetch batch from web and image failures', async () 
 });
 
 const providers = [
+  { name: 'deepseek', factory: createDeepSeekWebSearchBackend },
   { name: 'jina', factory: createJinaWebSearchBackend },
   { name: 'microsoft-web-iq', factory: createMicrosoftWebIqWebSearchBackend },
   { name: 'tavily', factory: createTavilyWebSearchBackend },

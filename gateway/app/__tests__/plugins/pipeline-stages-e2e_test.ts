@@ -585,6 +585,7 @@ describe('data-plane plugin pipeline stages E2E', () => {
           tavily: { apiKey: '' },
           microsoftWebIq: { apiKey: '' },
           jina: { apiKey: '' },
+          deepseek: { apiKey: '' },
           passthroughOpenAiSearch: { enabled: true, upstreamId: 'up_allowed', model: 'gpt-shared' },
         },
       },

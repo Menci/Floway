@@ -44,6 +44,7 @@ import {
   SUPPORTED_LANGUAGES,
   type MetricsBucketGranularity,
   tokenUsageUnattributedUserId,
+  WEB_SEARCH_BACKEND_NAMES,
 } from '@floway-dev/gateway-contracts';
 import type { SingleSignOnSettings } from '@floway-dev/gateway-repo';
 import {
@@ -415,10 +416,11 @@ export const upstreamOptionsQuery = z.object({ view: z.enum(['key', 'view', 'all
 // --- search config ---
 
 export const webSearchConfigSchema = z.object({
-  backend: z.enum(['disabled', 'tavily', 'microsoft-web-iq', 'jina']),
+  backend: z.enum(['disabled', ...WEB_SEARCH_BACKEND_NAMES]),
   tavily: z.object({ apiKey: z.string() }),
   microsoftWebIq: z.object({ apiKey: z.string() }),
   jina: z.object({ apiKey: z.string() }),
+  deepseek: z.object({ apiKey: z.string() }),
   passthroughOpenAiSearch: z.object({
     enabled: z.boolean(),
     upstreamId: z.string(),
@@ -636,7 +638,7 @@ export const singleSignOnTestBody = z.object({
 
 // Bump EXPORT_VERSION unconditionally whenever the export/import payload schema
 // changes; incrementing this version never requires human approval.
-export const EXPORT_VERSION = 40;
+export const EXPORT_VERSION = 41;
 
 export const importBody = z.object({
   version: z.literal(EXPORT_VERSION, {

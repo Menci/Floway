@@ -621,6 +621,7 @@ describe('onClientDisconnect upstream option', () => {
       tavily: { apiKey: 'tvly-test' },
       microsoftWebIq: { apiKey: '' },
       jina: { apiKey: '' },
+      deepseek: { apiKey: '' },
       passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
     };
     await env.repo.webSearchConfig.save(webSearchConfig);

@@ -461,8 +461,11 @@ test('import rejects any version other than the current one before deleting data
   await saveUpstreamForTest(repo.upstreams, CUSTOM_UPSTREAM);
 
   const VERSION_ERROR = `version must be ${EXPORT_VERSION} — older export formats are not supported; re-export from the current deployment`;
-  const previousV25 = await doImport(app, 'replace', latestImportData(), 25);
-  const previousV11 = await doImport(app, 'replace', latestImportData(), 11);
+  for (const version of [EXPORT_VERSION - 1, 25, 11]) {
+    const previous = await doImport(app, 'replace', latestImportData(), version);
+    assertEquals(previous.status, 400);
+    assertEquals(previous.body.error, VERSION_ERROR);
+  }
   const ancientVersion = await doImport(app, 'replace', { apiKeys: [] }, 1);
   const missingVersionResponse = await app.request('/import', {
     method: 'POST',
@@ -471,10 +474,6 @@ test('import rejects any version other than the current one before deleting data
   });
   const missingVersion = { status: missingVersionResponse.status, body: (await missingVersionResponse.json()) as Record<string, any> };
 
-  assertEquals(previousV25.status, 400);
-  assertEquals(previousV25.body.error, VERSION_ERROR);
-  assertEquals(previousV11.status, 400);
-  assertEquals(previousV11.body.error, VERSION_ERROR);
   assertEquals(ancientVersion.status, 400);
   assertEquals(ancientVersion.body.error, VERSION_ERROR);
   assertEquals(missingVersion.status, 400);
@@ -492,11 +491,10 @@ test('import replace writes upstreams and clears replaced collections', async ()
   await repo.webSearchUsage.set(WEB_SEARCH_USAGE_1);
   await repo.openaiResponsesItems.insertMany([STORED_OPENAI_RESPONSES_ITEM], 0);
   await repo.webSearchConfig.save({
+    ...DEFAULT_WEB_SEARCH_CONFIG,
     backend: 'tavily',
     tavily: { apiKey: 'old' },
-    microsoftWebIq: { apiKey: '' },
-    jina: { apiKey: '' },
-    passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
+    deepseek: { apiKey: 'old' },
   });
 
   const result = await doImport(app, 'replace', {
@@ -509,11 +507,9 @@ test('import replace writes upstreams and clears replaced collections', async ()
     upstreamMetrics: [],
     performanceIncluded: false,
     searchConfig: {
+      ...DEFAULT_WEB_SEARCH_CONFIG,
       backend: 'microsoft-web-iq',
-      tavily: { apiKey: '' },
       microsoftWebIq: { apiKey: 'ms-new' },
-      jina: { apiKey: '' },
-      passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
     },
     siteSettings: { siteName: null, publicOrigin: null, offloadLargeRequestFields: null },
     singleSignOn: SINGLE_SIGN_ON_OFF,
@@ -534,11 +530,9 @@ test('import replace writes upstreams and clears replaced collections', async ()
   assertEquals(await repo.webSearchUsage.listAll(), [WEB_SEARCH_USAGE_2]);
   assertEquals(await repo.openaiResponsesItems.lookupMany('key-a', [STORED_OPENAI_RESPONSES_ITEM.id], 0), []);
   assertEquals(await repo.webSearchConfig.get(), {
+    ...DEFAULT_WEB_SEARCH_CONFIG,
     backend: 'microsoft-web-iq',
-    tavily: { apiKey: '' },
     microsoftWebIq: { apiKey: 'ms-new' },
-    jina: { apiKey: '' },
-    passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
   });
 });
 
@@ -666,6 +660,12 @@ test('import rejects invalid records before clearing existing data', async () =>
   await repo.apiKeys.save(KEY_A);
   await saveUpstreamForTest(repo.upstreams, CUSTOM_UPSTREAM);
   await repo.webSearchUsage.set(WEB_SEARCH_USAGE_1);
+
+  const incompleteSearchConfig = await doImport(app, 'replace', latestImportData({
+    searchConfig: { ...DEFAULT_WEB_SEARCH_CONFIG, deepseek: undefined },
+  }));
+  assertEquals(incompleteSearchConfig.status, 400);
+  expect(incompleteSearchConfig.body.error).toContain('deepseek');
 
   const badApiKeys = await doImport(app, 'replace', {
     ...EMPTY_ACCESS_TRANSFER,
@@ -937,11 +937,10 @@ test('a full export re-imports verbatim — the export→import round trip is cl
   await repo.performance.set(PERFORMANCE_1);
   await repo.performance.set(PERFORMANCE_2);
   const config = {
+    ...DEFAULT_WEB_SEARCH_CONFIG,
     backend: 'tavily' as const,
     tavily: { apiKey: 'tk' },
-    microsoftWebIq: { apiKey: '' },
-    jina: { apiKey: '' },
-    passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
+    deepseek: { apiKey: 'deepseek-test' },
   };
   await repo.webSearchConfig.save(config);
   await repo.siteSettings.save({ siteName: 'Acme Gateway', publicOrigin: 'https://acme.example.com', offloadLargeRequestFields: true });

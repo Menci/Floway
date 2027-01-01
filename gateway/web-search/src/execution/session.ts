@@ -95,6 +95,12 @@ const runQuery = async (
   const active = await options.getBackend();
   if (signal.aborted) throw signal.reason;
   if (active.type !== 'enabled') return { operationId: op.id, ...unavailable(active) };
+  if (filters.indexOnly && active.impl.supportsIndexOnly === false) {
+    return {
+      operationId: op.id, status: 'failed', scope: 'operation',
+      error: { code: 'unavailable', message: 'The configured search backend cannot guarantee index-only search.' },
+    };
+  }
   const { allowedDomains: _rawAllowed, blockedDomains: _rawBlocked, ...baseFilters } = filters;
   const query: WebSearchBackendRequest = {
     ...baseFilters,
@@ -129,15 +135,16 @@ const runQuery = async (
 // A session belongs to one tool loop. Configuration resolution can be shared
 // by the service, but pages, caller identity and cancellation never are.
 export const createSearchSession = (options: SessionOptions): SearchSession => {
-  const cache = new Map<string, SearchPage>();
+  const cache = new Map<string, { page: SearchPage; finalUrlKnown: boolean }>();
 
   const loadPages = async (
     filters: SearchFilters,
     maxPageBytes: number | undefined,
     requested: ReadonlySet<string>,
-    allows: (url: string) => boolean,
+    resolveDomains: ReturnType<typeof createDomainResolver>,
     signal: AbortSignal,
   ): Promise<Map<string, PageOutcome>> => {
+    const { allows, restricted } = resolveDomains();
     const pages = new Map<string, PageOutcome>();
     const urls: string[] = [];
     const maxBytes = resolveFetchPageMaxBytes(maxPageBytes);
@@ -155,8 +162,8 @@ export const createSearchSession = (options: SessionOptions): SearchSession => {
         continue;
       }
       const cached = cache.get(cacheKey(url));
-      if (cached === undefined) urls.push(url);
-      else pages.set(url, checkPage(cached));
+      if (cached === undefined || (restricted && !cached.finalUrlKnown)) urls.push(url);
+      else pages.set(url, checkPage(cached.page));
     }
     if (urls.length === 0) return pages;
 
@@ -167,7 +174,13 @@ export const createSearchSession = (options: SessionOptions): SearchSession => {
     const active = await options.getBackend();
     if (signal.aborted) throw signal.reason;
     if (active.type !== 'enabled') return failPending(unavailable(active));
-
+    const finalUrlKnown = active.impl.reportsFinalUrl !== false;
+    if (restricted && !finalUrlKnown) {
+      return failPending({
+        status: 'failed', scope: 'batch',
+        error: { code: 'unavailable', message: 'The configured search backend cannot verify the final page URL.' },
+      });
+    }
     const fetchPage = indexOnly ? active.impl.fetchIndexedPage : active.impl.fetchPage;
     if (fetchPage === undefined) {
       return failPending({
@@ -188,7 +201,7 @@ export const createSearchSession = (options: SessionOptions): SearchSession => {
     const matched = matchPages(urls, result);
     for (const [url, entry] of matched) {
       const outcome = entry.status === 'ok' ? checkPage(entry.page) : entry;
-      if (outcome.status === 'ok') cache.set(cacheKey(url), outcome.page);
+      if (outcome.status === 'ok') cache.set(cacheKey(url), { page: outcome.page, finalUrlKnown });
       pages.set(url, outcome);
     }
     return pages;
@@ -206,7 +219,7 @@ export const createSearchSession = (options: SessionOptions): SearchSession => {
 
     const filters = request.filters ?? {};
     const resolveDomains = createDomainResolver(filters);
-    const pages = pageUrls.size === 0 ? undefined : await loadPages(filters, request.limits?.maxPageBytes, pageUrls, resolveDomains().allows, signal);
+    const pages = pageUrls.size === 0 ? undefined : await loadPages(filters, request.limits?.maxPageBytes, pageUrls, resolveDomains, signal);
     const outcomes = await Promise.all(operations.map(async (op): Promise<SearchOutcome> => {
       if (op.kind === 'search' || op.kind === 'image-search') {
         const limit = op.kind === 'image-search' ? request.limits?.maxImageResults : undefined;

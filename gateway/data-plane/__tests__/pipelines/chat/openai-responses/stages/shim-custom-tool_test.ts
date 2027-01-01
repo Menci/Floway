@@ -574,6 +574,7 @@ test('keeps custom tool lowering consistent across multi-turn hosted-tool loops'
     tavily: { apiKey: 'tvly-test' },
     microsoftWebIq: { apiKey: '' },
     jina: { apiKey: '' },
+    deepseek: { apiKey: '' },
     passthroughOpenAiSearch: { enabled: false, upstreamId: '', model: '' },
   });
   await env.repo.apiKeys.save(env.services.auth.apiKey);

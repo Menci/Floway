@@ -1211,6 +1211,7 @@ const en = {
         tavily: 'Tavily',
         microsoftWebIq: 'Microsoft Web IQ',
         jina: 'Jina',
+        deepseek: 'DeepSeek',
       },
       passthrough: {
         title: 'Passthrough OpenAI search',
