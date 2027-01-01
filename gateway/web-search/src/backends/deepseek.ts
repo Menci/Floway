@@ -70,7 +70,8 @@ const isWebUrl = (value: unknown): value is string => {
 // DeepSeek uses null for unknown dates. Date.parse alone accepts bare numbers
 // and normalizes invalid days such as February 30.
 // https://api-docs.deepseek.com/zh-cn/api/search/
-const PUBLICATION_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+// https://www.rfc-editor.org/rfc/rfc3339#section-5.6
+const PUBLICATION_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/i;
 const isPublicationDate = (date: unknown): boolean => {
   if (date === null) return true;
   if (typeof date !== 'string' || !PUBLICATION_TIMESTAMP.test(date)) return false;
@@ -162,10 +163,9 @@ export const createDeepSeekWebSearchBackend = (apiKey: string, deps?: { fetch?: 
       if (response.type === 'error') return response;
       const images = response.results.flatMap(({ image, url, title }) => {
         if (!isJsonObject(image)) return [];
-        // Temporary image links hide the original host. Reject them under domain restrictions.
+        // Temporary links serve image bytes directly. The session checks the image and source URLs.
         // https://api-docs.deepseek.com/zh-cn/guides/search/
-        const original = isWebUrl(image.originurl) ? image.originurl : undefined;
-        const imageUrl = original ?? [image.url, image.thumbnail_url].find(isWebUrl);
+        const imageUrl = [image.originurl, image.url, image.thumbnail_url].find(isWebUrl);
         if (!imageUrl) return [];
         const domain = extractUrlHostname(url);
         const description = nonEmpty(image.image_alt);
@@ -173,7 +173,6 @@ export const createDeepSeekWebSearchBackend = (apiKey: string, deps?: { fetch?: 
           imageUrl, sourceUrl: url, title,
           ...(domain ? { domain } : {}),
           ...(description ? { description } : {}),
-          ...(original ? {} : { destinationHost: null }),
         }];
       });
       if (response.results.length && !images.length) {

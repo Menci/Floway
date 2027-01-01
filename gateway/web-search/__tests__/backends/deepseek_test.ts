@@ -12,6 +12,7 @@ test('DeepSeek keeps overlapping publication days and filters precise timestamps
     { ...page, date: '2026-04-01T07:59:59+08:00' },
     { ...page, date: '2026-04-01T20:00:01+08:00' },
     { ...page, summary: 'Details', snippet: 'Preview' },
+    { ...page, date: '2026-04-01t00:00:00z', snippet: 'Start' },
     { ...page, date: null, snippet: 'Undated' },
   ];
   const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(jsonResponse({ type: 'text', results }));
@@ -27,11 +28,15 @@ test('DeepSeek keeps overlapping publication days and filters precise timestamps
     type: 'text', query: 'guide site:example.com OR site:example.org -site:news.example.org lang:zh after:2026-04-01 before:2026-04-01',
   });
   expect(result).toEqual({
-    type: 'ok', results: [{ title: page.title, url: page.url, content: [{ type: 'text', text: 'Details' }], pageAge: page.date }],
+    type: 'ok',
+    results: [
+      { title: page.title, url: page.url, content: [{ type: 'text', text: 'Details' }], pageAge: page.date },
+      { title: page.title, url: page.url, content: [{ type: 'text', text: 'Start' }], pageAge: '2026-04-01t00:00:00z' },
+    ],
   });
 });
 
-test('DeepSeek caps usable images and marks temporary links with unknown destinations', async () => {
+test('DeepSeek caps usable images and returns temporary links as direct URLs', async () => {
   const results = [
     { ...page, date: '0', image: { originurl: 'https://example.com/bad.jpg' } },
     { ...page, date: '2026-02-30T00:00:00+08:00', image: { originurl: 'https://example.com/bad.jpg' } },
@@ -46,10 +51,11 @@ test('DeepSeek caps usable images and marks temporary links with unknown destina
   expect(await new Request(...fetch.mock.calls[0]).json()).toEqual({ type: 'text_to_image', query: 'photo', count: 50 });
   if (result.type !== 'ok') throw new Error(result.error.message);
   expect(result.images).toHaveLength(50);
-  expect(result.images.slice(0, 3)).toMatchObject([
-    { imageUrl: 'https://images.example/temporary', destinationHost: null },
-    { imageUrl: 'https://images.example/thumb', destinationHost: null },
-    { imageUrl: 'https://example.com/0.jpg', sourceUrl: page.url, domain: 'example.com', description: 'View' },
+  const source = { sourceUrl: page.url, domain: 'example.com', title: page.title };
+  expect(result.images.slice(0, 3)).toEqual([
+    { ...source, imageUrl: 'https://images.example/temporary' },
+    { ...source, imageUrl: 'https://images.example/thumb' },
+    { ...source, imageUrl: 'https://example.com/0.jpg', description: 'View' },
   ]);
 });
 
