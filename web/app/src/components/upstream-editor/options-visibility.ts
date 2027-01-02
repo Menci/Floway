@@ -160,7 +160,7 @@ const UPSTREAM_OPTION_VISIBILITY: UpstreamOptionVisibilityTable = {
   openaiChatCompletionsTargetProtocol: { role: 'route-target' },
   openaiChatCompletionsMaxTokensParam: { role: 'target' },
   openaiChatCompletionsDisableThinkingStyle: { role: 'target' },
-  openaiChatCompletionsContinuousUsageStats: { role: 'target' },
+  openaiChatCompletionsStreamUsage: { role: 'target' },
   openaiChatCompletionsJsonSchemaFallback: { role: 'target' },
   openaiChatCompletionsStrictFieldWhitelist: { role: 'target' },
   openaiChatCompletionsToolResultMedia: { role: 'target' },

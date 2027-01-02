@@ -386,10 +386,15 @@ const zhHansCN = {
                 'qwen-enable-thinking-false': 'enable_thinking: false',
               },
             },
-            openaiChatCompletionsContinuousUsageStats: {
-              label: '流式持续上报用量',
-              description: '在 `stream_options` 中附加 `continuous_usage_stats: true`',
-              details: 'vLLM、SGLang 等自托管引擎支持在每个流式分片中附带累计用量，便于流中途断开时仍能准确计费。',
+            openaiChatCompletionsStreamUsage: {
+              label: '流式用量上报',
+              description: '控制流式请求中 `stream_options` 的发送方式',
+              details: '**请求最终用量** 会发送 `stream_options: { include_usage: true }`，让标准 OpenAI 兼容上游在流式末尾返回 Token 用量。\n**持续上报累计用量** 会额外附加 `continuous_usage_stats: true`，适用于 vLLM、SGLang 等自托管引擎，便于流中途断开时仍能准确计费。\n**不发送 stream_options** 会移除 `stream_options`，适用于默认返回流式用量或拒收 `stream_options` 的上游（如 Mistral 及严格校验的兼容网关）。',
+              values: {
+                'include-usage': '请求最终用量',
+                continuous: '持续上报累计用量',
+                omit: '不发送 stream_options',
+              },
             },
             openaiChatCompletionsJsonSchemaFallback: {
               label: '结构化输出兼容',

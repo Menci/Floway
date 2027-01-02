@@ -785,12 +785,21 @@ test('migration 0132 splits vendorDialect into atomic protocol options across up
     const {
       openaiChatCompletionsMaxTokensParam: _a,
       openaiChatCompletionsDisableThinkingStyle: _b,
-      openaiChatCompletionsContinuousUsageStats: _c,
+      openaiChatCompletionsStreamUsage: _c,
       openaiChatCompletionsJsonSchemaFallback: _d,
       openaiChatCompletionsStrictFieldWhitelist: _e,
       openaiResponsesDisableThinkingStyle: _f,
       ...legacyBaseOptions
     } = STUB_UPSTREAM_OPTIONS;
+    const pre0137StubOptions = {
+      ...legacyBaseOptions,
+      openaiChatCompletionsMaxTokensParam: 'max_completion_tokens',
+      openaiChatCompletionsDisableThinkingStyle: 'effort-none',
+      openaiChatCompletionsContinuousUsageStats: false,
+      openaiChatCompletionsJsonSchemaFallback: 'native',
+      openaiChatCompletionsStrictFieldWhitelist: 'none',
+      openaiResponsesDisableThinkingStyle: 'effort-none',
+    };
 
     db.run(
       `INSERT INTO upstream_models (upstream_id, model_id, upstream_model_id, kind, source, disabled, model_json)
@@ -876,7 +885,7 @@ test('migration 0132 splits vendorDialect into atomic protocol options across up
     const dsCached = await repo.upstreamModels.listByUpstream('up_ds');
     const dsCachedById = new Map(dsCached.map(e => [e.model.id, e.model]));
     assertEquals(dsCachedById.get('m-ds')!.options, {
-      ...STUB_UPSTREAM_OPTIONS,
+      ...pre0137StubOptions,
       openaiChatCompletionsMaxTokensParam: 'max_tokens',
       openaiChatCompletionsDisableThinkingStyle: 'deepseek-thinking-disabled',
       openaiChatCompletionsContinuousUsageStats: false,
@@ -884,7 +893,7 @@ test('migration 0132 splits vendorDialect into atomic protocol options across up
       openaiChatCompletionsStrictFieldWhitelist: 'none',
       openaiResponsesDisableThinkingStyle: 'effort-none',
     });
-    assertEquals(dsCachedById.get('m-std')!.options, STUB_UPSTREAM_OPTIONS);
+    assertEquals(dsCachedById.get('m-std')!.options, pre0137StubOptions);
     assertEquals(parseOptionOverridesWire(dsCachedById.get('m-std')!.optionOverrides), {
       openaiChatCompletionsMaxTokensParam: 'max_completion_tokens',
       openaiChatCompletionsDisableThinkingStyle: 'effort-none',
@@ -895,7 +904,7 @@ test('migration 0132 splits vendorDialect into atomic protocol options across up
 
     const [mistralCached] = await repo.upstreamModels.listByUpstream('up_mistral');
     assertEquals(mistralCached!.model.options, {
-      ...STUB_UPSTREAM_OPTIONS,
+      ...pre0137StubOptions,
       openaiChatCompletionsMaxTokensParam: 'max_tokens',
       openaiChatCompletionsStrictFieldWhitelist: 'mistral',
     });
@@ -1076,6 +1085,159 @@ test('migration 0135 backfills protocol-specific target and translation options 
     const repo = new SqlRepo(wrapSqlJsDatabase(db));
     const [cached] = await repo.upstreamModels.listByUpstream('up_proto_opts');
     assertEquals(cached!.model.options, STUB_UPSTREAM_OPTIONS);
+  } finally {
+    db.close();
+  }
+});
+
+test('migration 0137 replaces openaiChatCompletionsContinuousUsageStats with openaiChatCompletionsStreamUsage across upstreams, manual models, and cached models', async () => {
+  const db = await createSqlJsDatabase();
+  try {
+    for (const [filename, sql] of migrationSqlByFilename) {
+      if (filename === '0137_replace_continuous_usage_stats_with_stream_usage.sql') break;
+      db.run(sql);
+    }
+
+    db.run(`
+      INSERT INTO upstreams (
+        id, kind, name, enabled, usage_refresh_interval_minutes, sort_order,
+        created_at, updated_at, version,
+        config_json, state_json, option_overrides, disabled_public_model_ids, proxy_fallback_list_json,
+        model_prefix, model_prefix_addressable, model_prefix_listed,
+        models_cache_revision, models_cache_fetched_at,
+        models_cache_error_message, models_cache_error_at, models_cache_failure_count,
+        hue
+      ) VALUES
+        ('up_vllm', 'custom', 'vLLM', 1, 0, 0,
+         '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 1,
+         '{"baseUrl":"https://example.com","apiKey":"","endpoints":{"openaiChatCompletions":{}},"ingressHeadersRules":[],"modelsFetch":{"enabled":false,"authStyle":"bearer"}}',
+         NULL, '{"openaiChatCompletionsContinuousUsageStats":true,"stripPromptCacheKey":true}', '[]', '[]',
+         NULL, NULL, NULL, 50, 1780000000000, NULL, NULL, 0, 210),
+        ('up_std', 'custom', 'Std', 1, 0, 1,
+         '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 1,
+         '{"baseUrl":"https://example.com","apiKey":"","endpoints":{"openaiChatCompletions":{}},"ingressHeadersRules":[],"modelsFetch":{"enabled":false,"authStyle":"bearer"}}',
+         NULL, '{"openaiChatCompletionsContinuousUsageStats":false}', '[]', '[]',
+         NULL, NULL, NULL, 50, 1780000000000, NULL, NULL, 0, 210),
+        ('up_bad', 'custom', 'Bad', 1, 0, 2,
+         '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 1,
+         '{"baseUrl":"https://example.com","apiKey":"","endpoints":{"openaiChatCompletions":{}},"ingressHeadersRules":[],"modelsFetch":{"enabled":false,"authStyle":"bearer"}}',
+         NULL, '{"openaiChatCompletionsContinuousUsageStats":"legacy"}', '[]', '[]',
+         NULL, NULL, NULL, 50, 1780000000000, NULL, NULL, 0, 210)
+    `);
+
+    db.run(
+      `INSERT INTO upstream_manual_models (upstream_id, position, upstream_model_id, public_model_id, kind, config_json)
+       VALUES
+         ('up_vllm', 0, 'm-cont', 'm-cont', 'generation', ?),
+         ('up_vllm', 1, 'm-std', 'm-std', 'generation', ?),
+         ('up_vllm', 2, 'm-bad', 'm-bad', 'generation', ?)`,
+      [
+        JSON.stringify({
+          upstreamModelId: 'm-cont',
+          kind: 'generation',
+          endpoints: { openaiChatCompletions: {} },
+          optionOverrides: { openaiChatCompletionsContinuousUsageStats: true },
+        }),
+        JSON.stringify({
+          upstreamModelId: 'm-std',
+          kind: 'generation',
+          endpoints: { openaiChatCompletions: {} },
+          optionOverrides: { openaiChatCompletionsContinuousUsageStats: false, instructionRole: 'system' },
+        }),
+        JSON.stringify({
+          upstreamModelId: 'm-bad',
+          kind: 'generation',
+          endpoints: { openaiChatCompletions: {} },
+          optionOverrides: { openaiChatCompletionsContinuousUsageStats: 'invalid' },
+        }),
+      ],
+    );
+
+    const { openaiChatCompletionsStreamUsage: _su, ...pre0137Base } = STUB_UPSTREAM_OPTIONS;
+
+    db.run(
+      `INSERT INTO upstream_models (upstream_id, model_id, upstream_model_id, kind, source, disabled, model_json)
+       VALUES
+         ('up_vllm', 'm-cont', 'm-cont', 'generation', 'manual', 0, ?),
+         ('up_std', 'm-std', 'm-std', 'generation', 'manual', 0, ?),
+         ('up_bad', 'm-bad', 'm-bad', 'generation', 'manual', 0, ?)`,
+      [
+        JSON.stringify({
+          id: 'm-cont',
+          upstreamModelId: 'm-cont',
+          kind: 'generation',
+          limits: {},
+          endpoints: { openaiChatCompletions: {} },
+          opaqueBlobCompatibilityScope: { bindToUpstream: true },
+          options: { ...pre0137Base, openaiChatCompletionsContinuousUsageStats: true },
+          optionOverrides: { openaiChatCompletionsContinuousUsageStats: true },
+        }),
+        JSON.stringify({
+          id: 'm-std',
+          upstreamModelId: 'm-std',
+          kind: 'generation',
+          limits: {},
+          endpoints: { openaiChatCompletions: {} },
+          opaqueBlobCompatibilityScope: { bindToUpstream: true },
+          options: { ...pre0137Base, openaiChatCompletionsContinuousUsageStats: false },
+          optionOverrides: { openaiChatCompletionsContinuousUsageStats: false },
+        }),
+        JSON.stringify({
+          id: 'm-bad',
+          upstreamModelId: 'm-bad',
+          kind: 'generation',
+          limits: {},
+          endpoints: { openaiChatCompletions: {} },
+          opaqueBlobCompatibilityScope: { bindToUpstream: true },
+          options: { ...pre0137Base },
+          optionOverrides: { openaiChatCompletionsContinuousUsageStats: 'invalid' },
+        }),
+      ],
+    );
+
+    db.run(migrationSqlByFilename.find(([filename]) => filename === '0137_replace_continuous_usage_stats_with_stream_usage.sql')![1]);
+
+    const repo = new SqlRepo(wrapSqlJsDatabase(db));
+
+    assertEquals((await repo.upstreams.getById('up_vllm'))?.optionOverrides, {
+      stripPromptCacheKey: true,
+      openaiChatCompletionsStreamUsage: 'continuous',
+    });
+    assertEquals((await repo.upstreams.getById('up_std'))?.optionOverrides, {
+      openaiChatCompletionsStreamUsage: 'include-usage',
+    });
+    assertEquals((await repo.upstreams.getById('up_bad'))?.optionOverrides, {});
+
+    const manualById = new Map((await repo.upstreamModels.listManualModels('up_vllm')).map(m => [m.upstreamModelId, m]));
+    assertEquals(parseOptionOverridesWire(manualById.get('m-cont')!.optionOverrides), {
+      openaiChatCompletionsStreamUsage: 'continuous',
+    });
+    assertEquals(parseOptionOverridesWire(manualById.get('m-std')!.optionOverrides), {
+      instructionRole: 'system',
+      openaiChatCompletionsStreamUsage: 'include-usage',
+    });
+    assertEquals(manualById.get('m-bad')!.optionOverrides, undefined);
+    const [rawBadManual] = db.exec("SELECT config_json FROM upstream_manual_models WHERE upstream_id = 'up_vllm' AND upstream_model_id = 'm-bad'");
+    assertEquals('optionOverrides' in JSON.parse(String(rawBadManual!.values[0]![0])), false);
+
+    const [vllmCached] = await repo.upstreamModels.listByUpstream('up_vllm');
+    assertEquals(vllmCached!.model.options, {
+      ...STUB_UPSTREAM_OPTIONS,
+      openaiChatCompletionsStreamUsage: 'continuous',
+    });
+    assertEquals(parseOptionOverridesWire(vllmCached!.model.optionOverrides), {
+      openaiChatCompletionsStreamUsage: 'continuous',
+    });
+
+    const [stdCached] = await repo.upstreamModels.listByUpstream('up_std');
+    assertEquals(stdCached!.model.options, STUB_UPSTREAM_OPTIONS);
+    assertEquals(parseOptionOverridesWire(stdCached!.model.optionOverrides), {
+      openaiChatCompletionsStreamUsage: 'include-usage',
+    });
+
+    const [badCached] = await repo.upstreamModels.listByUpstream('up_bad');
+    assertEquals(badCached!.model.options, STUB_UPSTREAM_OPTIONS);
+    assertEquals(badCached!.model.optionOverrides, undefined);
   } finally {
     db.close();
   }

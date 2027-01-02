@@ -390,10 +390,15 @@ const en = {
                 'qwen-enable-thinking-false': 'enable_thinking: false',
               },
             },
-            openaiChatCompletionsContinuousUsageStats: {
-              label: 'Continuous stream usage',
-              description: 'Attach `continuous_usage_stats: true` inside `stream_options`',
-              details: 'Self-hosted engines such as vLLM and SGLang support reporting cumulative usage in every streaming chunk so interrupted streams still record accurate token counts.',
+            openaiChatCompletionsStreamUsage: {
+              label: 'Stream usage reporting',
+              description: 'How `stream_options` requests token usage on streaming calls',
+              details: '**Include usage** sends `stream_options: { include_usage: true }` so standard OpenAI-compatible upstreams report token totals at the end of a stream.\n**Continuous usage** also attaches `continuous_usage_stats: true` for self-hosted engines such as vLLM and SGLang so interrupted streams still record cumulative token counts.\n**Omit stream_options** removes `stream_options` for upstreams that return streaming usage by default or reject `stream_options` (such as Mistral and strict OpenAI-compatible gateways).',
+              values: {
+                'include-usage': 'Include usage',
+                continuous: 'Continuous usage',
+                omit: 'Omit stream_options',
+              },
             },
             openaiChatCompletionsJsonSchemaFallback: {
               label: 'Structured output compatibility',

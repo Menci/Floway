@@ -21,20 +21,33 @@ export const shapeOpenAIChatCompletionsRequestPayload = <TText extends TextValue
   sourcePayload: OpenAIChatCompletionsPayloadEx<TText>,
   options: UpstreamOptionValues,
 ): OpenAIChatCompletionsPayloadEx<TText> => {
-  // Always enable `stream_options.include_usage: true` upstream so billing and
-  // non-streaming reassembly receive usage frames; `encode-protocol-response`
-  // strips the usage-only chunk if the client did not request it.
-  // https://platform.openai.com/docs/api-reference/chat/create
-  // vLLM/SGLang cumulative usage extension (`continuous_usage_stats`):
-  // https://github.com/vllm-project/vllm/blob/d5f0a6e829faa69d1db289bf62b14dae136c02b2/vllm/entrypoints/generate/base/protocol.py#L241-L243
-  let next: OpenAIChatCompletionsPayloadEx<TText> = {
-    ...sourcePayload,
-    stream_options: {
-      ...sourcePayload.stream_options,
-      include_usage: true,
-      ...(options.openaiChatCompletionsContinuousUsageStats ? { continuous_usage_stats: true } : {}),
-    },
-  };
+  // Shape outbound `stream_options` according to `openaiChatCompletionsStreamUsage`:
+  // - `include-usage`: force `include_usage: true` so billing and non-streaming
+  //   reassembly receive usage frames (`encode-protocol-response` strips the
+  //   usage-only chunk if the client did not request it).
+  //   https://platform.openai.com/docs/api-reference/chat/create
+  // - `continuous`: also attach vLLM/SGLang `continuous_usage_stats: true`.
+  //   https://github.com/vllm-project/vllm/blob/d5f0a6e829faa69d1db289bf62b14dae136c02b2/vllm/entrypoints/generate/base/protocol.py#L241-L243
+  // - `omit`: strip `stream_options` for upstreams that emit streaming usage
+  //   by default or reject `stream_options` (e.g. Mistral, strict proxies).
+  let next: OpenAIChatCompletionsPayloadEx<TText>;
+  if (options.openaiChatCompletionsStreamUsage === 'omit') {
+    if (sourcePayload.stream_options !== undefined) {
+      const { stream_options: _omitted, ...rest } = sourcePayload;
+      next = rest;
+    } else {
+      next = sourcePayload;
+    }
+  } else {
+    next = {
+      ...sourcePayload,
+      stream_options: {
+        ...sourcePayload.stream_options,
+        include_usage: true,
+        ...(options.openaiChatCompletionsStreamUsage === 'continuous' ? { continuous_usage_stats: true } : {}),
+      },
+    };
+  }
 
   if (options.emptyToolsToolChoiceNone && Array.isArray(next.tools) && next.tools.length === 0) {
     next = { ...next, tool_choice: 'none' };

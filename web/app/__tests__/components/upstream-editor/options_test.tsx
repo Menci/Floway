@@ -48,7 +48,7 @@ const BASE_DEFAULTS: UpstreamOptionDefaults = {
   openaiChatCompletionsTargetProtocol: 'auto',
   openaiChatCompletionsMaxTokensParam: 'max_completion_tokens',
   openaiChatCompletionsDisableThinkingStyle: 'effort-none',
-  openaiChatCompletionsContinuousUsageStats: false,
+  openaiChatCompletionsStreamUsage: 'include-usage',
   openaiChatCompletionsJsonSchemaFallback: 'native',
   openaiChatCompletionsStrictFieldWhitelist: 'none',
   openaiChatCompletionsToolResultMedia: 'hoist-to-user',
@@ -281,7 +281,7 @@ describe('UpstreamOptionsEditor', () => {
     expect(onChangeSpy).toHaveBeenLastCalledWith({
       openaiChatCompletionsMaxTokensParam: 'max_completion_tokens',
       openaiChatCompletionsDisableThinkingStyle: 'effort-none',
-      openaiChatCompletionsContinuousUsageStats: false,
+      openaiChatCompletionsStreamUsage: 'include-usage',
       openaiChatCompletionsJsonSchemaFallback: 'native',
       openaiChatCompletionsStrictFieldWhitelist: 'none',
       openaiChatCompletionsToolResultMedia: 'hoist-to-user',
@@ -295,7 +295,7 @@ describe('UpstreamOptionsEditor', () => {
     expect(onChangeSpy).toHaveBeenLastCalledWith({
       openaiChatCompletionsMaxTokensParam: 'max_tokens',
       openaiChatCompletionsDisableThinkingStyle: 'deepseek-thinking-disabled',
-      openaiChatCompletionsContinuousUsageStats: false,
+      openaiChatCompletionsStreamUsage: 'include-usage',
       openaiChatCompletionsJsonSchemaFallback: 'downgrade-json-object',
       openaiChatCompletionsStrictFieldWhitelist: 'none',
       openaiChatCompletionsToolResultMedia: 'inline',
@@ -305,11 +305,25 @@ describe('UpstreamOptionsEditor', () => {
     fireEvent.click(trigger);
     expect(screen.getByRole('menuitemradio', { name: 'DeepSeek' }).getAttribute('aria-checked')).toBe('true');
 
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Mistral' }));
+    expect(onChangeSpy).toHaveBeenLastCalledWith({
+      openaiChatCompletionsMaxTokensParam: 'max_tokens',
+      openaiChatCompletionsDisableThinkingStyle: 'effort-none',
+      openaiChatCompletionsStreamUsage: 'omit',
+      openaiChatCompletionsJsonSchemaFallback: 'native',
+      openaiChatCompletionsStrictFieldWhitelist: 'mistral',
+      openaiChatCompletionsToolResultMedia: 'hoist-to-user',
+      openaiChatCompletionsCustomTools: 'shim',
+    });
+
+    fireEvent.click(trigger);
+    expect(screen.getByRole('menuitemradio', { name: 'Mistral' }).getAttribute('aria-checked')).toBe('true');
+
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'vLLM / SGLang' }));
     expect(onChangeSpy).toHaveBeenLastCalledWith({
       openaiChatCompletionsMaxTokensParam: 'max_completion_tokens',
       openaiChatCompletionsDisableThinkingStyle: 'effort-none',
-      openaiChatCompletionsContinuousUsageStats: true,
+      openaiChatCompletionsStreamUsage: 'continuous',
       openaiChatCompletionsJsonSchemaFallback: 'native',
       openaiChatCompletionsStrictFieldWhitelist: 'none',
       openaiChatCompletionsToolResultMedia: 'hoist-to-user',

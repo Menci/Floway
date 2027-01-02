@@ -23,7 +23,7 @@ import {
 const VENDOR_PRESET_OPTION_IDS = [
   'openaiChatCompletionsMaxTokensParam',
   'openaiChatCompletionsDisableThinkingStyle',
-  'openaiChatCompletionsContinuousUsageStats',
+  'openaiChatCompletionsStreamUsage',
   'openaiChatCompletionsJsonSchemaFallback',
   'openaiChatCompletionsStrictFieldWhitelist',
   'openaiChatCompletionsToolResultMedia',
@@ -47,7 +47,7 @@ const CHAT_COMPLETIONS_VENDOR_PRESETS: readonly ChatCompletionsVendorPreset[] = 
     values: {
       openaiChatCompletionsMaxTokensParam: 'max_completion_tokens',
       openaiChatCompletionsDisableThinkingStyle: 'effort-none',
-      openaiChatCompletionsContinuousUsageStats: false,
+      openaiChatCompletionsStreamUsage: 'include-usage',
       openaiChatCompletionsJsonSchemaFallback: 'native',
       openaiChatCompletionsStrictFieldWhitelist: 'none',
       openaiChatCompletionsToolResultMedia: 'hoist-to-user',
@@ -59,7 +59,7 @@ const CHAT_COMPLETIONS_VENDOR_PRESETS: readonly ChatCompletionsVendorPreset[] = 
     values: {
       openaiChatCompletionsMaxTokensParam: 'max_tokens',
       openaiChatCompletionsDisableThinkingStyle: 'deepseek-thinking-disabled',
-      openaiChatCompletionsContinuousUsageStats: false,
+      openaiChatCompletionsStreamUsage: 'include-usage',
       openaiChatCompletionsJsonSchemaFallback: 'downgrade-json-object',
       openaiChatCompletionsStrictFieldWhitelist: 'none',
       openaiChatCompletionsToolResultMedia: 'inline',
@@ -71,7 +71,7 @@ const CHAT_COMPLETIONS_VENDOR_PRESETS: readonly ChatCompletionsVendorPreset[] = 
     values: {
       openaiChatCompletionsMaxTokensParam: 'max_tokens',
       openaiChatCompletionsDisableThinkingStyle: 'qwen-enable-thinking-false',
-      openaiChatCompletionsContinuousUsageStats: false,
+      openaiChatCompletionsStreamUsage: 'include-usage',
       openaiChatCompletionsJsonSchemaFallback: 'native',
       openaiChatCompletionsStrictFieldWhitelist: 'none',
       openaiChatCompletionsToolResultMedia: 'hoist-to-user',
@@ -83,7 +83,7 @@ const CHAT_COMPLETIONS_VENDOR_PRESETS: readonly ChatCompletionsVendorPreset[] = 
     values: {
       openaiChatCompletionsMaxTokensParam: 'max_tokens',
       openaiChatCompletionsDisableThinkingStyle: 'effort-none',
-      openaiChatCompletionsContinuousUsageStats: false,
+      openaiChatCompletionsStreamUsage: 'omit',
       openaiChatCompletionsJsonSchemaFallback: 'native',
       openaiChatCompletionsStrictFieldWhitelist: 'mistral',
       openaiChatCompletionsToolResultMedia: 'hoist-to-user',
@@ -95,7 +95,7 @@ const CHAT_COMPLETIONS_VENDOR_PRESETS: readonly ChatCompletionsVendorPreset[] = 
     values: {
       openaiChatCompletionsMaxTokensParam: 'max_completion_tokens',
       openaiChatCompletionsDisableThinkingStyle: 'effort-none',
-      openaiChatCompletionsContinuousUsageStats: true,
+      openaiChatCompletionsStreamUsage: 'continuous',
       openaiChatCompletionsJsonSchemaFallback: 'native',
       openaiChatCompletionsStrictFieldWhitelist: 'none',
       openaiChatCompletionsToolResultMedia: 'hoist-to-user',

@@ -153,8 +153,9 @@ export const UPSTREAM_OPTION_SPECS = {
     values: ['effort-none', 'deepseek-thinking-disabled', 'qwen-enable-thinking-false'] as const,
     group: 'openaiChatCompletions',
   },
-  openaiChatCompletionsContinuousUsageStats: {
-    kind: 'boolean',
+  openaiChatCompletionsStreamUsage: {
+    kind: 'enum',
+    values: ['include-usage', 'continuous', 'omit'] as const,
     group: 'openaiChatCompletions',
   },
   openaiChatCompletionsJsonSchemaFallback: {
