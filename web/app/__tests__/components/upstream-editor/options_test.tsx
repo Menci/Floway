@@ -48,7 +48,7 @@ const BASE_DEFAULTS: UpstreamOptionDefaults = {
   openaiChatCompletionsTargetProtocol: 'auto',
   openaiChatCompletionsMaxTokensParam: 'max_completion_tokens',
   openaiChatCompletionsDisableThinkingStyle: 'effort-none',
-  openaiChatCompletionsContinuousUsageStats: false,
+  openaiChatCompletionsStreamUsage: 'include-usage',
   openaiChatCompletionsJsonSchemaFallback: 'native',
   openaiChatCompletionsStrictFieldWhitelist: 'none',
   openaiChatCompletionsToolResultMedia: 'hoist-to-user',
@@ -274,21 +274,65 @@ describe('UpstreamOptionsEditor', () => {
     const trigger = screen.getByRole('button', { name: 'Apply preset' });
     fireEvent.click(trigger);
 
+    expect(screen.getByRole('menuitemradio', { name: 'Standard OpenAI' }).getAttribute('aria-checked')).toBe('false');
+    expect(screen.queryByRole('menuitem', { name: 'Clear these 7 overrides' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Standard OpenAI' }));
+    expect(onChangeSpy).toHaveBeenLastCalledWith({
+      openaiChatCompletionsMaxTokensParam: 'max_completion_tokens',
+      openaiChatCompletionsDisableThinkingStyle: 'effort-none',
+      openaiChatCompletionsStreamUsage: 'include-usage',
+      openaiChatCompletionsJsonSchemaFallback: 'native',
+      openaiChatCompletionsStrictFieldWhitelist: 'none',
+      openaiChatCompletionsToolResultMedia: 'hoist-to-user',
+      openaiChatCompletionsCustomTools: 'native',
+    });
+
+    fireEvent.click(trigger);
     expect(screen.getByRole('menuitemradio', { name: 'Standard OpenAI' }).getAttribute('aria-checked')).toBe('true');
-    expect(screen.queryByRole('menuitem', { name: 'Clear these 5 overrides' })).toBeNull();
 
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'DeepSeek' }));
     expect(onChangeSpy).toHaveBeenLastCalledWith({
       openaiChatCompletionsMaxTokensParam: 'max_tokens',
       openaiChatCompletionsDisableThinkingStyle: 'deepseek-thinking-disabled',
-      openaiChatCompletionsContinuousUsageStats: false,
+      openaiChatCompletionsStreamUsage: 'include-usage',
       openaiChatCompletionsJsonSchemaFallback: 'downgrade-json-object',
       openaiChatCompletionsStrictFieldWhitelist: 'none',
+      openaiChatCompletionsToolResultMedia: 'inline',
+      openaiChatCompletionsCustomTools: 'shim',
     });
 
     fireEvent.click(trigger);
     expect(screen.getByRole('menuitemradio', { name: 'DeepSeek' }).getAttribute('aria-checked')).toBe('true');
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Clear these 5 overrides' }));
+
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Mistral' }));
+    expect(onChangeSpy).toHaveBeenLastCalledWith({
+      openaiChatCompletionsMaxTokensParam: 'max_tokens',
+      openaiChatCompletionsDisableThinkingStyle: 'effort-none',
+      openaiChatCompletionsStreamUsage: 'omit',
+      openaiChatCompletionsJsonSchemaFallback: 'native',
+      openaiChatCompletionsStrictFieldWhitelist: 'mistral',
+      openaiChatCompletionsToolResultMedia: 'hoist-to-user',
+      openaiChatCompletionsCustomTools: 'shim',
+    });
+
+    fireEvent.click(trigger);
+    expect(screen.getByRole('menuitemradio', { name: 'Mistral' }).getAttribute('aria-checked')).toBe('true');
+
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'vLLM / SGLang' }));
+    expect(onChangeSpy).toHaveBeenLastCalledWith({
+      openaiChatCompletionsMaxTokensParam: 'max_completion_tokens',
+      openaiChatCompletionsDisableThinkingStyle: 'effort-none',
+      openaiChatCompletionsStreamUsage: 'continuous',
+      openaiChatCompletionsJsonSchemaFallback: 'native',
+      openaiChatCompletionsStrictFieldWhitelist: 'none',
+      openaiChatCompletionsToolResultMedia: 'hoist-to-user',
+      openaiChatCompletionsCustomTools: 'shim',
+    });
+
+    fireEvent.click(trigger);
+    expect(screen.getByRole('menuitemradio', { name: 'vLLM / SGLang' }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Clear these 7 overrides' }));
     expect(onChangeSpy).toHaveBeenLastCalledWith({});
   });
 

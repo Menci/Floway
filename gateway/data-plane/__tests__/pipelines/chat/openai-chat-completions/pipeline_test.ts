@@ -359,7 +359,7 @@ describe('chat/openai-chat-completions pipeline', () => {
   it('applies atomic OpenAI Chat Completions protocol options, role compatibility, prompt_cache_key strip, and affinity round-trip', async () => {
     const baseOptions = stubUpstreamOptions();
 
-    // continuous_usage_stats is opt-in and omitted by default
+    // stream_options shaping: include-usage (default), continuous (vLLM/SGLang), omit (Mistral / strict proxies)
     const defaultShaped = shapeOpenAIChatCompletionsRequestPayload(
       { messages: [{ role: 'user', content: 'hi' }] },
       baseOptions,
@@ -367,9 +367,19 @@ describe('chat/openai-chat-completions pipeline', () => {
     expect(defaultShaped.stream_options).toEqual({ include_usage: true });
     const continuousShaped = shapeOpenAIChatCompletionsRequestPayload(
       { messages: [{ role: 'user', content: 'hi' }] },
-      stubUpstreamOptions({ openaiChatCompletionsContinuousUsageStats: true }),
+      stubUpstreamOptions({ openaiChatCompletionsStreamUsage: 'continuous' }),
     );
     expect(continuousShaped.stream_options).toEqual({ include_usage: true, continuous_usage_stats: true });
+    const omittedShaped = shapeOpenAIChatCompletionsRequestPayload(
+      { messages: [{ role: 'user', content: 'hi' }], stream_options: { include_usage: true, continuous_usage_stats: true } },
+      stubUpstreamOptions({ openaiChatCompletionsStreamUsage: 'omit' }),
+    );
+    expect(omittedShaped.stream_options).toBeUndefined();
+    const omittedWithoutInput = shapeOpenAIChatCompletionsRequestPayload(
+      { messages: [{ role: 'user', content: 'hi' }] },
+      stubUpstreamOptions({ openaiChatCompletionsStreamUsage: 'omit' }),
+    );
+    expect(omittedWithoutInput.stream_options).toBeUndefined();
 
     // Disable thinking wire styles: effort-none (preserve), qwen-enable-thinking-false, deepseek-thinking-disabled
     const effortPreserved = applyOpenAIChatDisableThinkingStyle(
@@ -392,14 +402,16 @@ describe('chat/openai-chat-completions pipeline', () => {
       {
         messages: [{ role: 'user', content: 'hi' }],
         max_tokens: 512,
+        watermarking: true,
         metadata: { user_id: 'secret' },
         stream_options: { include_usage: true, continuous_usage_stats: true },
-      },
+      } as OpenAIChatCompletionsPayloadEx,
       stubUpstreamOptions({ openaiChatCompletionsStrictFieldWhitelist: 'mistral' }),
     ) as unknown as Record<string, unknown>;
     expect(mistralOut.max_tokens).toBe(512);
+    expect(mistralOut.watermarking).toBe(true);
     expect(mistralOut.metadata).toBeUndefined();
-    expect(mistralOut.stream_options).toEqual({ include_usage: true });
+    expect(mistralOut.stream_options).toBeUndefined();
 
     // Composed pipeline check: json_schema fallback before role compatibility, disable thinking, max_tokens, prompt_cache_key strip, and affinity round-trip
     const env = createTestPipelineEnv();

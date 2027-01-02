@@ -564,7 +564,7 @@ const OPTION_ICONS: Record<UpstreamOptionId, ComponentType> = {
   openaiChatCompletionsTargetProtocol: ArrowRouting24Regular,
   openaiChatCompletionsMaxTokensParam: NumberSymbol24Regular,
   openaiChatCompletionsDisableThinkingStyle: BrainCircuit24Regular,
-  openaiChatCompletionsContinuousUsageStats: Calculator24Regular,
+  openaiChatCompletionsStreamUsage: Calculator24Regular,
   openaiChatCompletionsJsonSchemaFallback: Code24Regular,
   openaiChatCompletionsStrictFieldWhitelist: ShieldTask24Regular,
   openaiChatCompletionsToolResultMedia: ImageMultiple24Regular,

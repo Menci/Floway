@@ -228,8 +228,8 @@ const zhHansCN = {
           clearFilters: '清除筛选条件',
           presets: {
             trigger: '应用预设',
-            clear: '清除这 5 项覆盖',
-            applied: '已按“{{preset}}”填充 5 项兼容选项',
+            clear: '清除这 {{count, number}} 项覆盖',
+            applied: '已按“{{preset}}”填充 {{count, number}} 项兼容选项',
             restoredDefault: '已恢复默认值',
             restoredInherited: '已恢复继承值',
             items: {
@@ -370,7 +370,7 @@ const zhHansCN = {
             openaiChatCompletionsMaxTokensParam: {
               label: '输出上限字段名',
               description: '发往上游时使用的输出 Token 上限参数名',
-              details: '标准 OpenAI 新模型使用 `max_completion_tokens`；DeepSeek、阿里云百炼、Mistral 与旧版 vLLM 往往仅识别 `max_tokens`。',
+              details: '标准 OpenAI、vLLM（0.6.4+）与 SGLang（0.4.6.post2+）使用 `max_completion_tokens`；DeepSeek、阿里云百炼、Mistral 与旧版 vLLM / SGLang 往往仅识别 `max_tokens`。',
               values: {
                 max_completion_tokens: 'max_completion_tokens',
                 max_tokens: 'max_tokens',
@@ -386,10 +386,15 @@ const zhHansCN = {
                 'qwen-enable-thinking-false': 'enable_thinking: false',
               },
             },
-            openaiChatCompletionsContinuousUsageStats: {
-              label: '流式持续上报用量',
-              description: '在 `stream_options` 中附加 `continuous_usage_stats: true`',
-              details: 'vLLM、SGLang 等自托管引擎支持在每个流式分片中附带累计用量，便于流中途断开时仍能准确计费。',
+            openaiChatCompletionsStreamUsage: {
+              label: '流式用量上报',
+              description: '控制流式请求中 `stream_options` 的发送方式',
+              details: '**请求最终用量** 会发送 `stream_options: { include_usage: true }`，让标准 OpenAI 兼容上游在流式末尾返回 Token 用量。\n**持续上报累计用量** 会额外附加 `continuous_usage_stats: true`，适用于 vLLM、SGLang 等自托管引擎，便于流中途断开时仍能准确计费。\n**不发送 stream_options** 会移除 `stream_options`，适用于默认返回流式用量或拒收 `stream_options` 的上游（如 Mistral 及严格校验的兼容网关）。',
+              values: {
+                'include-usage': '请求最终用量',
+                continuous: '持续上报累计用量',
+                omit: '不发送 stream_options',
+              },
             },
             openaiChatCompletionsJsonSchemaFallback: {
               label: '结构化输出兼容',

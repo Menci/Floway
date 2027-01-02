@@ -15,7 +15,7 @@ export const AZURE_DEFAULT_OPTIONS: UpstreamOptionDefaults = {
   openaiChatCompletionsTargetProtocol: 'auto',
   openaiChatCompletionsMaxTokensParam: 'max_completion_tokens',
   openaiChatCompletionsDisableThinkingStyle: 'effort-none',
-  openaiChatCompletionsContinuousUsageStats: false,
+  openaiChatCompletionsStreamUsage: 'include-usage',
   openaiChatCompletionsJsonSchemaFallback: 'native',
   openaiChatCompletionsStrictFieldWhitelist: 'none',
   openaiChatCompletionsToolResultMedia: 'hoist-to-user',

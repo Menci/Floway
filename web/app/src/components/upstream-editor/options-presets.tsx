@@ -23,9 +23,11 @@ import {
 const VENDOR_PRESET_OPTION_IDS = [
   'openaiChatCompletionsMaxTokensParam',
   'openaiChatCompletionsDisableThinkingStyle',
-  'openaiChatCompletionsContinuousUsageStats',
+  'openaiChatCompletionsStreamUsage',
   'openaiChatCompletionsJsonSchemaFallback',
   'openaiChatCompletionsStrictFieldWhitelist',
+  'openaiChatCompletionsToolResultMedia',
+  'openaiChatCompletionsCustomTools',
 ] as const;
 
 type VendorPresetOptionId = (typeof VENDOR_PRESET_OPTION_IDS)[number];
@@ -45,9 +47,11 @@ const CHAT_COMPLETIONS_VENDOR_PRESETS: readonly ChatCompletionsVendorPreset[] = 
     values: {
       openaiChatCompletionsMaxTokensParam: 'max_completion_tokens',
       openaiChatCompletionsDisableThinkingStyle: 'effort-none',
-      openaiChatCompletionsContinuousUsageStats: false,
+      openaiChatCompletionsStreamUsage: 'include-usage',
       openaiChatCompletionsJsonSchemaFallback: 'native',
       openaiChatCompletionsStrictFieldWhitelist: 'none',
+      openaiChatCompletionsToolResultMedia: 'hoist-to-user',
+      openaiChatCompletionsCustomTools: 'native',
     },
   },
   {
@@ -55,9 +59,11 @@ const CHAT_COMPLETIONS_VENDOR_PRESETS: readonly ChatCompletionsVendorPreset[] = 
     values: {
       openaiChatCompletionsMaxTokensParam: 'max_tokens',
       openaiChatCompletionsDisableThinkingStyle: 'deepseek-thinking-disabled',
-      openaiChatCompletionsContinuousUsageStats: false,
+      openaiChatCompletionsStreamUsage: 'include-usage',
       openaiChatCompletionsJsonSchemaFallback: 'downgrade-json-object',
       openaiChatCompletionsStrictFieldWhitelist: 'none',
+      openaiChatCompletionsToolResultMedia: 'inline',
+      openaiChatCompletionsCustomTools: 'shim',
     },
   },
   {
@@ -65,9 +71,11 @@ const CHAT_COMPLETIONS_VENDOR_PRESETS: readonly ChatCompletionsVendorPreset[] = 
     values: {
       openaiChatCompletionsMaxTokensParam: 'max_tokens',
       openaiChatCompletionsDisableThinkingStyle: 'qwen-enable-thinking-false',
-      openaiChatCompletionsContinuousUsageStats: false,
+      openaiChatCompletionsStreamUsage: 'include-usage',
       openaiChatCompletionsJsonSchemaFallback: 'native',
       openaiChatCompletionsStrictFieldWhitelist: 'none',
+      openaiChatCompletionsToolResultMedia: 'hoist-to-user',
+      openaiChatCompletionsCustomTools: 'shim',
     },
   },
   {
@@ -75,19 +83,23 @@ const CHAT_COMPLETIONS_VENDOR_PRESETS: readonly ChatCompletionsVendorPreset[] = 
     values: {
       openaiChatCompletionsMaxTokensParam: 'max_tokens',
       openaiChatCompletionsDisableThinkingStyle: 'effort-none',
-      openaiChatCompletionsContinuousUsageStats: false,
+      openaiChatCompletionsStreamUsage: 'omit',
       openaiChatCompletionsJsonSchemaFallback: 'native',
       openaiChatCompletionsStrictFieldWhitelist: 'mistral',
+      openaiChatCompletionsToolResultMedia: 'hoist-to-user',
+      openaiChatCompletionsCustomTools: 'shim',
     },
   },
   {
     id: 'vllm',
     values: {
-      openaiChatCompletionsMaxTokensParam: 'max_tokens',
+      openaiChatCompletionsMaxTokensParam: 'max_completion_tokens',
       openaiChatCompletionsDisableThinkingStyle: 'effort-none',
-      openaiChatCompletionsContinuousUsageStats: true,
+      openaiChatCompletionsStreamUsage: 'continuous',
       openaiChatCompletionsJsonSchemaFallback: 'native',
       openaiChatCompletionsStrictFieldWhitelist: 'none',
+      openaiChatCompletionsToolResultMedia: 'hoist-to-user',
+      openaiChatCompletionsCustomTools: 'shim',
     },
   },
 ];
@@ -167,7 +179,10 @@ export function ChatCompletionsPresetLink({
                   onClick={() => {
                     if (matched?.id === preset.id) return;
                     onChange({ ...overrides, ...preset.values });
-                    toasts.succeed(t('upstreams.editor.options.presets.applied', { preset: label }));
+                    toasts.succeed(t('upstreams.editor.options.presets.applied', {
+                      count: VENDOR_PRESET_OPTION_IDS.length,
+                      preset: label,
+                    }));
                   }}
                   value={preset.id}
                 >
@@ -186,7 +201,7 @@ export function ChatCompletionsPresetLink({
                     toasts.succeed(clearedToast);
                   }}
                 >
-                  {t('upstreams.editor.options.presets.clear')}
+                  {t('upstreams.editor.options.presets.clear', { count: VENDOR_PRESET_OPTION_IDS.length })}
                 </MenuItem>
               </>
             )}

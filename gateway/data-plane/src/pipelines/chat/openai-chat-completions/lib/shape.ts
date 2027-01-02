@@ -21,20 +21,33 @@ export const shapeOpenAIChatCompletionsRequestPayload = <TText extends TextValue
   sourcePayload: OpenAIChatCompletionsPayloadEx<TText>,
   options: UpstreamOptionValues,
 ): OpenAIChatCompletionsPayloadEx<TText> => {
-  // Always enable `stream_options.include_usage: true` upstream so billing and
-  // non-streaming reassembly receive usage frames; `encode-protocol-response`
-  // strips the usage-only chunk if the client did not request it.
-  // https://platform.openai.com/docs/api-reference/chat/create
-  // vLLM/SGLang cumulative usage extension (`continuous_usage_stats`):
-  // https://github.com/vllm-project/vllm/blob/d5f0a6e829faa69d1db289bf62b14dae136c02b2/vllm/entrypoints/generate/base/protocol.py#L241-L243
-  let next: OpenAIChatCompletionsPayloadEx<TText> = {
-    ...sourcePayload,
-    stream_options: {
-      ...sourcePayload.stream_options,
-      include_usage: true,
-      ...(options.openaiChatCompletionsContinuousUsageStats ? { continuous_usage_stats: true } : {}),
-    },
-  };
+  // Shape outbound `stream_options` according to `openaiChatCompletionsStreamUsage`:
+  // - `include-usage`: force `include_usage: true` so billing and non-streaming
+  //   reassembly receive usage frames (`encode-protocol-response` strips the
+  //   usage-only chunk if the client did not request it).
+  //   https://platform.openai.com/docs/api-reference/chat/create
+  // - `continuous`: also attach vLLM/SGLang `continuous_usage_stats: true`.
+  //   https://github.com/vllm-project/vllm/blob/d5f0a6e829faa69d1db289bf62b14dae136c02b2/vllm/entrypoints/generate/base/protocol.py#L241-L243
+  // - `omit`: strip `stream_options` for upstreams that emit streaming usage
+  //   by default or reject `stream_options` (e.g. Mistral, strict proxies).
+  let next: OpenAIChatCompletionsPayloadEx<TText>;
+  if (options.openaiChatCompletionsStreamUsage === 'omit') {
+    if (sourcePayload.stream_options !== undefined) {
+      const { stream_options: _omitted, ...rest } = sourcePayload;
+      next = rest;
+    } else {
+      next = sourcePayload;
+    }
+  } else {
+    next = {
+      ...sourcePayload,
+      stream_options: {
+        ...sourcePayload.stream_options,
+        include_usage: true,
+        ...(options.openaiChatCompletionsStreamUsage === 'continuous' ? { continuous_usage_stats: true } : {}),
+      },
+    };
+  }
 
   if (options.emptyToolsToolChoiceNone && Array.isArray(next.tools) && next.tools.length === 0) {
     next = { ...next, tool_choice: 'none' };
@@ -333,15 +346,21 @@ export const applyOpenAIChatMaxTokensParam = <TText extends TextValue = string>(
 
 // Mistral strict field allowlist (pydantic `extra=forbid`):
 // https://docs.mistral.ai/api/#tag/chat/operation/chat_completion_v1_chat_completions_post
-// https://github.com/mistralai/client-python/blob/d3da3bd3c63d0502449e1e765bc2d3c16d0d2f1d/src/mistralai/client/models/chatcompletionrequest.py
+// https://github.com/mistralai/client-python/blob/5af31d9b22a108478afafe9c9347c725fb918c07/src/mistralai/client/models/chatcompletionrequest.py
+// Two fields are intentionally omitted from the allowlist:
+// - `metadata`: clients such as Claude Code put device and session identifiers
+//   in `metadata.user_id`, which must not be forwarded upstream.
+// - `stream_options`: absent from Mistral's request schema and rejected with
+//   `422 extra_forbidden` on strict/hosted Mistral endpoints (e.g. Azure AI
+//   Foundry, https://github.com/BerriAI/litellm/issues/11696); Mistral returns
+//   streaming `usage` in the final chunk by default without it.
 const MISTRAL_REQUEST_FIELDS = new Set([
   'model', 'messages', 'temperature', 'top_p', 'max_tokens', 'stream', 'stop', 'random_seed',
   'response_format', 'tools', 'tool_choice', 'presence_penalty', 'frequency_penalty', 'min_tokens',
   'repetition_penalty', 'top_k', 'logprobs', 'top_logprobs', 'prompt_logprobs', 'top_prompt_logprobs', 'n',
   'prediction', 'parallel_tool_calls', 'reasoning_effort', 'prompt_mode', 'guardrails', 'prompt_cache_key',
-  'service_tier', 'safe_prompt',
+  'service_tier', 'watermarking', 'safe_prompt',
 ]);
-const MISTRAL_STREAM_OPTIONS_FIELDS = new Set(['include_usage']);
 const MISTRAL_MESSAGE_FIELDS_BY_ROLE: Record<string, ReadonlySet<string>> = {
   system: new Set(['role', 'content']),
   user: new Set(['role', 'content']),
@@ -390,10 +409,6 @@ export const applyOpenAIChatStrictFieldWhitelist = <TText extends TextValue = st
   const narrowed = pickAllowed(payload, MISTRAL_REQUEST_FIELDS);
   const messages = payload.messages.map(narrowMistralMessage);
   if (Array.isArray(narrowed.tools)) narrowed.tools = narrowed.tools.map(narrowMistralTool);
-  if (isJsonObject(payload.stream_options)) {
-    const kept = pickAllowed(payload.stream_options, MISTRAL_STREAM_OPTIONS_FIELDS);
-    if (Object.keys(kept).length > 0) narrowed.stream_options = kept;
-  }
   return {
     ...narrowed,
     messages,
